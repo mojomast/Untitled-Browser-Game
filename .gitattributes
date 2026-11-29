@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+# Binary assets
+*.glb binary
+*.blend binary
+*.png binary
+*.jpg binary
+*.ogg binary
+*.mp3 binary
+*.wav binary

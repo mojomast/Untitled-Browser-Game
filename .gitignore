@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.claude/settings.local.json
+
+# Blender autosaves/backups
+*.blend1
+*.blend2
