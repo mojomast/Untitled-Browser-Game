@@ -19,6 +19,8 @@ npm run preview   # serve the production build locally
 
 Controls (placeholder): WASD or arrow keys to move.
 
+One proposal slice lives on its own branch: [Pilot C — Underworld Rush](docs/pilots/underworld-rush.md). It is not the direction of the game.
+
 ## Layout
 
 ```

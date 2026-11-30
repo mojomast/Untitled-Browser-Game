@@ -18,18 +18,21 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-29)
+## Current status (2026-11-30)
 
-Done:
-- Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
-- Spec moved into the repo; draft phase table added.
+This branch is **Pilot C, a proposal**, not a direction the team has picked. The writeup is [docs/pilots/underworld-rush.md](docs/pilots/underworld-rush.md). Nothing in SPEC.md is decided by this branch except the changelog row that points at it.
 
-Not yet verified:
-- **The code has never been installed, built or run.** It was written on a machine without Node. First job for anyone with Node: `npm install && npm run build && npm run dev`, fix anything that breaks, then commit the generated `package-lock.json`.
-- **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+Done on this branch:
+- `npm install` and `npm run build` pass on three.js 0.187.0. `package-lock.json` is committed.
+- Playable slice: vestibule braziers, a gate, three waves of compute-driven imps, a boon choice, an Ash Warden mini-boss with ring shockwaves, death and restart. Modules live under `src/`.
+- WebGPURenderer with an automatic WebGL2 fallback. The machine that first ran it had no WebGPU adapter, so that run used WebGL2.
+
+Still true from main, and not changed here:
+- **GitHub Pages may not be turned on.** Settings → Pages → Source must be **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
 
 ## Next up: Phase 0 prototype
+
+On `main`, Phase 0 is still the greybox room below. This branch goes past it only as a proposal. Don't merge it on the team's behalf.
 
 The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
 
