@@ -60,7 +60,7 @@ The draft loop is a starting point to argue with, not a decision.
 Proposal: split into a Code lead and a Content lead, so every area has one person who makes the final call. Swap, rename or rebalance before you start building.
 
 - **Code lead** (name: ___): engine, camera, player feel, systems, tooling.
-- **Content lead** (name: ___): what the player sees and plays through: levels, art, enemies, look and sound.
+- **Content lead** (name: usr-frank, for now; can help with code when needed): what the player sees and plays through: levels, art, enemies, look and sound.
 
 | Area | Covers | Owner |
 |---|---|---|
@@ -139,6 +139,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-29 | Claude, for usr-frank | usr-frank takes Content lead for now and can help with code; Code lead still open |
 | 2026-11-29 | Claude, for usr-frank | Moved the spec from the Claude Doc into the repo as SPEC.md, now the source of truth; "own tab" rule became "own file in docs/"; added an edit-in-the-repo rule |
 | 2026-11-29 | Claude, for usr-frank | Added a draft phase table to Scope and milestones (Prototype, Vertical slice, Production, Polish and release); contents and gates are placeholders, dates TBD |
 | 2026-11-29 | Claude, for usr-frank | Set up the GitHub repo (usr-frank/Untitled-Browser-Game): three.js + TypeScript + Vite starter with a greybox room, placeholder player and angled camera; GitHub Pages deploy workflow; README and CLAUDE.md pointing to this spec. Stack stays a starting pick, not Decided. |
