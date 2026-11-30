@@ -17,15 +17,16 @@ npm run build     # typecheck + production build into dist/
 npm run preview   # serve the production build locally
 ```
 
-Controls (placeholder): WASD or arrow keys to move.
+Controls (placeholder on `main`): WASD or arrow keys to move.
+
+This branch is **Pilot E, a proposal**: [Pixel Knight 2.5D](docs/pilots/pixel-knight.md). It does not decide the game. Controls for the slice are in that doc.
 
 ## Layout
 
 ```
-index.html          page shell
-src/main.ts         renderer, scene, camera, game loop
-src/input.ts        keyboard input
-public/             static files copied as-is (put glTF/GLB, audio here)
+index.html          page shell and the HUD
+src/                game modules (loop, player, enemies, world, sprites, post)
+public/px/          sprite sheets used by this pilot
 assets-src/         source files (.blend etc.) that are not shipped
 ```
 

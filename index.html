@@ -3,15 +3,105 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Untitled Browser Game</title>
+    <title>Pixel Knight — a proposal</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
-      canvas { display: block; }
-      #hud { position: fixed; top: 12px; left: 12px; color: #ddd; font: 13px/1.4 system-ui, sans-serif; pointer-events: none; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1a140f; }
+      canvas { display: block; cursor: url('./px/ui/cursor.png') 4 2, crosshair; }
+      #hud {
+        position: fixed; inset: 0; pointer-events: none;
+        font-family: "Courier New", ui-monospace, monospace;
+        color: #f3e2c2;
+        text-shadow: 0 1px 0 #1a120c;
+      }
+      #top, #objective, #help, #boss, #banner, #backend { position: absolute; }
+      #top { top: 14px; left: 16px; display: flex; align-items: center; gap: 14px; }
+      #pips { display: flex; gap: 4px; }
+      #pips i {
+        width: 22px; height: 16px; display: block;
+        background: #3a241c center / cover no-repeat url('./px/ui/health.png');
+        filter: grayscale(1) brightness(0.45);
+        box-shadow: inset 0 0 0 1px #1a120c;
+      }
+      #pips i.on { filter: none; }
+      #key {
+        width: 28px; height: 28px; object-fit: contain;
+        opacity: 0.25; filter: grayscale(1);
+        background: url('./px/ui/panel.png') center / cover;
+      }
+      #key.on { opacity: 1; filter: none; }
+      #post-toggle {
+        pointer-events: auto;
+        position: absolute; top: 14px; right: 16px;
+        font: inherit; color: #f3e2c2; background: #2a1c14;
+        border: 2px solid #e2b15a; padding: 6px 10px; cursor: pointer;
+      }
+      #post-toggle:hover { background: #3a2818; }
+      #backend { top: 52px; right: 18px; font-size: 11px; letter-spacing: 0.08em; opacity: 0.8; }
+      #boss { top: 16px; left: 50%; transform: translateX(-50%); width: min(420px, 70vw); text-align: center; }
+      #boss[hidden] { display: none; }
+      #boss span { display: block; font-size: 13px; letter-spacing: 0.14em; margin-bottom: 4px; }
+      .track { height: 14px; background: #1a120c url('./px/ui/bar.png') center / cover; border: 2px solid #e2b15a; }
+      #boss-fill { height: 100%; width: 100%; background: #c43828 url('./px/ui/health.png') center / cover; }
+      #objective {
+        bottom: 54px; left: 50%; transform: translateX(-50%);
+        background: #1a120ce6 url('./px/ui/panel.png') center / cover;
+        border: 2px solid #e2b15a; padding: 8px 14px; font-size: 14px;
+        max-width: min(640px, 92vw); text-align: center;
+      }
+      #help {
+        bottom: 16px; left: 16px; right: 16px; margin: 0;
+        font-size: 12px; opacity: 0.85; text-align: center;
+      }
+      #banner {
+        top: 42%; left: 50%; transform: translate(-50%, -50%);
+        background: #140e0ae6; border: 2px solid #e2b15a;
+        padding: 18px 22px; font-size: 20px; text-align: center;
+        pointer-events: auto; cursor: pointer;
+      }
+      #banner[hidden] { display: none; }
+      #title {
+        position: absolute; inset: 0; display: grid; place-items: center;
+        background: linear-gradient(#140e0a88, #140e0acc);
+        pointer-events: none;
+      }
+      #title[hidden] { display: none; }
+      .card {
+        pointer-events: auto; cursor: pointer;
+        width: min(460px, 90vw); padding: 28px 26px 22px; text-align: center;
+        background: #1a120cf2 url('./px/ui/panel.png') center / cover;
+        border: 10px solid transparent;
+        border-image: url('./px/ui/frame.png') 32 / 14px / 0 round;
+      }
+      .kicker { letter-spacing: 0.28em; font-size: 12px; margin: 0 0 8px; color: #e2b15a; }
+      h1 { font-weight: 700; font-size: 40px; margin: 0 0 8px; letter-spacing: 0.04em; }
+      .card p { margin: 8px 0; line-height: 1.4; }
+      #title-ready { color: #e2b15a; letter-spacing: 0.16em; }
     </style>
   </head>
   <body>
-    <div id="hud">WASD to move</div>
+    <div id="hud">
+      <div id="top">
+        <div id="pips"></div>
+        <img id="key" alt="" src="./px/iron_key.png" />
+      </div>
+      <button id="post-toggle" type="button">Pixel + CRT</button>
+      <div id="backend"></div>
+      <div id="boss" hidden>
+        <span>ARMORED BEETLE</span>
+        <div class="track"><div id="boss-fill"></div></div>
+      </div>
+      <div id="objective">Painting the yard…</div>
+      <p id="help">WASD move · mouse aim · click sword · right-click spin · Space dodge · P picture · G softer shake · R restart</p>
+      <div id="banner" hidden></div>
+      <div id="title">
+        <div class="card" id="title-card">
+          <p class="kicker">A PROPOSAL</p>
+          <h1>Pixel Knight</h1>
+          <p>Hand-drawn sprites stand in a lit 3D yard. Push the crates, take the iron key, and face the beetle.</p>
+          <p id="title-ready">Painting sprites…</p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

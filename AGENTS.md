@@ -18,29 +18,27 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-29)
+## Current status (2026-11-30)
 
-Done:
-- Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
-- Spec moved into the repo; draft phase table added.
+This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight.md](docs/pilots/pixel-knight.md). Nothing in SPEC.md is locked by this pilot except the changelog row that points at it.
 
-Not yet verified:
-- **The code has never been installed, built or run.** It was written on a machine without Node. First job for anyone with Node: `npm install && npm run build && npm run dev`, fix anything that breaks, then commit the generated `package-lock.json`.
+Done on this branch:
+- three.js bumped to exactly 0.187.0 (`@types/three` to match). `package-lock.json` is committed. `npm run build` passes.
+- Playable slice: one dungeon, melee, two beetles, a push-crate gate, a locked door with a key, an armored-beetle mini-boss, death and restart. TSL billboard sprites that cast shadows, plus a pixelation + CRT grade with a toggle.
+- Sprites are from Kyle's assetrizz `pixel_32` pack, copied under `public/px/`. See CREDITS.md.
+
+Still true for the repo:
 - **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+- The greybox starter on `main` is still the baseline. This pilot does not decide the stack or the art style.
 
-## Next up: Phase 0 prototype
+## Next up
 
-The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
+A person (Kyle, then usr-frank) should play the slice and say whether sprites-in-3D are worth a second pass. Do not grow this branch into Phase 1. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
 
-Suggested order:
-1. Verify the build (above).
-2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
-3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
-4. Player health, death, and restart (a simple HUD line is enough).
-5. Tune feel (speed, attack timing, knockback) and stop; the gate to Phase 1 is a human playtest.
+1. One character, one room, attack, one enemy, death and restart.
+2. Human playtest before any more systems.
 
-As the game grows, split `src/main.ts` into modules (e.g. `player.ts`, `enemy.ts`, `world.ts`) rather than growing one file.
+The slice is already split into modules under `src/` (`player.ts`, `enemy.ts`, `world.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules.
 
 ## Commands
 
