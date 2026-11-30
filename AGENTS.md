@@ -22,19 +22,19 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 Done:
 - Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
+- GitHub Pages deploy on push to `main` (`.github/workflows/deploy.yml`) works: first green deploy 2026-11-30. Live at https://usr-frank.github.io/Untitled-Browser-Game/
 - Spec moved into the repo; draft phase table added.
 - Build verified (2026-11-30): `npm install && npm run build` passes on Node 22, the built page renders the room and the player moves; `package-lock.json` committed. The build job in CI also passes.
 
 Not yet verified:
-- **GitHub Pages is not turned on yet** (deploy job fails with `404 … Ensure GitHub Pages has been enabled`). The repo owner must set Settings → Pages → Source to **GitHub Actions**, then re-run the workflow. The workflow and `base: './'` in `vite.config.ts` are fine. Live URL once enabled: https://usr-frank.github.io/Untitled-Browser-Game/
+- Nobody has opened the live URL in a real browser yet (the agent sandbox can't reach github.io).
 
 ## Next up: Phase 0 prototype
 
 The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
 
 Suggested order:
-1. Turn on GitHub Pages (above) and check the live URL.
+1. Playtest the live build (link above) to confirm it loads.
 2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
 3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
 4. Player health, death, and restart (a simple HUD line is enough).
