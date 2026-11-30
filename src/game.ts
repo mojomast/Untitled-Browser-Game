@@ -451,7 +451,8 @@ export class Game {
       p.swung = true;
       this.melee(spec);
     }
-    if (p.stateT > spec.dur * 0.7 && this.dodgeLatch > 0 && p.dodgeCd <= 0) {
+    // A tell can come out while a cut is still playing. The roll is allowed to cancel it.
+    if (this.dodgeLatch > 0 && p.dodgeCd <= 0) {
       this.startDodge(mx, mz, moving);
       return;
     }
@@ -911,7 +912,7 @@ export class Game {
     }
     if (b.t >= b.windup + b.activeDur) {
       b.state = 'recover';
-      b.t = b.hp <= b.maxHp / 2 ? 0.38 : 0.52;
+      b.t = b.hp <= b.maxHp / 2 ? 0.7 : 1.05;
       b.cooldown = 0.12;
     }
   }
