@@ -132,10 +132,30 @@ export type Bank = {
   wall: Texture;
   wallAlt: Texture;
   wood: Texture;
+  goblin: Texture;
+  slime: Texture;
+  armor: Texture;
+  wisp: Texture;
+  coin: Texture;
+  ruby: Texture;
+  emerald: Texture;
+  sapphire: Texture;
+  amethyst: Texture;
+  ring: Texture;
+  book: Texture;
+  pearl: Texture;
+  necklace: Texture;
 };
 
 async function frames(prefix: string): Promise<HTMLImageElement[]> {
   return Promise.all([1, 2, 3, 4].map((i) => loadImage(`vfx/${prefix}_${i}.png`)));
+}
+
+function critterSheet(front: HTMLImageElement, side: HTMLImageElement, alert: HTMLImageElement): Texture {
+  return canvasTex(
+    packSheet([walkFrames(front, 0.55), walkFrames(side, 0.5), stillFrames(alert, 4)], 'bottom'),
+    false,
+  );
 }
 
 export async function loadBank(): Promise<Bank> {
@@ -168,6 +188,27 @@ export async function loadBank(): Promise<Bank> {
     wall,
     wallAlt,
     wood,
+    gobFront,
+    gobSide,
+    gobAlert,
+    slimeFront,
+    slimeSide,
+    slimeAlert,
+    armorFront,
+    armorSide,
+    armorAlert,
+    wispFront,
+    wispSide,
+    wispAlert,
+    coin,
+    ruby,
+    emerald,
+    sapphire,
+    amethyst,
+    ring,
+    book,
+    pearl,
+    necklace,
   ] = await Promise.all([
     loadImage('knight_front.png'),
     loadImage('knight_back.png'),
@@ -197,6 +238,27 @@ export async function loadBank(): Promise<Bank> {
     loadImage('tiles/wall.png'),
     loadImage('tiles/wall_b.png'),
     loadImage('tiles/wood.png'),
+    loadImage('foes/goblin_front.png'),
+    loadImage('foes/goblin_side.png'),
+    loadImage('foes/goblin_alert.png'),
+    loadImage('foes/slime_front.png'),
+    loadImage('foes/slime_side.png'),
+    loadImage('foes/slime_alert.png'),
+    loadImage('foes/armor_front.png'),
+    loadImage('foes/armor_side.png'),
+    loadImage('foes/armor_alert.png'),
+    loadImage('foes/wisp_front.png'),
+    loadImage('foes/wisp_side.png'),
+    loadImage('foes/wisp_alert.png'),
+    loadImage('items/coin.png'),
+    loadImage('items/ruby.png'),
+    loadImage('items/emerald.png'),
+    loadImage('items/sapphire.png'),
+    loadImage('items/amethyst.png'),
+    loadImage('items/ring.png'),
+    loadImage('items/book.png'),
+    loadImage('items/pearl.png'),
+    loadImage('items/necklace.png'),
   ]);
 
   const knightSheet = packSheet([
@@ -239,5 +301,18 @@ export async function loadBank(): Promise<Bank> {
     wall: canvasTex(wall, true),
     wallAlt: canvasTex(wallAlt, true),
     wood: canvasTex(wood, true),
+    goblin: critterSheet(gobFront, gobSide, gobAlert),
+    slime: critterSheet(slimeFront, slimeSide, slimeAlert),
+    armor: critterSheet(armorFront, armorSide, armorAlert),
+    wisp: critterSheet(wispFront, wispSide, wispAlert),
+    coin: canvasTex(coin, false),
+    ruby: canvasTex(ruby, false),
+    emerald: canvasTex(emerald, false),
+    sapphire: canvasTex(sapphire, false),
+    amethyst: canvasTex(amethyst, false),
+    ring: canvasTex(ring, false),
+    book: canvasTex(book, false),
+    pearl: canvasTex(pearl, false),
+    necklace: canvasTex(necklace, false),
   };
 }

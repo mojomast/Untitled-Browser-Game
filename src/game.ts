@@ -5,35 +5,49 @@ import {
   Fog,
   HemisphereLight,
   MathUtils,
+  Mesh,
+  MeshBasicNodeMaterial,
   PCFShadowMap,
   PerspectiveCamera,
+  PlaneGeometry,
   PointLight,
   Raycaster,
+  RepeatWrapping,
   Scene,
   Vector2,
   WebGPURenderer,
 } from 'three/webgpu';
+import { texture, uv, vec2, vec3 } from 'three/tsl';
 import { loadBank } from './assets';
-import { createBillboard, decayFlash, facingPose, lookYaw, type SpriteRig } from './billboard';
-import { hitsAny, lineClear, type AABB } from './collision';
-import { createBoss, createGrunt, resetEnemy, strikeEnemy, updateEnemy, wakeBoss, type Enemy } from './enemy';
+import { AudioBus } from './audio';
+import { SPRITE_LIGHTS, createBillboard, decayFlash, facingPose, lookYaw, type SpriteRig } from './billboard';
+import { box, type AABB } from './collision';
+import { makeEnemy, strikeEnemy, updateEnemy, type Enemy, type Kind } from './enemy';
 import type { Hud } from './hud';
 import { Input } from './input';
-import { AudioBus } from './audio';
+import { bankEmbers, buyUnlock, loadMeta, type UnlockId } from './meta';
+import { createParticles } from './particles';
+import { createPlayer, hurtPlayer, placePlayer, updatePlayer, coneHit, type Buffers } from './player';
 import { createPost, GRADE_LABEL, type Grade } from './post';
-import { coneHit, createPlayer, hurtPlayer, resetPlayer, updatePlayer, type Buffers } from './player';
-import { TUNE } from './tune';
-import { createFlipbook, createPool, createRing, spawn, updateFlipbooks } from './vfx';
-import { buildWorld, resetBlocks, type Block } from './world';
+import { applyLoadout, RELICS, relicById, synergyNames, type RelicId } from './relics';
+import { buildRoom, planRun, type BuiltRoom, type RunPlan } from './rooms';
+import { dailyLabel, dailySeed, hashString, mulberry32, shuffle } from './rng';
+import { feelBonus, TUNE } from './tune';
+import { createPool, spawn, updateFlipbooks } from './vfx';
 
 const GRADES: Grade[] = ['crt', 'pixel', 'clean'];
 
 export type Game = {
-  start: () => void;
+  start: (daily?: boolean) => void;
   restart: () => void;
   cycleGrade: () => void;
+  pick: (index: number) => void;
+  buy: (id: UnlockId) => void;
   backend: 'WebGPU' | 'WebGL2';
 };
+
+type Shot = { x: number; z: number; vx: number; vz: number; life: number; dmg: number; magic: boolean };
+type Live = { built: BuiltRoom; enemies: Enemy[]; opened: boolean; clearing: number };
 
 export async function createGame(hud: Hud): Promise<Game> {
   const params = new URLSearchParams(location.search);
@@ -52,552 +66,736 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const scene = new Scene();
   scene.background = new Color(0xcbb892);
-  scene.fog = new Fog(0xcbb892, 30, 74);
-  const camera = new PerspectiveCamera(TUNE.camFov, window.innerWidth / window.innerHeight, 0.1, 180);
-  camera.position.set(0, TUNE.camHeight, 12 + TUNE.camBack);
+  scene.fog = new Fog(0xcbb892, 22, 48);
+  const camera = new PerspectiveCamera(TUNE.camFov, window.innerWidth / window.innerHeight, 0.1, 120);
+  camera.position.set(0, TUNE.camHeight, TUNE.camBack);
 
-  const hemi = new HemisphereLight(0xfff6e4, 0x8a6a4e, 1.55);
+  const hemi = new HemisphereLight(0xfff6e4, 0x6a7a48, 1.45);
   scene.add(hemi);
-  const sun = new DirectionalLight(0xffe6c4, 3.6);
+  const sun = new DirectionalLight(0xffe6c4, 3.4);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.00035;
   sun.shadow.normalBias = 0.035;
   sun.shadow.camera.near = 0.5;
-  sun.shadow.camera.far = 46;
+  sun.shadow.camera.far = 40;
+  const span = 12;
+  sun.shadow.camera.left = -span;
+  sun.shadow.camera.right = span;
+  sun.shadow.camera.top = span;
+  sun.shadow.camera.bottom = -span;
   scene.add(sun);
   scene.add(sun.target);
+  const lamps = [0, 1].map(() => {
+    const light = new PointLight(0xff8a3a, 9, 11, 2);
+    light.castShadow = true;
+    light.shadow.mapSize.set(256, 256);
+    light.shadow.bias = -0.004;
+    light.shadow.normalBias = 0.04;
+    scene.add(light);
+    return light;
+  });
 
   const bank = await loadBank();
-  const world = buildWorld(scene, bank);
-  for (const torch of world.torches) {
-    const light = new PointLight(0xff8d3a, 8, 10, 2);
-    light.position.set(torch.x, 1.7, torch.z);
-    scene.add(light);
-  }
+  const grassMat = new MeshBasicNodeMaterial();
+  bank.grass.wrapS = RepeatWrapping;
+  bank.grass.wrapT = RepeatWrapping;
+  grassMat.colorNode = texture(bank.grass, uv().mul(vec2(18, 18))).rgb.mul(vec3(0.55, 0.62, 0.4));
+  const grass = new Mesh(new PlaneGeometry(80, 80), grassMat);
+  grass.rotation.x = -Math.PI / 2;
+  grass.receiveShadow = true;
+  scene.add(grass);
 
   const playerRig = createBillboard(bank.knight, bank.knightCols, bank.knightRows, 1.05, 1.64);
   scene.add(playerRig.mesh);
   const player = createPlayer(playerRig);
-
-  const hall: AABB = { minX: -10.6, maxX: 10.6, minZ: -7.15, maxZ: 6.55 };
-  const lair: AABB = { minX: -10.6, maxX: 10.6, minZ: -31.3, maxZ: -21.05 };
-  const gruntRig = (x: number, z: number) => {
-    const rig = createBillboard(bank.beetle, bank.beetleCols, bank.beetleRows, 1.2, 1.22);
-    rig.tint.value.set(0.82, 1.08, 0.8);
-    rig.mesh.position.set(x, 0, z);
-    scene.add(rig.mesh);
-    return rig;
-  };
-  const enemies: Enemy[] = [
-    createGrunt(-4.4, 3.4, gruntRig(-4.4, 3.4), hall),
-    createGrunt(4.6, 0.6, gruntRig(4.6, 0.6), hall),
-  ];
-  const bossRig = createBillboard(bank.beetle, bank.beetleCols, bank.beetleRows, 2.2, 2.25);
-  scene.add(bossRig.mesh);
-  const boss = createBoss(0, -26.2, bossRig, lair);
-  enemies.push(boss);
-  for (const enemy of enemies) scene.add(enemy.lane);
-
-  const flames = world.torches.map((torch) => {
-    const flame = createFlipbook(bank.flame, 4, 0.7, 0.85, true, 'feet');
-    flame.mesh.position.set(torch.x, 1.02, torch.z);
-    scene.add(flame.mesh);
-    return flame;
-  });
-  const slashes = createPool(bank.slash, 4, 1.55, 1.35, 6, 'center');
-  const dusts = createPool(bank.dust, 4, 1.15, 0.9, 6, 'feet');
-  const impacts = createPool(bank.impact, 4, 0.9, 0.9, 6, 'center');
-  const sparks = createPool(bank.spark, 4, 1.2, 1.2, 4, 'center');
-  const smokes = createPool(bank.smoke, 4, 1.3, 1.1, 4, 'feet');
-  const bursts = [...slashes, ...dusts, ...impacts, ...sparks, ...smokes];
-  for (const book of bursts) scene.add(book.mesh);
-  const ring = createRing();
-  scene.add(ring);
-
   const input = new Input();
   input.attach(renderer.domElement);
-  const audio = new AudioBus();
   const raycaster = new Raycaster();
   const ndc = new Vector2();
-  const { pipeline, apply } = createPost(renderer, scene, camera);
+  const audio = new AudioBus();
+  const particles = createParticles(scene);
+  const post = createPost(renderer, scene, camera);
+  const slash = createPool(bank.slash, 4, 1.5, 1.5, 6, 'center');
+  const dust = createPool(bank.dust, 4, 1.1, 1.1, 8, 'feet');
+  const impact = createPool(bank.impact, 4, 1.3, 1.3, 6, 'center');
+  for (const book of [...slash, ...dust, ...impact]) scene.add(book.mesh);
 
-  let grade: Grade = 'crt';
-  let started = false;
-  let won = false;
-  let hasKey = false;
-  let chestOpen = false;
-  let door = 0;
-  let doorGoing = false;
-  let hitstop = 0;
+  let meta = loadMeta();
+  let plan: RunPlan | null = null;
+  let rooms: Live[] = [];
+  let index = 0;
+  let mode: 'title' | 'play' | 'offer' | 'summary' = 'title';
+  let owned: RelicId[] = [];
+  let offer: RelicId[] = [];
+  let embers = 0;
+  let score = 0;
+  let combo = 0;
+  let comboT = 0;
+  let hitCount = 0;
   let trauma = 0;
   let shakeScale = 1;
+  let hitstop = 0;
+  let pushCd = 0;
+  let bloomOn = true;
   let acc = 0;
-  let elapsed = 0;
-  const focus = { x: 0, z: 12 };
+  let camX = 0;
+  let camZ = 6;
+  let summarized = false;
+  let metaStamp = '';
+  const shots: Shot[] = [];
   const buffers: Buffers = { attack: 0, dodge: 0, spin: 0 };
-
-  const staticSolids = (): AABB[] => (doorGoing ? world.solids : world.solids.concat(world.doorSolids));
-
-  const blockBoxes = (skip?: Block): AABB[] =>
-    world.blocks.filter((block) => block !== skip).map((block) => ({
-      minX: block.x - block.half,
-      maxX: block.x + block.half,
-      minZ: block.z - block.half,
-      maxZ: block.z + block.half,
-    }));
-
-  const slideBlocks = (dt: number) => {
-    for (const block of world.blocks) {
-      if (!block.sliding) continue;
-      block.slide += dt / TUNE.pushTime;
-      const k = Math.min(1, block.slide);
-      const s = k * k * (3 - 2 * k);
-      block.x = block.fromX + (block.toX - block.fromX) * s;
-      block.z = block.fromZ + (block.toZ - block.fromZ) * s;
-      if (k >= 1) block.sliding = false;
-      block.mesh.position.set(block.x, 0.58, block.z);
-    }
-  };
-
-  const tryPush = (block: Block, dirX: number, dirZ: number): boolean => {
-    if (block.sliding) return false;
-    // Gate crate: one long shove north, clear of the doorway, then it stays put.
-    if (block.id === 'gate' && (dirZ >= 0 || dirX !== 0 || block.z <= -10.2)) return false;
-    // Vault crate: east only, and it locks once it sits on the plate.
-    if (block.id === 'vault' && (dirX <= 0 || dirZ !== 0 || block.x >= 9.5)) return false;
-    const step = block.id === 'gate' ? 2.7 : TUNE.pushStep;
-    const nx = block.x + dirX * step;
-    const nz = block.z + dirZ * step;
-    const walls = staticSolids().concat(blockBoxes(block));
-    if (hitsAny(nx, nz, block.half - 0.04, walls)) return false;
-    block.sliding = true;
-    block.slide = 0;
-    block.fromX = block.x;
-    block.fromZ = block.z;
-    block.toX = nx;
-    block.toZ = nz;
-    audio.push();
-    spawn(dusts, nx, 0.02, nz, 0.28);
-    return true;
-  };
-
-  const resolveBlocks = () => {
-    const wish = input.wish();
-    for (const block of world.blocks) {
-      const dx = player.x - block.x;
-      const dz = player.z - block.z;
-      const penX = player.r + block.half - Math.abs(dx);
-      const penZ = player.r + block.half - Math.abs(dz);
-      if (penX <= 0 || penZ <= 0) continue;
-      const walls = staticSolids();
-      if (penX < penZ) {
-        const dir = dx < 0 ? 1 : -1;
-        if (!block.sliding && Math.sign(wish.x) === dir && Math.abs(wish.x) > 0.4) tryPush(block, dir, 0);
-        const nx = player.x + (dx >= 0 ? penX : -penX);
-        if (!hitsAny(nx, player.z, player.r, walls)) player.x = nx;
-      } else {
-        const dir = dz < 0 ? 1 : -1;
-        if (!block.sliding && Math.sign(wish.z) === dir && Math.abs(wish.z) > 0.4) tryPush(block, 0, dir);
-        const nz = player.z + (dz >= 0 ? penZ : -penZ);
-        if (!hitsAny(player.x, nz, player.r, walls)) player.z = nz;
-      }
-    }
-  };
-
-  const gateClear = () => {
-    const block = world.blocks.find((item) => item.id === 'gate');
-    if (!block) return true;
-    return !(Math.abs(block.x) < 1.4 && Math.abs(block.z + 8) < 1.05);
-  };
-
-  const plateDown = () => {
-    const block = world.blocks.find((item) => item.id === 'vault');
-    if (!block) return false;
-    return Math.hypot(block.x - world.plateX, block.z - world.plateZ) < 0.62;
-  };
-
-  const resetBursts = () => {
-    for (const book of bursts) {
-      book.active = false;
-      book.mesh.visible = false;
-    }
-  };
-
-  const restart = () => {
-    won = false;
-    hasKey = false;
-    chestOpen = false;
-    door = 0;
-    doorGoing = false;
-    hitstop = 0;
-    trauma = 0;
-    buffers.attack = 0;
-    buffers.dodge = 0;
-    buffers.spin = 0;
-    resetPlayer(player);
-    for (const enemy of enemies) resetEnemy(enemy);
-    resetBlocks(world);
-    resetBursts();
-    ring.visible = false;
-    focus.x = player.x;
-    focus.z = player.z;
-  };
-
-  const addShake = (amount: number) => {
-    trauma = Math.min(1, trauma + amount);
-  };
-
-  const sim = (dt: number, aim: { x: number; z: number } | null) => {
-    slideBlocks(dt);
-    const control = player.alive && !won;
-    updatePlayer(player, dt, input.wish().x, input.wish().z, aim, buffers, staticSolids(), control);
-    if (control) resolveBlocks();
-    player.x = MathUtils.clamp(player.x, -11.15, 11.15);
-    player.z = MathUtils.clamp(player.z, -31.35, 14.7);
-
-    if (player.cue === 'swing') {
-      audio.swing();
-      spawn(slashes, player.x + player.facingX * 0.9, 0.95, player.z + player.facingZ * 0.9, 0.26, player.swing === 2 ? 1 : 0);
-    } else if (player.cue === 'spin') {
-      audio.spin();
-      for (let i = 0; i < 3; i++) {
-        const angle = (i / 3) * Math.PI * 2;
-        spawn(slashes, player.x + Math.sin(angle) * 0.95, 0.95, player.z + Math.cos(angle) * 0.95, 0.32, i === 1 ? 1 : 0);
-      }
-    } else if (player.cue === 'dodge') {
-      audio.dodge();
-      spawn(dusts, player.x, 0.02, player.z, 0.3);
-    }
-
-    const sightBlockers = staticSolids().concat(blockBoxes());
-    const movers = staticSolids().concat(blockBoxes());
-    for (const enemy of enemies) {
-      const see = lineClear(enemy.x, enemy.z, player.x, player.z, sightBlockers);
-      updateEnemy(enemy, dt, player.x, player.z, movers, see);
-    }
-
-    if (player.attack) {
-      for (const enemy of enemies) {
-        if (!enemy.alive || player.hitIds.has(enemy.id)) continue;
-        if (!coneHit(player.attack, enemy.x, enemy.z, enemy.r)) continue;
-        player.hitIds.add(enemy.id);
-        const dx = enemy.x - player.x;
-        const dz = enemy.z - player.z;
-        const dist = Math.hypot(dx, dz) || 1;
-        const result = strikeEnemy(enemy, player.attack.damage, dx / dist, dz / dist);
-        if (result === 'no') continue;
-        spawn(impacts, (player.x + enemy.x) * 0.5, 0.9, (player.z + enemy.z) * 0.5, 0.22);
-        audio.hit();
-        const heavy = player.attack.damage > 1;
-        hitstop = Math.max(hitstop, result === 'kill' ? TUNE.hitstopKill : heavy ? TUNE.hitstopHeavy : TUNE.hitstopLight);
-        addShake(result === 'kill' ? TUNE.shakeKill : heavy ? TUNE.shakeHeavy : TUNE.shakeHit);
-      }
-    }
-
-    for (const enemy of enemies) {
-      if (!enemy.alive || !player.alive || enemy.touchCd > 0) continue;
-      const dx = player.x - enemy.x;
-      const dz = player.z - enemy.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > player.r + enemy.r) continue;
-      const charging = enemy.state === 'charge';
-      const body = enemy.kind === 'grunt' && enemy.state === 'tele';
-      if (!charging && !body) continue;
-      const dirX = dist > 0.001 ? dx / dist : enemy.facingX;
-      const dirZ = dist > 0.001 ? dz / dist : enemy.facingZ;
-      const damage = enemy.kind === 'boss' ? 2 : 1;
-      if (hurtPlayer(player, damage, dirX, dirZ, enemy.kind === 'boss' ? 8 : 5.2)) {
-        enemy.touchCd = 0.85;
-        audio.hurt();
-        hitstop = Math.max(hitstop, TUNE.hitstopHurt);
-        addShake(TUNE.shakeHurt);
-        if (!player.alive) {
-          audio.die();
-          spawn(smokes, player.x, 0.2, player.z, 0.45);
-        }
-      }
-    }
-
-    for (const enemy of enemies) {
-      if (enemy.cue === 'impact') {
-        const dx = player.x - enemy.x;
-        const dz = player.z - enemy.z;
-        const dist = Math.hypot(dx, dz);
-        addShake(0.28);
-        audio.hit();
-        if (dist > 1.12 && dist < 3.55) {
-          const dirX = dist > 0.001 ? dx / dist : 0;
-          const dirZ = dist > 0.001 ? dz / dist : 1;
-          if (hurtPlayer(player, 2, dirX, dirZ, 6.5)) {
-            audio.hurt();
-            hitstop = Math.max(hitstop, 0.09);
-            addShake(TUNE.shakeSlam);
-            if (!player.alive) {
-              audio.die();
-              spawn(smokes, player.x, 0.2, player.z, 0.45);
-            }
-          }
-        }
-      } else if (enemy.cue === 'die') {
-        spawn(sparks, enemy.x, 1, enemy.z, 0.4);
-        spawn(smokes, enemy.x, 0.3, enemy.z, 0.45);
-        if (enemy.kind === 'boss') {
-          won = true;
-          audio.win();
-          addShake(0.55);
-          hitstop = Math.max(hitstop, 0.16);
-        } else audio.die();
-      } else if (enemy.cue === 'roar') audio.roar();
-    }
-
-    if (!chestOpen && plateDown()) {
-      chestOpen = true;
-      audio.key();
-    }
-    if (chestOpen && !hasKey && Math.hypot(player.x - 8.4, player.z + 17.45) < 1.2) {
-      hasKey = true;
-      audio.key();
-    }
-    if (hasKey && !doorGoing && Math.hypot(player.x, player.z + 20) < 2.1 && player.z > -20.5) {
-      doorGoing = true;
-      audio.door();
-    }
-    if (doorGoing && door < 1) {
-      door = Math.min(1, door + dt / 0.55);
-      if (door > 0.45) wakeBoss(boss);
-    }
-  };
-
-  const aimPoint = (): { x: number; z: number } | null => {
-    if (input.aimFresh <= 0) return null;
-    const size = input.canvasSize();
-    ndc.set((input.mx / size.w) * 2 - 1, -(input.my / size.h) * 2 + 1);
+  const groundAim = (): { x: number; z: number } | null => {
+    if (performance.now() - input.aimFresh > 1600) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    ndc.x = ((input.mx - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((input.my - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndc, camera);
     const dir = raycaster.ray.direction;
     if (Math.abs(dir.y) < 1e-4) return null;
     const t = -raycaster.ray.origin.y / dir.y;
     if (t < 0) return null;
-    return {
-      x: raycaster.ray.origin.x + dir.x * t,
-      z: raycaster.ray.origin.z + dir.z * t,
-    };
+    return { x: raycaster.ray.origin.x + dir.x * t, z: raycaster.ray.origin.z + dir.z * t };
   };
 
-  const place = (rig: SpriteRig, x: number, z: number, facingYaw: number, beetle: boolean, alert: boolean) => {
-    rig.mesh.position.set(x, rig === world.key ? rig.mesh.position.y : 0, z);
-    rig.yaw.value = lookYaw(x, z, camera.position.x, camera.position.z);
-    if (beetle && alert) {
-      rig.col.value = 2;
-      rig.flip.value = 0;
-    } else if (beetle || rig === player.rig) {
-      const pose = facingPose(facingYaw, camera.position.x, camera.position.z, x, z, beetle);
-      rig.col.value = pose.col;
-      rig.flip.value = pose.flip;
-    }
-    decayFlash(rig, 0);
+  const pose = (rig: SpriteRig, x: number, z: number, critter: boolean) => {
+    const yaw = lookYaw(x, z, camera.position.x, camera.position.z);
+    rig.yaw.value = yaw;
+    const frame = facingPose(yaw, camera.position.x, camera.position.z, x, z, critter);
+    rig.col.value = frame.col;
+    rig.flip.value = frame.flip;
   };
 
-  const sync = (dt: number) => {
-    trauma = Math.max(0, trauma - dt * 1.65);
-    const aimX = MathUtils.clamp(player.x + player.facingX * TUNE.lookAhead, -6.2, 6.2);
-    const aimZ = MathUtils.clamp(player.z + player.facingZ * TUNE.lookAhead, -29.2, 12.4);
-    const blend = 1 - Math.exp(-TUNE.camDamp * dt);
-    focus.x += (aimX - focus.x) * blend;
-    focus.z += (aimZ - focus.z) * blend;
-    const s = trauma * trauma * shakeScale;
-    const n = (seed: number) => Math.sin(elapsed * 43 + seed) * 0.55 + Math.sin(elapsed * 27 + seed * 1.6) * 0.45;
-    const sx = n(1) * 0.34 * s;
-    const sy = n(2) * 0.18 * s;
-    const sz = n(3) * 0.3 * s;
-    camera.position.set(focus.x + sx, TUNE.camHeight + sy, focus.z + TUNE.camBack + sz);
-    camera.lookAt(focus.x + sx, TUNE.camPitchLook + sy, focus.z + sz);
-
-    sun.position.set(focus.x + 7.5, 16, focus.z + 5);
-    sun.target.position.set(focus.x, 0, focus.z);
-    const span = 12;
-    Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span });
-    sun.shadow.camera.updateProjectionMatrix();
-
-    const pyaw = Math.atan2(player.facingX, player.facingZ);
-    place(player.rig, player.x, player.z, pyaw, false, false);
-    if (!player.alive) {
-      player.rig.scaleY.value = Math.max(0.34, 1 - player.stateT * 1.7);
-      player.rig.scaleX.value = 1.05;
-      player.rig.mesh.visible = true;
-    } else if (player.state === 'dodge') {
-      player.rig.scaleX.value = 1.16;
-      player.rig.scaleY.value = 0.7;
-      player.rig.mesh.visible = true;
-    } else {
-      player.rig.scaleX.value = 1;
-      player.rig.scaleY.value = 1;
-      player.rig.mesh.visible = player.iframes <= 0 || Math.floor(elapsed * 22) % 2 === 0;
-    }
-    decayFlash(player.rig, dt);
-
-    for (const enemy of enemies) {
-      const yaw = Math.atan2(enemy.facingX, enemy.facingZ);
-      enemy.rig.mesh.position.set(enemy.x, 0, enemy.z);
-      enemy.rig.yaw.value = lookYaw(enemy.x, enemy.z, camera.position.x, camera.position.z);
-      if (enemy.state === 'tele') {
-        enemy.rig.col.value = 2;
-        enemy.rig.flip.value = 0;
-      } else {
-        const pose = facingPose(yaw, camera.position.x, camera.position.z, enemy.x, enemy.z, true);
-        enemy.rig.col.value = pose.col;
-        enemy.rig.flip.value = pose.flip;
-      }
-      if (!enemy.alive) {
-        enemy.rig.scaleY.value = Math.max(0.22, 1 - enemy.stateT * 1.5);
-        enemy.rig.mesh.visible = enemy.stateT < 0.9;
-      } else {
-        enemy.rig.scaleX.value = 1;
-        enemy.rig.scaleY.value = 1;
-        enemy.rig.mesh.visible = true;
-      }
-      decayFlash(enemy.rig, dt);
-    }
-
-    for (const rig of world.props) {
-      rig.yaw.value = lookYaw(rig.mesh.position.x, rig.mesh.position.z, camera.position.x, camera.position.z);
-    }
-    world.chestClosed.mesh.visible = !chestOpen;
-    world.chestOpen.mesh.visible = chestOpen;
-    world.key.mesh.visible = chestOpen && !hasKey;
-    world.key.mesh.position.y = 0.85 + Math.sin(elapsed * 3) * 0.12;
-
-    for (const panel of world.doors) {
-      if (panel.dir === 0) panel.mesh.visible = door < 0.92;
-      else panel.mesh.position.x = panel.baseX + panel.dir * door * 1.9;
-    }
-    const plateMat = world.plate.material as unknown as { emissiveIntensity: number };
-    plateMat.emissiveIntensity = plateDown() ? 1.7 : 0.45 + Math.sin(elapsed * 3) * 0.18;
-
-    const showRing = boss.alive && ((boss.state === 'tele' && boss.teleKind === 'slam') || boss.state === 'slam');
-    ring.visible = showRing;
-    if (showRing) {
-      const k = boss.state === 'slam' ? 1 : Math.min(1, boss.stateT / Math.max(0.001, boss.teleDur));
-      const radius = 0.45 + k * 3.1;
-      ring.scale.setScalar(radius);
-      ring.position.set(boss.x, 0.08, boss.z);
-    }
-
-    updateFlipbooks([...flames, ...bursts], dt, camera.position.x, camera.position.z);
-
-    const gruntsAlive = enemies.some((enemy) => enemy.kind === 'grunt' && enemy.alive);
-    let objective = 'North hall.';
-    if (!started) objective = 'Press any key.';
-    else if (!player.alive) objective = 'Fallen.';
-    else if (won) objective = 'The yard is quiet.';
-    else if (door > 0.45 && boss.alive) objective = 'Dodge the lunge. The slam is safe up close.';
-    else if (hasKey) objective = 'The north door takes the iron key.';
-    else if (chestOpen) objective = 'Take the iron key.';
-    else if (gateClear()) objective = 'East corridor. Push the crate onto the gold plate.';
-    else if (gruntsAlive) objective = 'Sword the beetles, then push the gate crate north.';
-    else objective = 'Push the gate crate north.';
+  const paintHud = () => {
     hud.hp(player.hp, player.maxHp);
-    hud.boss(boss.hp, boss.maxHp, started && door > 0.4 && (boss.alive || boss.stateT < 1.2));
-    hud.key(hasKey);
-    hud.objective(objective);
-    if (!player.alive) hud.banner('Fallen. Press R to restart.', true);
-    else if (won) hud.banner('The beetle falls. Press R to walk the yard again.', true);
-    else hud.banner('', false);
+    hud.embers(embers);
+    hud.score(score, combo);
+    hud.relics(owned.map((id) => relicById(id).name), synergyNames(owned));
+    const live = rooms[index];
+    hud.room(live ? `${index + 1}/${rooms.length} ${live.built.plan.kind} · ${live.built.biome.id}` : '—');
+    const stamp = JSON.stringify(meta);
+    if (stamp !== metaStamp) {
+      metaStamp = stamp;
+      hud.meta(meta);
+    }
+    const boss = live?.enemies.find((enemy) => enemy.kind === 'boss' && enemy.alive);
+    hud.boss(boss ? boss.hp : 0, boss ? boss.maxHp : 1, !!boss);
   };
 
-  const frame = (time: number) => {
-    const real = Math.min(0.05, (time - elapsedMs) / 1000);
-    elapsedMs = time;
-    elapsed += real;
-    input.aimFresh = Math.max(0, input.aimFresh - real);
-    const edges = input.edges();
-    if (edges.grade) cycleGrade();
-    if (edges.shake) {
-      shakeScale = shakeScale > 0.5 ? 0.15 : 1;
+  const addScore = (base: number) => {
+    const mult = 1 + combo * 0.1;
+    score += Math.round(base * mult);
+  };
+
+  const burstAt = (x: number, z: number, r: number, g: number, b: number, n: number, speed = 3.4) => {
+    particles.burst(x, 0.7, z, r, g, b, n, speed, 1);
+  };
+
+  const rigFor = (kind: Kind): SpriteRig => {
+    const sheet =
+      kind === 'goblin' ? bank.goblin : kind === 'slime' ? bank.slime : kind === 'armor' ? bank.armor : kind === 'wisp' ? bank.wisp : bank.beetle;
+    const size =
+      kind === 'boss' ? [2.2, 2.25] : kind === 'armor' ? [1.35, 1.75] : kind === 'slime' ? [1.25, 1.0] : kind === 'goblin' ? [1.05, 1.35] : kind === 'wisp' ? [0.95, 1.2] : [1.2, 1.22];
+    const rig = createBillboard(sheet, 3, 4, size[0]!, size[1]!);
+    scene.add(rig.mesh);
+    return rig;
+  };
+
+  const spawnEnemy = (live: Live, kind: Kind, x: number, z: number): Enemy => {
+    const enemy = makeEnemy(kind, x, z, rigFor(kind), feelBonus.greedHp);
+    scene.add(enemy.lane);
+    scene.add(enemy.ring);
+    live.enemies.push(enemy);
+    return enemy;
+  };
+
+  const dropEnemies = (live: Live) => {
+    for (const enemy of live.enemies) {
+      scene.remove(enemy.rig.mesh);
+      scene.remove(enemy.lane);
+      scene.remove(enemy.ring);
     }
-    if (!started) {
-      if (edges.start && !edges.grade && !edges.shake) start();
-      sync(real);
-      pipeline.render();
+    live.enemies = [];
+  };
+
+  const solidsNow = (live: Live): AABB[] => {
+    const list = live.built.solids.slice();
+    if (live.built.crate) list.push(box(live.built.crate.x, live.built.crate.z, live.built.crate.half, live.built.crate.half));
+    return list;
+  };
+
+  const applyRoomLook = (built: BuiltRoom) => {
+    const biome = built.biome;
+    scene.background = new Color(biome.fog);
+    (scene.fog as Fog).color.set(biome.fog);
+    hemi.color.set(biome.hemi);
+    hemi.groundColor.set(biome.ground);
+    hemi.intensity = biome.id === 'garden' ? 1.15 : 0.95;
+    sun.color.set(biome.sun);
+    sun.intensity = biome.id === 'garden' ? 2.35 : biome.id === 'forge' ? 1.7 : 1.85;
+    post.setTint(biome.post[0], biome.post[1], biome.post[2]);
+    lamps.forEach((light, i) => {
+      const torch = built.torches[i] ?? built.torches[0]!;
+      light.color.set(biome.torch);
+      light.position.set(torch.x, 1.7, torch.z);
+    });
+    built.torches.forEach((torch, i) => {
+      const slot = SPRITE_LIGHTS.pos[i];
+      const col = SPRITE_LIGHTS.col[i];
+      if (!slot || !col) return;
+      slot.value.set(torch.x, 1.7, torch.z);
+      const hex = new Color(biome.torch);
+      col.value.set(hex.r * 1.05, hex.g * 1.05, hex.b * 1.05);
+    });
+  };
+
+  const showOnly = (at: number) => {
+    rooms.forEach((live, i) => {
+      live.built.group.visible = i === at;
+    });
+    const live = rooms[at];
+    if (!live) return;
+    applyRoomLook(live.built);
+    if (live.enemies.length === 0) {
+      for (const spawn of live.built.spawns) spawnEnemy(live, spawn.kind, spawn.x, spawn.z);
+    }
+    placePlayer(player, 0, 3.2);
+    player.facingZ = -1;
+  };
+
+  const clearRooms = () => {
+    for (const live of rooms) {
+      dropEnemies(live);
+      scene.remove(live.built.group);
+    }
+    rooms = [];
+    shots.length = 0;
+  };
+
+  const beginRun = (daily: boolean) => {
+    clearRooms();
+    const fromQuery = Number(params.get('seed'));
+    const seed = daily ? dailySeed() : Number.isFinite(fromQuery) && fromQuery > 0 ? fromQuery >>> 0 : hashString(`${Date.now()}-${Math.random()}`);
+    const label = daily ? dailyLabel() : seed.toString(16).slice(0, 6);
+    plan = planRun(seed, daily, label);
+    rooms = plan.rooms.map((room) => ({
+      built: buildRoom(scene, bank, room, room.kind === 'treasure' && room.foes.length > 0),
+      enemies: [],
+      opened: false,
+      clearing: 0,
+    }));
+    index = 0;
+    owned = [];
+    offer = [];
+    embers = meta.purse ? 4 : 0;
+    score = 0;
+    combo = 0;
+    comboT = 0;
+    hitCount = 0;
+    summarized = false;
+    player.maxHp = TUNE.playerHp + (meta.heart ? 2 : 0);
+    player.hp = player.maxHp;
+    player.alive = true;
+    applyLoadout(owned, meta);
+    mode = 'play';
+    hud.title(false);
+    hud.offer(null);
+    hud.summary(null);
+    hud.banner('', false);
+    showOnly(0);
+    audio.unlock();
+    audio.startDrone();
+    input.clearHeld();
+    paintHud();
+    hud.objective(objectiveFor(rooms[0]!));
+  };
+
+  const objectiveFor = (live: Live): string => {
+    const kind = live.built.plan.kind;
+    if (kind === 'puzzle') return 'Shove the crate east onto the plate. Only east counts.';
+    if (kind === 'treasure') return live.built.mimic ? 'The chest is breathing. Deal with it, then open it.' : 'Open the chest.';
+    if (kind === 'shop') return 'Spend embers, or walk south to leave.';
+    if (kind === 'boss') return 'The armored beetle. Dodge the ring, punish the charge.';
+    if (kind === 'elite') return 'Living armor. The ring is safe up close.';
+    return 'Clear the room.';
+  };
+
+  const grant = (id: RelicId) => {
+    if (owned.includes(id)) return;
+    owned = [...owned, id];
+    applyLoadout(owned, meta);
+    audio.key();
+    burstAt(player.x, player.z, 1, 0.8, 0.3, 16, 2.2);
+  };
+
+  const nextRoom = () => {
+    const live = rooms[index];
+    if (live) dropEnemies(live);
+    index += 1;
+    if (index >= rooms.length) {
+      finish(true);
+      return;
+    }
+    mode = 'play';
+    hud.offer(null);
+    showOnly(index);
+    hud.objective(objectiveFor(rooms[index]!));
+    paintHud();
+  };
+
+  const openOffer = () => {
+    const rng = mulberry32((plan?.seed ?? 1) + index * 97 + owned.length * 13);
+    const pool = shuffle(rng, RELICS.map((relic) => relic.id).filter((id) => !owned.includes(id)));
+    offer = pool.slice(0, 3);
+    mode = 'offer';
+    hud.offer(
+      offer.map((id) => {
+        const relic = relicById(id);
+        return { name: relic.name, blurb: relic.blurb, icon: relic.icon };
+      }),
+    );
+    hud.objective('Pick a relic. 4 leaves it and takes a few embers.');
+  };
+
+  const finish = (win: boolean) => {
+    if (summarized) return;
+    summarized = true;
+    mode = 'summary';
+    const banked = Math.floor(embers * 0.4) + (win ? 8 : 0);
+    meta = bankEmbers(meta, banked);
+    hud.offer(null);
+    hud.objective('R starts another run.');
+    hud.summary(
+      `${win ? 'The yard is quiet.' : 'Fallen.'}\nScore ${score}\nEmbers banked ${banked} (purse ${meta.embers})\nRelics ${owned.map((id) => relicById(id).name).join(', ') || 'none'}\nSynergies ${synergyNames(owned).join(', ') || 'none'}\nSeed ${plan?.label ?? '—'}${plan?.daily ? ' daily' : ''}\nPress R for another run.`,
+    );
+    if (win) audio.win();
+    else audio.die();
+    paintHud();
+  };
+
+  const markClear = (live: Live) => {
+    if (live.clearing > 0) return;
+    live.clearing = 0.45;
+    addScore(100);
+    audio.door();
+    burstAt(0, -1, 1, 0.85, 0.4, 20, 2);
+  };
+
+  const hurt = (amount: number, dirX: number, dirZ: number, knock: number) => {
+    const dealt = amount + feelBonus.glass;
+    const landed = hurtPlayer(player, dealt, dirX, dirZ, knock);
+    if (!landed) return;
+    if (!player.alive && feelBonus.secondWind > 0) {
+      feelBonus.secondWind = 0;
+      player.alive = true;
+      player.hp = 1;
+      player.state = 'hurt';
+      audio.roar();
+    } else if (!player.alive) {
+      audio.die();
+    } else audio.hurt();
+    trauma = Math.min(1, trauma + TUNE.shakeHurt);
+    hitstop = Math.max(hitstop, TUNE.hitstopHurt);
+    if (feelBonus.thorns > 0) {
+      const live = rooms[index];
+      if (live) {
+        for (const enemy of live.enemies) {
+          if (!enemy.alive) continue;
+          if (Math.hypot(enemy.x - player.x, enemy.z - player.z) > 2.3) continue;
+          strikeEnemy(enemy, feelBonus.thorns, enemy.x - player.x, enemy.z - player.z);
+          burstAt(enemy.x, enemy.z, 0.4, 0.9, 0.3, 6, 2);
+        }
+      }
+    }
+    combo = 0;
+  };
+
+  const onStrike = (enemy: Enemy, result: 'hit' | 'kill' | 'no', dirX: number, dirZ: number) => {
+    if (result === 'no') return;
+    hitCount += 1;
+    combo += 1;
+    comboT = 1.7;
+    addScore(result === 'kill' ? 50 : 10);
+    const magic = enemy.kind === 'wisp';
+    burstAt(enemy.x, enemy.z, magic ? 0.5 : 1, magic ? 0.8 : 0.75, magic ? 1 : 0.35, result === 'kill' ? 18 : 8, result === 'kill' ? 4.2 : 2.6);
+    spawn(impact, enemy.x, 0.8, enemy.z, 0.28);
+    audio.hit();
+    trauma = Math.min(1, trauma + (result === 'kill' ? TUNE.shakeKill : TUNE.shakeHit));
+    hitstop = Math.max(hitstop, result === 'kill' ? TUNE.hitstopKill : TUNE.hitstopLight);
+    embers += Math.round((result === 'kill' ? (enemy.kind === 'boss' ? 8 : 2) : 0) * feelBonus.emberGain);
+    void dirX;
+    void dirZ;
+    if (enemy.kind === 'boss' && result === 'kill') {
+      const live = rooms[index];
+      if (live?.built.chest && live.built.chestOpen) {
+        live.built.chest.mesh.visible = false;
+        live.built.chestOpen.mesh.visible = true;
+        live.opened = true;
+      }
+    }
+  };
+
+  const step = (dt: number) => {
+    const edges = input.edges();
+    if (edges.grade) {
+      const at = GRADES.indexOf(post.grade());
+      post.apply(GRADES[(at + 1) % GRADES.length]!);
+      hud.grade(GRADE_LABEL[post.grade()]);
+    }
+    if (edges.shake) shakeScale = shakeScale > 0.5 ? 0.15 : 1;
+    if (edges.bloom) {
+      bloomOn = !bloomOn;
+      post.setBloom(bloomOn);
+    }
+    if (edges.particles) particles.setCompute(!particles.usingCompute());
+    if (edges.restart && mode !== 'title') {
+      beginRun(false);
       input.endFrame();
       return;
     }
-    if (edges.restart) restart();
-    if (player.alive && !won) {
-      if (edges.attack) buffers.attack = TUNE.buffer;
-      if (edges.dodge) buffers.dodge = TUNE.buffer;
-      if (edges.spin) buffers.spin = TUNE.buffer;
+    if (mode === 'title') {
+      if (edges.daily) beginRun(true);
+      else if (edges.start && !edges.grade && !edges.shake) beginRun(false);
+      input.endFrame();
+      return;
     }
+    if (mode === 'summary') {
+      input.endFrame();
+      return;
+    }
+    if (mode === 'offer') {
+      const choice = edges.choose || (edges.confirm ? 1 : 0);
+      if (choice) pick(choice);
+      input.endFrame();
+      return;
+    }
+
+    const live = rooms[index];
+    if (!live || !player.alive) {
+      if (!player.alive) {
+        player.stateT += dt;
+        if (player.stateT > 0.55) finish(false);
+      }
+      input.endFrame();
+      return;
+    }
+
+    if (edges.attack) buffers.attack = TUNE.buffer;
+    if (edges.dodge) buffers.dodge = TUNE.buffer;
+    if (edges.spin) buffers.spin = TUNE.buffer;
+    const wish = input.wish();
+    const aim = groundAim();
+    comboT = Math.max(0, comboT - dt);
+    if (comboT === 0) combo = 0;
+    pushCd = Math.max(0, pushCd - dt);
+
     if (hitstop > 0) {
-      hitstop = Math.max(0, hitstop - real);
-    } else {
-      acc += real;
-      const aim = aimPoint();
-      let steps = 0;
-      while (acc >= TUNE.step && steps < 5) {
-        sim(TUNE.step, aim);
-        acc -= TUNE.step;
-        steps += 1;
+      hitstop -= dt;
+      input.endFrame();
+      return;
+    }
+
+    const solids = solidsNow(live);
+    updatePlayer(player, dt, wish.x, wish.z, aim, buffers, solids, true);
+    if (player.cue === 'swing') {
+      audio.swing();
+      spawn(slash, player.x + player.facingX * 0.7, 0.9, player.z + player.facingZ * 0.7, 0.22, player.facingX);
+    }
+    if (player.cue === 'spin') audio.spin();
+    if (player.cue === 'dodge') {
+      audio.dodge();
+      spawn(dust, player.x, 0.2, player.z, 0.28);
+    }
+
+    if (live.built.crate && pushCd <= 0 && wish.x > 0.65 && Math.abs(wish.z) < 0.4) {
+      const crate = live.built.crate;
+      const dist = Math.hypot(player.x - crate.x, player.z - crate.z);
+      if (dist < player.r + crate.half + 0.2 && crate.x < (live.built.plate?.x ?? 3) - 0.15) {
+        crate.x = Math.min(crate.x + TUNE.pushStep, live.built.plate?.x ?? crate.x + TUNE.pushStep);
+        crate.mesh.position.x = crate.x;
+        pushCd = 0.28;
+        audio.push();
+        spawn(dust, crate.x, 0.2, crate.z, 0.3);
       }
     }
-    sync(real);
-    pipeline.render();
+
+    for (const enemy of live.enemies) {
+      updateEnemy(enemy, dt, player.x, player.z, solids);
+      enemy.rig.mesh.position.set(enemy.x, 0, enemy.z);
+      if (enemy.cue === 'shot') {
+        shots.push({
+          x: enemy.x + enemy.aimX * 0.4,
+          z: enemy.z + enemy.aimZ * 0.4,
+          vx: enemy.aimX * 7,
+          vz: enemy.aimZ * 7,
+          life: 1.5,
+          dmg: 1,
+          magic: enemy.kind === 'wisp',
+        });
+      }
+      if (enemy.cue === 'impact') {
+        const ix = enemy.tele === 'slam' ? enemy.x : enemy.landX;
+        const iz = enemy.tele === 'slam' ? enemy.z : enemy.landZ;
+        const dist = Math.hypot(player.x - ix, player.z - iz);
+        if (dist <= enemy.impactR && dist >= enemy.impactInner) {
+          const dx = player.x - ix || 0.01;
+          const dz = player.z - iz || 0.01;
+          const len = Math.hypot(dx, dz);
+          hurt(enemy.kind === 'boss' && enemy.tele === 'slam' ? 2 : 1, dx / len, dz / len, 7);
+        }
+        trauma = Math.min(1, trauma + TUNE.shakeSlam * 0.5);
+        burstAt(ix, iz, 1, 0.45, 0.2, 12, 3);
+        audio.roar();
+      }
+      if (enemy.cue === 'summon') {
+        spawnEnemy(live, 'wisp', enemy.x + 1.8, enemy.z + 0.4);
+        spawnEnemy(live, 'wisp', enemy.x - 1.8, enemy.z + 0.4);
+        audio.roar();
+      }
+      if (enemy.cue === 'die') {
+        enemy.rig.dissolve.value = 0.02;
+        burstAt(enemy.x, enemy.z, 0.9, 0.55, 0.3, 22, 4);
+      }
+      const charging = enemy.state === 'charge' && (enemy.kind === 'beetle' || enemy.kind === 'armor' || enemy.kind === 'boss');
+      if (charging && enemy.touchCd <= 0 && Math.hypot(enemy.x - player.x, enemy.z - player.z) < enemy.r + player.r) {
+        enemy.touchCd = 0.5;
+        const dx = player.x - enemy.x || 0.01;
+        const dz = player.z - enemy.z || 0.01;
+        const len = Math.hypot(dx, dz);
+        hurt(enemy.kind === 'boss' ? 2 : 1, dx / len, dz / len, 8);
+      }
+    }
+
+    if (player.attack) {
+      let damage = player.attack.damage;
+      if (feelBonus.critEvery > 0 && (hitCount + 1) % feelBonus.critEvery === 0) damage += 2;
+      for (const enemy of live.enemies) {
+        if (!enemy.alive || player.hitIds.has(enemy.id)) continue;
+        if (!coneHit(player.attack, enemy.x, enemy.z, enemy.r)) continue;
+        player.hitIds.add(enemy.id);
+        const result = strikeEnemy(enemy, damage, player.facingX, player.facingZ);
+        onStrike(enemy, result, player.facingX, player.facingZ);
+      }
+    }
+
+    for (const shot of shots) {
+      shot.life -= dt;
+      shot.x += shot.vx * dt;
+      shot.z += shot.vz * dt;
+      burstAt(shot.x, shot.z, shot.magic ? 0.45 : 0.55, shot.magic ? 0.9 : 1, shot.magic ? 1 : 0.35, 1, 0.4);
+      if (Math.hypot(shot.x - player.x, shot.z - player.z) < player.r + 0.28) {
+        shot.life = 0;
+        const dx = player.x - shot.x || 0.01;
+        const dz = player.z - shot.z || 0.01;
+        const len = Math.hypot(dx, dz);
+        hurt(shot.dmg, dx / len, dz / len, 5);
+      }
+    }
+    for (let i = shots.length - 1; i >= 0; i--) if (shots[i]!.life <= 0) shots.splice(i, 1);
+
+    if (live.built.plan.kind === 'shop' && edges.confirm) {
+      for (const slot of live.built.shop) {
+        if (slot.sold) continue;
+        if (Math.hypot(player.x - slot.x, player.z - slot.z) > 1.5) continue;
+        const price = Math.max(1, slot.price - feelBonus.shopCut);
+        if (embers < price) continue;
+        embers -= price;
+        slot.sold = true;
+        slot.mesh.mesh.visible = false;
+        if (slot.relic) {
+          const rng = mulberry32(plan!.seed + embers * 17 + index);
+          const left = RELICS.map((relic) => relic.id).filter((id) => !owned.includes(id));
+          const pickId = left[Math.floor(rng() * left.length)];
+          if (pickId) grant(pickId);
+          else player.hp = Math.min(player.maxHp, player.hp + 2);
+        } else player.hp = Math.min(player.maxHp, player.hp + 2);
+        audio.key();
+      }
+    }
+
+    if (live.built.chest && !live.opened && live.built.plan.kind === 'treasure') {
+      const foesUp = live.enemies.some((enemy) => enemy.alive);
+      const near = Math.hypot(player.x - live.built.chest.mesh.position.x, player.z - live.built.chest.mesh.position.z) < 1.35;
+      if (!foesUp && (live.built.mimic || near)) {
+        live.opened = true;
+        live.built.chest.mesh.visible = false;
+        if (live.built.chestOpen) live.built.chestOpen.mesh.visible = true;
+        embers += Math.round(8 * feelBonus.emberGain);
+        burstAt(0, -2.2, 1, 0.85, 0.3, 18, 2.4);
+        audio.key();
+      }
+    }
+
+    const kind = live.built.plan.kind;
+    const foesDead = live.enemies.length > 0 && live.enemies.every((enemy) => !enemy.alive);
+    if (kind === 'combat' || kind === 'elite' || kind === 'boss') {
+      if (foesDead) markClear(live);
+    } else if (kind === 'puzzle' && live.built.crate && live.built.plate) {
+      if (Math.hypot(live.built.crate.x - live.built.plate.x, live.built.crate.z - live.built.plate.z) < 0.7) markClear(live);
+    } else if (kind === 'treasure' && live.opened) markClear(live);
+    else if (kind === 'shop' && player.z > 5.45) markClear(live);
+
+    if (live.clearing > 0) {
+      live.clearing -= dt;
+      if (live.clearing <= 0) {
+        if (kind === 'boss') finish(true);
+        else openOffer();
+      }
+    }
+    if (!player.alive) player.stateT += dt;
     input.endFrame();
   };
 
-  let elapsedMs = performance.now();
-  const start = () => {
-    if (started) return;
-    started = true;
-    audio.unlock();
-    audio.startDrone();
-    hud.title(false);
-    input.clearHeld();
-  };
-  const cycleGrade = () => {
-    grade = GRADES[(GRADES.indexOf(grade) + 1) % GRADES.length];
-    apply(grade);
-    hud.grade(GRADE_LABEL[grade]);
+  const pick = (choice: number) => {
+    if (mode !== 'offer') return;
+    if (choice === 4 || choice > offer.length) {
+      embers += 4;
+      audio.push();
+    } else {
+      const id = offer[choice - 1];
+      if (id) grant(id);
+    }
+    hud.offer(null);
+    nextRoom();
   };
 
-  hud.ready('press any key');
-  hud.grade(GRADE_LABEL[grade]);
-  hud.title(true);
+  const render = () => {
+    const live = rooms[index];
+    trauma = Math.max(0, trauma - 1.65 * (1 / 60));
+    const mag = trauma * trauma * shakeScale;
+    const shakeX = Math.sin(performance.now() * 0.07) * mag * 0.35;
+    const shakeZ = Math.cos(performance.now() * 0.06) * mag * 0.35;
+    const focusX = player.x + player.facingX * 0.4;
+    const focusZ = player.z + player.facingZ * 0.4;
+    camX = MathUtils.damp(camX, focusX, TUNE.camDamp, 1 / 60);
+    camZ = MathUtils.damp(camZ, focusZ, TUNE.camDamp, 1 / 60);
+    camera.position.set(camX + shakeX, TUNE.camHeight, camZ + TUNE.camBack + shakeZ);
+    camera.lookAt(camX, TUNE.camPitchLook, camZ);
+    sun.position.set(camX + 6, 14, camZ + 4);
+    sun.target.position.set(camX, 0, camZ);
+    pose(playerRig, player.x, player.z, false);
+    playerRig.mesh.position.set(player.x, 0, player.z);
+    decayFlash(playerRig, 1 / 60);
+    if (live) {
+      for (const enemy of live.enemies) {
+        pose(enemy.rig, enemy.x, enemy.z, true);
+        decayFlash(enemy.rig, 1 / 60);
+        if (!enemy.alive) {
+          enemy.rig.dissolve.value = Math.min(1.2, enemy.rig.dissolve.value + 0.02);
+          if (enemy.rig.dissolve.value > 1) enemy.rig.mesh.visible = false;
+        }
+        enemy.rig.mesh.position.set(enemy.x, 0, enemy.z);
+      }
+      for (const glow of live.built.lootGlow) {
+        pose(glow, glow.mesh.position.x, glow.mesh.position.z, true);
+        glow.yaw.value = lookYaw(glow.mesh.position.x, glow.mesh.position.z, camera.position.x, camera.position.z);
+      }
+      if (live.built.chestOpen?.mesh.visible) {
+        pose(live.built.chestOpen, live.built.chestOpen.mesh.position.x, live.built.chestOpen.mesh.position.z, true);
+      }
+    }
+    updateFlipbooks([...slash, ...dust, ...impact], 1 / 60, camera.position.x, camera.position.z);
+    particles.update(renderer, 1 / 60);
+    paintHud();
+    const note = particles.usingCompute() ? '' : ' · particles CPU';
+    hud.backend(`${backend}${bloomOn ? '' : ' · bloom off'}${note}`);
+    try {
+      post.pipeline.render();
+    } catch (err) {
+      if (bloomOn) {
+        bloomOn = false;
+        post.setBloom(false);
+        console.warn('[pixel-knight] bloom disabled after a render error', err);
+      }
+      renderer.render(scene, camera);
+    }
+  };
+
+  let last = performance.now();
+  renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    const frame = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    acc += frame;
+    let steps = 0;
+    while (acc >= TUNE.step && steps < 5) {
+      step(TUNE.step);
+      acc -= TUNE.step;
+      steps += 1;
+    }
+    render();
+  });
+
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
-  renderer.setAnimationLoop(frame);
+
+  hud.grade(GRADE_LABEL.crt);
+  hud.ready(`Daily ${dailyLabel()} · any key, or D for the daily seed`);
+  hud.objective('A short run. Six rooms. The relics change the next fight.');
+  paintHud();
+
+  const api: Game = {
+    start: (daily = false) => beginRun(daily),
+    restart: () => beginRun(false),
+    cycleGrade: () => {
+      const at = GRADES.indexOf(post.grade());
+      post.apply(GRADES[(at + 1) % GRADES.length]!);
+      hud.grade(GRADE_LABEL[post.grade()]);
+    },
+    pick,
+    buy: (id) => {
+      meta = buyUnlock(meta, id);
+      paintHud();
+    },
+    backend,
+  };
 
   if (import.meta.env.DEV) {
-    Object.assign(window, {
-      __pk: {
-        snap: () => ({
-          x: player.x,
-          z: player.z,
-          hp: player.hp,
-          state: player.state,
-          alive: player.alive,
-          enemies: enemies.map((e) => ({
-            kind: e.kind,
-            x: e.x,
-            z: e.z,
-            hp: e.hp,
-            state: e.state,
-            teleKind: e.teleKind,
-            alive: e.alive,
-          })),
-          blocks: world.blocks.map((b) => ({ id: b.id, x: b.x, z: b.z })),
-          hasKey,
-          chestOpen,
-          door,
-          won,
-          grade,
-        }),
+    const dev = {
+      mend: () => {
+        player.hp = player.maxHp;
+        player.alive = true;
+        if (player.state === 'dead') player.state = 'idle';
       },
-    });
+      snap: () => ({
+        mode,
+        backend,
+        seed: plan?.seed ?? 0,
+        label: plan?.label ?? '',
+        daily: plan?.daily ?? false,
+        room: index,
+        kind: rooms[index]?.built.plan.kind ?? '',
+        biome: rooms[index]?.built.biome.id ?? '',
+        x: player.x,
+        z: player.z,
+        hp: player.hp,
+        maxHp: player.maxHp,
+        alive: player.alive,
+        embers,
+        score,
+        combo,
+        relics: owned.slice(),
+        synergies: synergyNames(owned),
+        meta,
+        enemies: (rooms[index]?.enemies ?? []).map((enemy) => ({
+          kind: enemy.kind,
+          hp: enemy.hp,
+          state: enemy.state,
+          tele: enemy.tele,
+          alive: enemy.alive,
+          x: enemy.x,
+          z: enemy.z,
+        })),
+        crate: rooms[index]?.built.crate ? { x: rooms[index]!.built.crate!.x, z: rooms[index]!.built.crate!.z } : null,
+        plate: rooms[index]?.built.plate ? { x: rooms[index]!.built.plate!.x, z: rooms[index]!.built.plate!.z } : null,
+        bloom: bloomOn,
+        compute: particles.usingCompute(),
+      }),
+    };
+    (window as unknown as { __pk: typeof dev }).__pk = dev;
   }
-
-  return { start, restart, cycleGrade, backend };
+  return api;
 }

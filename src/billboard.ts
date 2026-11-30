@@ -8,13 +8,22 @@ import {
   Vector3,
 } from 'three/webgpu';
 import {
+  cameraPosition,
   cos,
+  dot,
   float,
   floor,
+  length,
+  max,
+  min,
   mix,
   mod,
+  normalize,
   positionLocal,
+  positionWorld,
+  pow,
   sin,
+  smoothstep,
   texture,
   time,
   uniform,
@@ -26,6 +35,12 @@ import {
 
 type NumU = { value: number };
 type VecU = { value: Vector3 };
+
+/** Four lamps, written each frame from the room's torches. Unused slots stay black. */
+export const SPRITE_LIGHTS = {
+  pos: [0, 1, 2, 3].map(() => uniform(new Vector3(0, 2, 0))),
+  col: [0, 1, 2, 3].map(() => uniform(new Vector3(0, 0, 0))),
+};
 
 export type SpriteRig = {
   mesh: Mesh;
@@ -39,6 +54,8 @@ export type SpriteRig = {
   scaleY: NumU;
   phase: NumU;
   tint: VecU;
+  dissolve: NumU;
+  glow: NumU;
   cols: number;
 };
 
@@ -70,6 +87,8 @@ export function createBillboard(
   const scaleY = uniform(1);
   const phase = uniform(Math.random() * 6);
   const tint = uniform(new Vector3(1, 1, 1));
+  const dissolve = uniform(0);
+  const glow = uniform(0);
 
   const colsN = float(cols);
   const rowsN = float(rows);
@@ -82,7 +101,39 @@ export function createBillboard(
     uv().y.add(rowsN.sub(row).sub(1)).div(rowsN),
   );
   const sampled = texture(map, atlasUv);
-  const rgb = mix(sampled.rgb.mul(tint), vec3(1, 0.95, 0.88), flash);
+  const bump = uv().mul(2).sub(1);
+  const nx = bump.x.mul(0.55);
+  const ny = bump.y.mul(0.4);
+  const nz = float(0.84);
+  const cN = cos(yaw);
+  const sN = sin(yaw);
+  const worldN = normalize(vec3(nx.mul(cN).add(nz.mul(sN)), ny, nx.mul(sN).negate().add(nz.mul(cN))));
+  const px = positionWorld;
+  const lamp = (index: number) => {
+    const delta = SPRITE_LIGHTS.pos[index]!.sub(px);
+    const dist = length(delta);
+    const ndotl = max(dot(worldN, normalize(delta)), float(0));
+    const att = float(1).div(float(1).add(dist.mul(dist).mul(0.11)));
+    return SPRITE_LIGHTS.col[index]!.mul(ndotl.add(0.35)).mul(att);
+  };
+  const lamps = lamp(0).add(lamp(1)).add(lamp(2)).add(lamp(3));
+  const viewDir = normalize(cameraPosition.sub(px));
+  const rim = pow(max(float(1).sub(max(dot(worldN, viewDir), float(0))), float(0)), float(2)).mul(0.22);
+  const lit = sampled.rgb.mul(tint).mul(min(float(0.62).add(lamps).add(rim), float(1.45)));
+  const flashed = mix(lit, vec3(1, 0.96, 0.88), flash);
+  const glowed = flashed.add(vec3(1, 0.78, 0.35).mul(glow));
+  const neighbor = (ox: number, oy: number) => texture(map, atlasUv.add(vec2(ox, oy))).a;
+  const ring = max(
+    max(neighbor(0.006, 0), neighbor(-0.006, 0)),
+    max(neighbor(0, 0.006), neighbor(0, -0.006)),
+  );
+  const edge = ring.smoothstep(0.2, 0.55).mul(float(1).sub(sampled.a.smoothstep(0.15, 0.5)));
+  const outlined = mix(vec3(0.04, 0.02, 0.05), glowed, float(1).sub(edge));
+  const noise = sin(uv().x.mul(57).add(uv().y.mul(31)).add(time.mul(2.4))).mul(0.5).add(0.5);
+  const keep = float(1).sub(smoothstep(noise.sub(0.02), noise.add(0.05), dissolve));
+  const burn = smoothstep(noise.sub(0.08), noise.add(0.02), dissolve).mul(smoothstep(float(0.02), float(0.2), dissolve));
+  const rgb = outlined.add(vec3(1, 0.42, 0.1).mul(burn));
+  const alpha = max(sampled.a, edge.mul(0.95)).mul(keep);
 
   const breathe = float(1).add(sin(time.mul(2.2).add(phase)).mul(0.012));
   const hop = sin(time.mul(9).add(phase)).max(0).mul(walking).mul(0.045);
@@ -95,8 +146,8 @@ export function createBillboard(
   const rz = x.mul(s).negate().add(p.z.mul(c));
 
   const mat = new MeshBasicNodeMaterial();
-  mat.colorNode = vec4(rgb, sampled.a);
-  mat.alphaTest = 0.45;
+  mat.colorNode = vec4(rgb, alpha);
+  mat.alphaTest = 0.28;
   mat.transparent = false;
   mat.side = FrontSide;
   mat.shadowSide = DoubleSide;
@@ -122,6 +173,8 @@ export function createBillboard(
     scaleY,
     phase,
     tint,
+    dissolve,
+    glow,
     cols,
   };
 }

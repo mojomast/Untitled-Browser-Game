@@ -14,7 +14,9 @@
         text-shadow: 0 1px 0 #1a120c;
       }
       #top, #objective, #help, #boss, #banner, #backend { position: absolute; }
-      #top { top: 14px; left: 16px; display: flex; align-items: center; gap: 14px; }
+      #top { top: 14px; left: 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; max-width: 70vw; }
+      #embers, #score, #room { font-size: 13px; letter-spacing: 0.06em; }
+      #relics { font-size: 12px; opacity: 0.9; max-width: 46vw; }
       #pips { display: flex; gap: 4px; }
       #pips i {
         width: 22px; height: 16px; display: block;
@@ -37,6 +39,7 @@
       }
       #post-toggle:hover { background: #3a2818; }
       #backend { top: 52px; right: 18px; font-size: 11px; letter-spacing: 0.08em; opacity: 0.8; }
+      #room { position: absolute; top: 78px; right: 18px; font-size: 12px; letter-spacing: 0.08em; }
       #boss { top: 16px; left: 50%; transform: translateX(-50%); width: min(420px, 70vw); text-align: center; }
       #boss[hidden] { display: none; }
       #boss span { display: block; font-size: 13px; letter-spacing: 0.14em; margin-bottom: 4px; }
@@ -75,15 +78,36 @@
       .kicker { letter-spacing: 0.28em; font-size: 12px; margin: 0 0 8px; color: #e2b15a; }
       h1 { font-weight: 700; font-size: 40px; margin: 0 0 8px; letter-spacing: 0.04em; }
       .card p { margin: 8px 0; line-height: 1.4; }
-      #title-ready { color: #e2b15a; letter-spacing: 0.16em; }
+      #title-ready { color: #e2b15a; letter-spacing: 0.08em; }
+      #offer, #summary {
+        position: absolute; inset: 0; display: grid; place-items: center;
+        background: #140e0a88; pointer-events: none;
+      }
+      #offer[hidden], #summary[hidden] { display: none; }
+      #offer .card, #summary .card { pointer-events: auto; width: min(640px, 94vw); }
+      .offers { display: grid; gap: 8px; text-align: left; margin-top: 8px; }
+      .offers button, #meta button, #again {
+        font: inherit; color: #f3e2c2; background: #2a1c14; border: 2px solid #e2b15a;
+        padding: 8px 10px; cursor: pointer; text-align: left;
+      }
+      .offers button { display: grid; grid-template-columns: 36px 1fr; grid-template-rows: auto auto; column-gap: 8px; }
+      .offers img { width: 36px; height: 36px; grid-row: 1 / span 2; image-rendering: pixelated; }
+      .offers span, #meta span { display: block; font-size: 12px; opacity: 0.85; }
+      #meta { display: grid; gap: 6px; margin-top: 10px; }
+      #meta .purse { margin: 4px 0 0; color: #e2b15a; }
+      #summary pre { white-space: pre-wrap; font: inherit; text-align: left; line-height: 1.45; }
+      h2 { margin: 0 0 6px; font-size: 28px; }
     </style>
   </head>
   <body>
     <div id="hud">
       <div id="top">
         <div id="pips"></div>
-        <img id="key" alt="" src="./px/iron_key.png" />
+        <span id="embers">0 embers</span>
+        <span id="score">0</span>
+        <span id="relics"></span>
       </div>
+      <div id="room"></div>
       <button id="post-toggle" type="button">Pixel + CRT</button>
       <div id="backend"></div>
       <div id="boss" hidden>
@@ -91,17 +115,20 @@
         <div class="track"><div id="boss-fill"></div></div>
       </div>
       <div id="objective">Painting the yard…</div>
-      <p id="help">WASD move · mouse aim · click sword · right-click spin · Space dodge · P picture · G softer shake · R restart</p>
+      <p id="help">WASD / stick move · click or A sword · right-click or X spin · Space or B dodge · 1–4 relics · E shop · P picture · B bloom · C particles · G shake · R new run · D daily</p>
       <div id="banner" hidden></div>
+      <div id="offer" hidden></div>
+      <div id="summary" hidden></div>
       <div id="title">
         <div class="card" id="title-card">
           <p class="kicker">A PROPOSAL</p>
           <h1>Pixel Knight</h1>
-          <p>Hand-drawn sprites stand in a lit 3D yard. Push the crates, take the iron key, and face the beetle.</p>
+          <p>Six rooms, one seed. Fight, shove, shop, and leave with a build. Embers you bank stay in this browser.</p>
+          <div id="meta"></div>
           <p id="title-ready">Painting sprites…</p>
         </div>
       </div>
     </div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

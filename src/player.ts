@@ -1,7 +1,7 @@
 import type { AABB } from './collision';
 import { moveCircle } from './collision';
 import type { SpriteRig } from './billboard';
-import { TUNE } from './tune';
+import { feelBonus, TUNE } from './tune';
 
 export type Buffers = { attack: number; dodge: number; spin: number };
 
@@ -120,7 +120,7 @@ function beginSpin(p: Player): void {
   p.stateT = 0;
   p.combo = false;
   p.hitIds.clear();
-  p.spinCd = TUNE.spinCd;
+  p.spinCd = Math.max(0.2, TUNE.spinCd + feelBonus.spinCd);
   p.cue = 'spin';
 }
 
@@ -132,8 +132,8 @@ function beginDodge(p: Player, wishX: number, wishZ: number): void {
   p.state = 'dodge';
   p.stateT = 0;
   p.attack = null;
-  p.iframes = Math.max(p.iframes, TUNE.dodgeIFrame);
-  p.dodgeCd = TUNE.dodgeCd;
+  p.iframes = Math.max(p.iframes, TUNE.dodgeIFrame + feelBonus.iframe);
+  p.dodgeCd = Math.max(0.12, TUNE.dodgeCd + feelBonus.dodgeCd);
   p.vx = 0;
   p.vz = 0;
   p.cue = 'dodge';
@@ -198,7 +198,7 @@ export function updatePlayer(
     const active = p.swing === 1 ? p.stateT >= 0.1 && p.stateT <= 0.24 : p.stateT >= 0.08 && p.stateT <= 0.2;
     if (active) {
       p.attack = {
-        damage: 1,
+        damage: 1 + feelBonus.damage,
         range: p.swing === 1 ? 1.28 : 1.4,
         arc: p.swing === 1 ? 1.9 : 2.15,
         ox: p.x + p.facingX * 0.38,
@@ -217,7 +217,7 @@ export function updatePlayer(
   } else if (p.state === 'spin') {
     if (p.stateT >= 0.1 && p.stateT <= 0.4) {
       p.attack = {
-        damage: 2,
+        damage: 2 + feelBonus.spinDamage,
         range: 1.82,
         arc: 7,
         ox: p.x,
@@ -281,6 +281,17 @@ export function hurtPlayer(p: Player, amount: number, dirX: number, dirZ: number
     p.stateT = 0;
   }
   return true;
+}
+
+export function placePlayer(p: Player, x: number, z: number): void {
+  p.x = x;
+  p.z = z;
+  p.vx = 0;
+  p.vz = 0;
+  p.state = p.alive ? 'idle' : 'dead';
+  p.stateT = 0;
+  p.attack = null;
+  p.combo = false;
 }
 
 export function coneHit(a: Attack, x: number, z: number, r: number): boolean {

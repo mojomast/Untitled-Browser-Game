@@ -39,10 +39,30 @@ export const TUNE = {
   pushStep: 1.75,
   pushTime: 0.16,
 
-  camHeight: 8.1,
-  camBack: 6.15,
+  camHeight: 9.2,
+  camBack: 7.4,
   camFov: 34,
   camDamp: 5.4,
   lookAhead: 1.2,
   camPitchLook: 0.9,
+};
+
+/**
+ * Relics and meta unlocks write these before a room.
+ * They are placeholders for this proposal, not a locked combat model.
+ */
+export const feelBonus = {
+  iframe: 0,
+  spinCd: 0,
+  dodgeCd: 0,
+  damage: 0,
+  spinDamage: 0,
+  glass: 0,
+  thorns: 0,
+  critEvery: 0,
+  emberGain: 1,
+  shopCut: 0,
+  secondWind: 0,
+  magnet: 0,
+  greedHp: 0,
 };

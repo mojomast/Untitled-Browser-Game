@@ -1,86 +1,105 @@
 # Pilot E — Pixel Knight 2.5D (proposal)
 
-**This is a proposal, not a decision.** It is one of several pilots. It does not lock the art style, the camera, or the stack in SPEC.md. The numbers in `src/tune.ts` are placeholders so the slice can be played.
+**This is a proposal, not a decision.** It does not lock the art style, the camera, the stack, or the meta loop in SPEC.md. Numbers in `src/tune.ts` and `src/relics.ts` are placeholders.
 
-## Pitch
+## What makes these games replayable (2025–26 notes)
 
-[Cursor] proposal: hand-drawn 2D characters standing in a lit 3D room, in the spirit of Link's Awakening (2019) crossed with HD-2D. The world is blocky and shadowed. The knight and the beetles are pixel sprites that turn to face the way they are moving and cast a shadow on the floor.
+Short notes from the games Kyle named, for this proposal only.
 
-The slice is one dungeon, about a few minutes if you fight everything:
+- **Hades.** The run is a string of short rooms, and the interesting decision is the boon on the way out, not the map. The mirror is a few permanent numbers. Heat is opt-in risk. Duo boons are the thing you chase on the next run.
+- **Dead Cells.** You pick a route, and cells only stick if you spend them before you die. The daily seed is a reason to come back on the same day as someone else.
+- **Enter the Gungeon.** Clearing a room pays you. Chests can be mimics. A new gun changes what the next room feels like, so the build is the variety.
+- **Vampire Survivors.** A level-up is never far away, the build snowballs, and meta unlocks the next toy. The hook is that the next choice is seconds away.
+- **Death's Door and Tunic** are not roguelites. What is worth stealing is a telegraph you can read, and a room that asks one question. Not a 40-hour map.
 
-1. A yard, then a hall with two armored beetles.
-2. A crate jammed in a gate. Push it north, then walk around it.
-3. An east corridor. Push the second crate onto the gold plate. The chest in the nook opens.
-4. Take the iron key and bring it to the north door.
-5. The armored beetle in the last room lunges, then slams. The slam is safe if you stand against it. When it falls, press R to walk the yard again.
+The pattern this pilot copies: a run of about ten minutes, a shareable daily seed, one obvious meta currency, a build that changes the next room, and risk as a chest or an elite rather than a spreadsheet.
 
-You can skip the hall beetles. The key does not require them. They are there so the combat can be felt before the mini-boss.
+## three.js r187, for a 2.5D pixel look
+
+`three` and `@types/three` stay on **0.187.0**. Imports are `three/webgpu` and `three/tsl` only.
+
+- `WebGPURenderer` with `await renderer.init()`, and the automatic WebGL2 fallback. `?gl=1` sets `forceWebGL`. On WebGL2, TSL compute runs through transform feedback; on WebGPU it is a real compute pass.
+- `RenderPipeline` (the r187 name). `pixelationPass`, then CRT nodes (`barrelUV`, `barrelMask`, `scanlines`, `vignette`) plus a hand-sampled horizontal bleed. `retroPass` is still avoided: it replaces materials and would drop the sprite graph.
+- `bloom()` from `BloomNode.js`, added on the pixel texture after the barrel sample. Key **B** sets the amount to zero. Default is on, threshold high, so loot and magic bloom and the knight does not.
+- Sprite lighting is in the billboard color node: a fake normal from the quad, yaw-rotated with the same yaw as `positionNode`, four point-light uniforms, a fill, and a rim from `cameraPosition`. An outline is four extra atlas taps. A dissolve uniform eats the alpha-test so the shadow shrinks on death. Hit flash is the same uniform as round 1.
+- GPU particles use `instancedArray` and `Fn(() => …).compute()`. If `renderer.compute` throws, the same buffers step on the CPU. Key **C** toggles that path. The HUD notes a CPU fallback.
+- Biome tint is a vec3 multiplied in every grade, so crypt / garden / forge shift the palette without rebuilding the pipeline. Two torch `PointLight`s per room cast shadows (256²). The sun shadow stays.
+
+## The run
+
+One room on screen. You enter at the south. Clearing it offers three relics and a fourth choice, "leave it" for a few embers. Six rooms, last one a boss. The sequence is picked from a few templates by a mulberry32 stream. Same seed, same rooms. **D** on the title starts the UTC daily seed. `?seed=<number>` starts that seed. A random run hashes the clock.
+
+Room types: combat, puzzle (crate, east only, onto a plate), treasure (a chest; sometimes a slime is the chest), shop (embers, walk south to leave), elite (living armor), boss (armored beetle, and wisps under half health).
+
+Foes, each with its own telegraph:
+
+| Foe | Tell |
+|---|---|
+| Beetle | Red lane, then a charge. Contact only during the charge. |
+| Goblin | Backs off and fires a shot after a short aim. |
+| Slime | Hops onto a marked circle. The center is the danger. |
+| Living armor | Slow ring that is safe up close, then a charge. |
+| Willow wisp | Boss summon. Glows, and shoots. |
+| Boss beetle | Charge, charge, slam. The slam ring is safe against the body. Under half health it calls two wisps. |
+
+Relics write `feelBonus` in `src/tune.ts`. Named pairs: Cinder (edge + candle), Spite (glass + thorn), Dervish (shadow + dervish), Hoard (greed + magnet). Embers drop from kills and chests. About 40% of unspent embers bank on the summary, plus a win bonus. The purse is `localStorage` key `pixel-knight-meta-v1` (embers and four unlocks: purse, heart, roll, keen edge). Score is hits and kills times a combo multiplier, plus a room clear. **R** from the summary or from play starts another run.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| WASD or arrows | Move. Facing follows the last move, unless the mouse has moved in the last moment. |
-| Mouse move | Aim the sword on the floor. |
-| Left click, J, or F | Light swing. A second press near the end of the swing queues the follow-up. |
-| Right click or K | Spin. Hits all the way around. |
-| Space or Shift | Dodge roll. The middle of the roll has invulnerability. |
-| P, or the button at the top right | Cycle the picture: Pixel + CRT, Pixel, Clean. |
-| G | Soften the screen shake. |
-| R | Restart the slice. Any key or a click on the title card starts it. |
+| WASD, arrows, left stick, d-pad | Move. |
+| Mouse | Aim, if it moved recently. |
+| Click, J, F, or gamepad A | Light swing. |
+| Right click, K, or X | Spin. |
+| Space, Shift, or B | Dodge. |
+| 1–4, or d-pad | Relic choice. 4 leaves it. |
+| E, Enter, or Y | Buy at a stall, or take the first relic card. |
+| P | Picture: Pixel + CRT, Pixel, Clean. |
+| B | Bloom on or off. |
+| C | Compute particles, or the CPU fallback. |
+| G | Softer shake. |
+| R, or Start | New run. |
+| D on the title | Daily seed. |
 
-Attack, dodge, and spin are buffered for a short window, so a press during a swing still comes out.
+Gamepad buttons follow the standard mapping. This environment had no pad attached, so that path was not played.
 
-## What the slice is showing off
+## Where the new pieces live
 
-Two things, on purpose:
-
-1. **Animated billboard sprites written in TSL.** Each character is an upright quad, not a `THREE.Sprite` (sprites in this three.js do not cast shadows). A TSL graph picks a column of the atlas for the facing and a row for a bobbing walk, turns the quad with the camera so the shadow pass does not spin it toward the light, and alpha-tests the silhouette so the shadow has the sprite's shape.
-2. **A pixelation pass plus a CRT grade, with a toggle.** The default picture is the low-resolution pass with a light barrel, a little color bleed, scanlines, and a vignette. P cycles to pixelation alone, then to the untouched render.
-
-Around that, the slice has the Phase 0 beats: move, hit, get hit, die, restart, plus one push-puzzle and one mini-boss so the sprites have to read while the camera moves and the lights change.
-
-## three.js r187, and where
-
-`three` and `@types/three` are pinned to **0.187.0**. Imports come from `three/webgpu` and `three/tsl` only, so the WebGL and WebGPU node graphs are the same objects. Vite's build target is `esnext` (`vite.config.ts`).
-
-| Feature | Where |
+| Piece | File |
 |---|---|
-| `WebGPURenderer` from `three/webgpu`. `await renderer.init()` before the loop. `?gl=1` sets `forceWebGL`. | `src/game.ts` |
-| Automatic WebGL2 fallback when no WebGPU adapter exists. The HUD prints which backend came up. | `src/game.ts` |
-| TSL `MeshBasicNodeMaterial` (`colorNode`, `positionNode`, `alphaTest`) for sprites and flipbook effects. | `src/billboard.ts`, `src/vfx.ts` |
-| TSL `MeshStandardNodeMaterial.colorNode` for tiled floors and walls. `Texture.repeat` was not reliable on the node material, so the tile count is a UV scale. | `src/world.ts` |
-| `RenderPipeline` (the r187 name for the old post-processing graph). `outputNode` swaps the grade; `needsUpdate` is set when it swaps. | `src/post.ts` |
-| `pixelationPass` from `three/addons/tsl/display/PixelationPassNode.js`. | `src/post.ts` |
-| `barrelUV`, `barrelMask`, `scanlines`, `vignette` from `three/addons/tsl/display/CRT.js`. A short horizontal bleed is sampled by hand. | `src/post.ts` |
-| Shadow map on the directional light. `PCFShadowMap`, because `PCFSoftShadowMap` is removed in this revision and the renderer warns if you ask for it. | `src/game.ts` |
+| Seed, daily label, shuffle | `src/rng.ts` |
+| Room plans and the greybox room | `src/rooms.ts` |
+| Relics and the four named pairs | `src/relics.ts` |
+| localStorage purse | `src/meta.ts` |
+| Foes and telegraphs | `src/enemy.ts` |
+| Compute particles | `src/particles.ts` |
+| Sprite light, outline, dissolve | `src/billboard.ts` |
+| Bloom, CRT, biome tint | `src/post.ts` |
+| Run director, score, summary | `src/game.ts` |
 
-`retroPass` is not used. It replaces the scene's materials, which would throw away the sprite alpha-test graph. The pixelation pass renders the real materials, then the CRT grade samples that image.
+## How this still answers the open questions
 
-## How this answers the open questions
+SPEC stays unlocked.
 
-SPEC still has these blank, and this pilot does not fill them in:
-
-- **Characters: full 3D models, or 2D sprites in a 3D world?** The slice is the sprite answer. The knight reads at the size of the crates, turns when he moves, and throws a shadow. A 3D-model pilot can sit beside this and the two can be compared on the same kind of room.
-- **Art style: low-poly, voxel, toon-shaded, or sprites in 3D?** This is "sprites in 3D", with a pixelation grade so the 3D floor sits closer to the sprite texels. Turn the grade to Clean (P twice) to see the same scene without that disguise.
-- **Camera.** Fixed angled perspective, no player orbit. Height, distance, and field of view are in `src/tune.ts`. Orthographic is not tried.
-- **World building.** Hand-placed boxes in `src/world.ts`, not tiles from a level editor and not a Blender scene. The floors use tiled pixel textures.
-- **Input.** Keyboard and mouse. No gamepad in this slice.
-- **Audio.** A few synthesized Web Audio bleeps. The asset library had no audio files.
+- **Sprites or models?** Still the sprite answer. They now take torch light, a rim, an outline, and a dissolve, and they still cast a shadow.
+- **Art style?** Sprites in a 3D room, with a pixel grade and a per-biome tint. Clean (P twice) shows the scene without the grade.
+- **Camera.** Same fixed angled perspective. Values in `src/tune.ts`.
+- **World building.** Rooms are assembled in code from a seed, not from an editor.
+- **Input.** Keyboard, mouse, and a standard gamepad.
+- **Meta.** One browser purse. Not an account, not a server.
 
 ## Known limits
 
-- The walk cycle is not real animation. The library has one drawing per facing. The legs are shifted a pixel and a TSL hop sells the step. Side and three-quarter views flip on the vertical axis, so a left-facing frame is the right-facing drawing mirrored.
-- Sprites are unlit. The room is lit; the characters are not. That is the HD-2D look this pilot is testing, and it is also a limit.
-- `THREE.Sprite` cannot cast shadows here, so the characters are meshes. The shadow is an alpha-tested silhouette, and it is softer than the sprite (PCF, not the removed soft map).
-- The CRT grade is mild on purpose. A stronger barrel made the room unreadable. Scanlines and the vignette are still easy to miss on a bright floor. The toggle is there so that can be judged.
-- The first shader compile can hitch for a frame. The play loop starts after `renderer.init()` and the assets have loaded.
-- One room, no save, no gamepad, no real attack drawings (the swing is a flipbook of the slash sheet).
-- The gate crate accepts a single shove north and then locks, so it cannot be walked down the corridor. The vault crate only slides east and locks on the plate. That is puzzle scaffolding, not a general physics model.
-- Grunt beetles deal damage on the lunge telegraph and the charge, not by merely standing next to you. The boss's slam misses anyone close to its body.
-- Audio is synthesized. Nothing from the sprite pack is audio.
-- This environment's browser had no WebGPU adapter, so the tested path is the **WebGL2 fallback**. WebGPU is the first path the renderer tries; it was not exercised on a real adapter here.
-- The sprites are from a private library (see CREDITS.md). Confirm before any public deploy.
+- Walk cycles are still a one-pixel leg shift. The library has one drawing per facing.
+- The fake sprite normal is a lighting trick, not a painted normal map. Four lamps, then it clamps so a torch cannot blow the knight out.
+- Bloom is mild. A lower threshold turned the knight into a blob on the WebGL2 fallback, so magic and loot carry the glow and the knight stays under the cutoff.
+- The CRT barrel is still small. A strong barrel made the room unreadable.
+- Compute particles worked on the WebGL2 fallback here (transform feedback, no CPU note in the HUD). They were not timed on a discrete GPU. If `compute` throws, the HUD says `particles CPU`.
+- This browser had no WebGPU adapter. The played path is the **WebGL2 fallback**. `?gl=1` also boots.
+- Crates are one-axis puzzle pushes, not a physics solver.
+- Audio is still synthesized. The pack has no audio.
+- The bot that played an unassisted run died in room 3. Combat, a relic pick, a treasure chest (greed multiplied the embers), and the summary all happened. Shop and puzzle were cleared in an earlier pass of the same build. Elite and boss are in the generator; that unassisted run did not reach them.
 
 ## Play it
 
@@ -89,4 +108,6 @@ npm install
 npm run dev
 ```
 
-`npm run build` typechecks and writes `dist/`. Add `?gl=1` to force the WebGL2 backend even when WebGPU is available.
+`npm run build` typechecks and writes `dist/`. The Pages job appends `--base` for `/pilots/pixel-knight/`. Asset URLs use `import.meta.env.BASE_URL` or a relative `./px/` path. The script tag is `./src/main.ts`.
+
+In a dev build, `window.__pk.snap()` returns the run and `window.__pk.mend()` refills health. Both are stripped from the production bundle.

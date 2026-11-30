@@ -26,13 +26,13 @@ This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement
 
 Done on this branch:
 - three.js pinned to 0.187.0. `npm run build` passes.
-- Playable sprites-in-3D slice, now being deepened into a seeded run (see the pilot doc). The greybox on `main` is still the baseline.
+- Seeded six-room run: combat, puzzle, treasure, shop, elite, boss; relics with a few named pairs; embers and a `localStorage` purse; score and a run summary. Sprites take torch light, an outline, and a dissolve. Bloom and compute particles have toggles and a WebGL2 path. See the pilot doc. The greybox on `main` is still the baseline.
 
 ## Next up
 
-Keep this pilot a proposal. Deepen the run (rooms, relics, meta) without deciding the team's stack or art style. If the proposal is dropped, `main` stays on the Phase 0 greybox plan.
+Keep this pilot a proposal. The run is playable; a human playtest is the gate, especially elite and boss feel, relic numbers, and whether the CRT grade should stay this mild. Do not decide the team's stack or art style from this branch. If the proposal is dropped, `main` stays on the Phase 0 greybox plan.
 
-The slice is already split into modules under `src/` (`player.ts`, `enemy.ts`, `world.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules.
+Modules live under `src/` (`game.ts`, `rooms.ts`, `player.ts`, `enemy.ts`, `relics.ts`, `billboard.ts`, `post.ts`, `particles.ts`, and the rest). Keep new work in modules.
 
 ## Commands
 
