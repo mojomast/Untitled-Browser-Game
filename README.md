@@ -33,4 +33,8 @@ assets-src/         source files (.blend etc.) that are not shipped
 ## Deploy
 
 Pushing to `main` builds and deploys to GitHub Pages through `.github/workflows/deploy.yml`.
-One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions**.
+One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions** (done).
+
+`main` is the site root: https://usr-frank.github.io/Untitled-Browser-Game/
+
+Remote branches named `pilot/<slug>` are built in that same workflow and published at `/pilots/<slug>/`. The index is https://usr-frank.github.io/Untitled-Browser-Game/pilots/ . A branch that fails `npm run build` is skipped. The workflow passes `vite build --base=/<repo>/pilots/<slug>/` (from the Pages base path). A pilot stays subpath-safe when its Vite `base` can be overridden that way — `base: './'` in config is fine — and when the game does not hard-code root-absolute asset URLs such as `src="/assets/..."`. The dev entry `src="/src/main.ts"` is fine: Vite rewrites it. Prefer `./src/main.ts` if you want the source to match. The job also runs on `workflow_dispatch` and every 6 hours, so a new pilot branch shows up without a commit on `main`.

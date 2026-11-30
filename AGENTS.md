@@ -20,23 +20,17 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-11-30)
 
-This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight.md](docs/pilots/pixel-knight.md). Nothing in SPEC.md is locked by this pilot except the changelog row that points at it.
+This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight.md](docs/pilots/pixel-knight.md). Nothing in SPEC.md is locked by this pilot except the changelog rows that point at it.
+
+`main` is live at https://usr-frank.github.io/Untitled-Browser-Game/ . The Pages workflow also builds every remote `pilot/*` branch into `/pilots/<slug>/` (this one: `/pilots/pixel-knight/`) on a push to `main`, `workflow_dispatch`, or every 6 hours. A pilot that fails `npm run build` is skipped. Stay subpath-safe: Vite `base` is overridden with `--base`, and asset URLs go through `import.meta.env.BASE_URL` or relative paths.
 
 Done on this branch:
-- three.js bumped to exactly 0.187.0 (`@types/three` to match). `package-lock.json` is committed. `npm run build` passes.
-- Playable slice: one dungeon, melee, two beetles, a push-crate gate, a locked door with a key, an armored-beetle mini-boss, death and restart. TSL billboard sprites that cast shadows, plus a pixelation + CRT grade with a toggle.
-- Sprites are from Kyle's assetrizz `pixel_32` pack, copied under `public/px/`. See CREDITS.md.
-
-Still true for the repo:
-- **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
-- The greybox starter on `main` is still the baseline. This pilot does not decide the stack or the art style.
+- three.js pinned to 0.187.0. `npm run build` passes.
+- Playable sprites-in-3D slice, now being deepened into a seeded run (see the pilot doc). The greybox on `main` is still the baseline.
 
 ## Next up
 
-A person (Kyle, then usr-frank) should play the slice and say whether sprites-in-3D are worth a second pass. Do not grow this branch into Phase 1. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
-
-1. One character, one room, attack, one enemy, death and restart.
-2. Human playtest before any more systems.
+Keep this pilot a proposal. Deepen the run (rooms, relics, meta) without deciding the team's stack or art style. If the proposal is dropped, `main` stays on the Phase 0 greybox plan.
 
 The slice is already split into modules under `src/` (`player.ts`, `enemy.ts`, `world.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules.
 
