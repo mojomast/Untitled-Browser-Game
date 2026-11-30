@@ -21,10 +21,9 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 ## Current status (2026-11-30)
 
 Done:
-- The starter installs, typechecks, and builds on Node 20+ (`package-lock.json` is in the repo). `three` is pinned to 0.187.0.
 - **Proposal, not a locked direction:** branch `pilot/ashen-door` is Pilot A, a Death's Door-style crypt slice. Pitch, controls, the r187 look stack, and the open questions it speaks to are in [docs/pilots/ashen-door.md](docs/pilots/ashen-door.md).
-- The slice has a start, a shield knight, three braziers and a grate, a crow-reaper, a death card, and a restart. Modules live under `src/`. Feel numbers are placeholders.
-- GitHub Pages on `main` is live at https://usr-frank.github.io/Untitled-Browser-Game/ . The workflow also builds every remote `pilot/*` branch into `/pilots/<slug>/`. This branch is meant to land at `/pilots/ashen-door/`. `npm run build` ends in `vite build`, so `--base` from that workflow is honored. Asset URLs stay relative.
+- The slice has a start, a shield knight, three braziers and a grate, a crow-reaper, a death card, and a restart. Modules live under `src/`. Feel numbers are placeholders. `three` is pinned to 0.187.0.
+- GitHub Pages on `main` is live at https://usr-frank.github.io/Untitled-Browser-Game/ . The same workflow builds every remote `pilot/*` branch into `/pilots/<slug>/` (slug is the branch name after `pilot/`) and writes a `/pilots/` index. A pilot that fails to build is skipped. Refresh is a push to `main`, `workflow_dispatch`, or a cron every 6 hours. This branch is meant to land at `/pilots/ashen-door/`. `npm run build` ends in `vite build`, so that job's `--base` is honored.
 
 Still true:
 - The crypt look, the crow, and the combat numbers are one offer. SPEC.md open questions stay open.

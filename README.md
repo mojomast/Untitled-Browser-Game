@@ -37,4 +37,4 @@ assets-src/         source files (.blend etc.) that are not shipped
 
 `main` is the site root: https://usr-frank.github.io/Untitled-Browser-Game/
 
-Remote branches named `pilot/<slug>` are built by the same workflow and published at `/pilots/<slug>/`. This branch's slug is `ashen-door`. The build script ends in `vite build`, and the config `base` is `./`, so the workflow can pass `--base=/<repo>/pilots/<slug>/`. The page does not hard-code root-absolute asset URLs. The dev entry is `./src/main.ts`.
+Remote branches named `pilot/<slug>` are built by that same workflow and published at `/pilots/<slug>/`. The index is https://usr-frank.github.io/Untitled-Browser-Game/pilots/ . This branch's slug is `ashen-door`. The build script ends in `vite build`, and `base` in config is `./`, so the workflow can pass `--base=/<repo>/pilots/<slug>/`. The page does not hard-code root-absolute asset URLs. The dev entry is `./src/main.ts`. A branch that fails `npm run build` is skipped. The job also runs on `workflow_dispatch` and every 6 hours.
