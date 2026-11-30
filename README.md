@@ -17,19 +17,24 @@ npm run build     # typecheck + production build into dist/
 npm run preview   # serve the production build locally
 ```
 
-Controls (placeholder): WASD or arrow keys to move.
+This branch is the **Ashen Door** proposal (one crypt, not a locked direction). How to play it, and what it is offering, is in [docs/pilots/ashen-door.md](docs/pilots/ashen-door.md).
+
+Controls (placeholder): WASD or arrows to move, mouse to aim, tap to cut, hold to throw a spark, Space to roll, R to restart.
 
 ## Layout
 
 ```
 index.html          page shell
-src/main.ts         renderer, scene, camera, game loop
-src/input.ts        keyboard input
+src/main.ts         boot, loop
+src/game.ts         the crypt's rules (placeholder numbers)
+src/pipeline.ts     WebGPURenderer, TSL look stack
+src/input.ts        keyboard and mouse
 public/             static files copied as-is (put glTF/GLB, audio here)
 assets-src/         source files (.blend etc.) that are not shipped
 ```
 
 ## Deploy
 
-Pushing to `main` builds and deploys to GitHub Pages through `.github/workflows/deploy.yml`.
-One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions**.
+`main` is the site root: https://usr-frank.github.io/Untitled-Browser-Game/
+
+Remote branches named `pilot/<slug>` are built by the same workflow and published at `/pilots/<slug>/`. This branch's slug is `ashen-door`. The build script ends in `vite build`, and the config `base` is `./`, so the workflow can pass `--base=/<repo>/pilots/<slug>/`. The page does not hard-code root-absolute asset URLs. The dev entry is `./src/main.ts`.

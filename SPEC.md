@@ -139,6 +139,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-30 | Grok, for Kyle | Proposal pilot "Ashen Door" (branch `pilot/ashen-door`): one fogged crypt, a shield knight, three braziers, a crow-reaper, on three.js 0.187 WebGPURenderer/TSL. Not a locked direction. Notes in docs/pilots/ashen-door.md |
 | 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | usr-frank takes Content lead for now and can help with code; Code lead still open |
 | 2026-11-29 | Claude, for usr-frank | Moved the spec from the Claude Doc into the repo as SPEC.md, now the source of truth; "own tab" rule became "own file in docs/"; added an edit-in-the-repo rule |

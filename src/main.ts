@@ -1,97 +1,90 @@
-import * as THREE from 'three';
+import { Scene, Timer } from 'three/webgpu';
+import { createBoss, createKnight, createPlayer } from './actors';
+import { AudioBus } from './audio';
+import { FollowCamera } from './camera';
+import { Fx } from './fx';
+import { Game, debug } from './game';
+import { Hud } from './hud';
 import { Input } from './input';
+import { applyFog, bootRenderer, createPipeline } from './pipeline';
+import { buildWorld } from './world';
 
-// Starter scene: a greybox room, a placeholder player, and an angled overhead camera.
-// Everything here is a placeholder until the spec's camera and art decisions are made.
+/**
+ * Ashen Door — a proposal slice, not a locked direction.
+ * One crypt, one shield knight, three braziers, one crow-reaper.
+ * Feel numbers and the look are placeholders for usr-frank to react to.
+ */
+async function main(): Promise<void> {
+  const hud = new Hud();
+  hud.setBadge('lighting the crypt…');
+  const { renderer, path } = await bootRenderer();
+  const scene = new Scene();
+  applyFog(scene);
+  const world = buildWorld(scene);
+  const player = createPlayer(scene);
+  const knight = createKnight(scene);
+  const boss = createBoss(scene);
+  const fx = new Fx(scene);
+  const input = new Input(renderer.domElement);
+  const audio = new AudioBus();
+  const camera = new FollowCamera();
+  const game = new Game(world, player, knight, boss, fx, hud, input, audio, camera);
+  hud.onShakeToggle = () => game.toggleShake();
 
-const ROOM_SIZE = 20;
-const PLAYER_SPEED = 6; // units per second
-const CAMERA_OFFSET = new THREE.Vector3(0, 14, 10); // angled overhead view
+  game.sync(1, 0, false);
+  renderer.render(scene, camera.camera);
+  const pipeline = createPipeline(renderer, scene, camera.camera, world.sun);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-document.body.appendChild(renderer.domElement);
+  const shadowMap = world.sun.shadow.map as { depthTexture?: unknown } | null;
+  debug.shadowReady = Boolean(shadowMap && shadowMap.depthTexture);
+  debug.rendererPath = path;
+  hud.setBadge(path === 'webgpu' ? 'renderer · webgpu' : 'renderer · webgl2');
+  window.__ashen = debug;
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1d24);
+  const timer = new Timer();
+  let acc = 0;
+  const step = 1 / 60;
+  renderer.setAnimationLoop(() => {
+    // performance.now() only. The rAF timestamp can sit behind that clock after a
+    // long shader compile and rewind the sim.
+    timer.update();
+    const realDt = Math.min(0.05, Math.max(0, timer.getDelta()));
+    game.beginFrame();
+    if (game.hitstop > 0) {
+      game.hitstop = Math.max(0, game.hitstop - realDt);
+      game.sync(1, realDt, true);
+    } else {
+      acc = Math.max(0, Math.min(0.1, acc + realDt));
+      let guard = 0;
+      while (acc >= step && guard++ < 4) {
+        game.step(step);
+        acc -= step;
+        if (game.hitstop > 0) {
+          acc = 0;
+          break;
+        }
+      }
+      game.sync(acc / step, realDt, false);
+    }
+    game.endFrame();
+    pipeline.render();
+    debug.ready = true;
+  });
 
-const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 200);
-
-// Lighting
-scene.add(new THREE.HemisphereLight(0xdde6ff, 0x30281e, 0.8));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(8, 16, 6);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-const s = ROOM_SIZE / 2 + 2;
-Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s });
-scene.add(sun);
-
-// Greybox room: floor plus four low walls
-const floor = new THREE.Mesh(
-  new THREE.PlaneGeometry(ROOM_SIZE, ROOM_SIZE),
-  new THREE.MeshStandardMaterial({ color: 0x777777 }),
-);
-floor.rotation.x = -Math.PI / 2;
-floor.receiveShadow = true;
-scene.add(floor);
-
-const wallMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
-const half = ROOM_SIZE / 2;
-for (const [x, z, w, d] of [
-  [0, -half, ROOM_SIZE, 1],
-  [0, half, ROOM_SIZE, 1],
-  [-half, 0, 1, ROOM_SIZE],
-  [half, 0, 1, ROOM_SIZE],
-] as const) {
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, d), wallMat);
-  wall.position.set(x, 0.75, z);
-  wall.castShadow = wall.receiveShadow = true;
-  scene.add(wall);
+  window.addEventListener('resize', () => {
+    camera.resize();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
 }
 
-// Placeholder player
-const player = new THREE.Mesh(
-  new THREE.CapsuleGeometry(0.4, 0.8, 4, 12),
-  new THREE.MeshStandardMaterial({ color: 0x4fa3ff }),
-);
-player.position.y = 0.8;
-player.castShadow = true;
-scene.add(player);
-
-const input = new Input();
-const clock = new THREE.Clock();
-const move = new THREE.Vector3();
-const bound = half - 0.5 - 0.4; // inside walls, minus player radius
-
-function update(dt: number) {
-  const { x, y } = input.moveAxis();
-  move.set(x, 0, -y);
-  if (move.lengthSq() > 0) {
-    move.normalize().multiplyScalar(PLAYER_SPEED * dt);
-    player.position.add(move);
-    player.position.x = THREE.MathUtils.clamp(player.position.x, -bound, bound);
-    player.position.z = THREE.MathUtils.clamp(player.position.z, -bound, bound);
-    player.rotation.y = Math.atan2(x, -y);
+declare global {
+  interface Window {
+    __ashen?: typeof debug;
   }
-
-  camera.position.copy(player.position).add(CAMERA_OFFSET);
-  camera.lookAt(player.position);
 }
 
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.1); // clamp so a tab switch doesn't teleport the player
-  update(dt);
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
-}
-
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+main().catch((err: unknown) => {
+  const badge = document.getElementById('badge');
+  if (badge) badge.textContent = 'failed to start';
+  console.error(err);
 });
-
-frame();
