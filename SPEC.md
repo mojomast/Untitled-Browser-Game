@@ -64,6 +64,7 @@ Proposal: split into a Code lead and a Content lead, so every area has one perso
 
 | Area | Covers | Owner |
 |---|---|---|
+| 2026-11-30 | Claude, for usr-frank | Verified the build, committed package-lock.json, added configure-pages to the deploy workflow. No spec content changed |
 | Engine and rendering | three.js scene, camera, lighting, performance | Code lead |
 | Player controller and combat systems | Movement, attacks, hitboxes, damage, health | Code lead |
 | Enemies and AI | Behaviours, spawning, tuning | Both |

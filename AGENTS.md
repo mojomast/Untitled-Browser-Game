@@ -18,23 +18,23 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-29)
+## Current status (2026-11-30)
 
 Done:
 - Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
 - GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
 - Spec moved into the repo; draft phase table added.
+- Build verified (2026-11-30): `npm install && npm run build` passes on Node 22, the built page renders the room and the player moves; `package-lock.json` committed. The build job in CI also passes.
 
 Not yet verified:
-- **The code has never been installed, built or run.** It was written on a machine without Node. First job for anyone with Node: `npm install && npm run build && npm run dev`, fix anything that breaks, then commit the generated `package-lock.json`.
-- **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+- **GitHub Pages is not turned on yet** (deploy job fails with `404 … Ensure GitHub Pages has been enabled`). The repo owner must set Settings → Pages → Source to **GitHub Actions**, then re-run the workflow. The workflow and `base: './'` in `vite.config.ts` are fine. Live URL once enabled: https://usr-frank.github.io/Untitled-Browser-Game/
 
 ## Next up: Phase 0 prototype
 
 The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
 
 Suggested order:
-1. Verify the build (above).
+1. Turn on GitHub Pages (above) and check the live URL.
 2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
 3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
 4. Player health, death, and restart (a simple HUD line is enough).

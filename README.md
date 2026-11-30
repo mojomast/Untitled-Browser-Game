@@ -32,4 +32,6 @@ assets-src/         source files (.blend etc.) that are not shipped
 ## Deploy
 
 Pushing to `main` builds and deploys to GitHub Pages through `.github/workflows/deploy.yml`.
-One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions**.
+One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions**, then re-run the workflow (Actions → Deploy to GitHub Pages → Run workflow).
+
+Live build: https://usr-frank.github.io/Untitled-Browser-Game/
