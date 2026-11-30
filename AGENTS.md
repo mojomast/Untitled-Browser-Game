@@ -25,17 +25,16 @@ This branch is **Pilot B, a proposal** for usr-frank. It is not a locked directi
 Main's Pages workflow publishes this branch at `/pilots/little-fox-diorama/` when the branch is on the remote. The site root stays `main`.
 
 On this branch:
-- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with the built-in WebGL2 fallback, TSL toon and wind materials, and a `RenderPipeline` of GTAO, outline, tilt-shift DOF, and FXAA.
-- A playable garden: fox movement and a three-hit melee, dodge with i-frames, block, splitting slimes, two pressure plates and a gate, the Moss Warden mini-boss, hearts, death, and restart.
-- The code is split under `src/game/` and `src/render/`. Feel numbers are placeholders in `src/game/tune.ts`.
-- Played through once on the WebGL2 fallback (`?webgl`): slimes split, both plates opened the gate, the Moss Warden went down. SwiftShader WebGPU created an adapter here and then lost the device, so that path was not the one rendered.
+- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with the built-in WebGL2 fallback. Pretty quality is GTAO (half-res, then a blur), bloom, outline, tilt-shift DOF, and FXAA. Lite quality is the scene and the outline. `?webgl` forces WebGL2. Q toggles quality.
+- A seeded run of small dioramas: combat, a shuffled sun-court / nook / shrine, an elite, and the Moss Warden. Charms, petals, a daily seed, and browser-local unlocks. The fox has a procedural walk and run. Keyboard, mouse, and a standard gamepad.
+- Feel numbers are placeholders in `src/game/tune.ts`. The write-up, including the research notes, is the pilot doc.
 - `npm run build -- --base /<repo>/pilots/little-fox-diorama/` is how Pages should publish this branch. Vite's own `base` stays `./`, and the source does not hard-code root-absolute asset URLs.
 
 Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/ (first green deploy 2026-11-30). This branch does not deploy by itself and does not merge to `main`.
 
 ## Next up
 
-A person should play the slice and say whether this direction is worth keeping. Don't treat the pilot as a spec decision. If it is worth keeping, the next chunk is a human playtest of feel (speed, swing timing, slime split, warden), then stop. The gate to anything larger is still that playtest.
+A person should play a run and say whether this direction is worth keeping. Don't treat the pilot as a spec decision. The open question in SPEC.md is the run shape. The gate to anything larger is still a human playtest of feel.
 
 ## Commands
 

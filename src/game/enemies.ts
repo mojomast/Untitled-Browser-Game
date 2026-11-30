@@ -8,7 +8,12 @@ import { hurtPlayer, isBlocking } from './player';
 
 export interface Actor {
   id: number;
-  kind: 'slime' | 'boss';
+  kind: 'slime' | 'boss' | 'beetle' | 'wisp';
+  burn: number;
+  dying: number;
+  resolved: boolean;
+  homeX: number;
+  homeZ: number;
   gen: number;
   x: number;
   z: number;
@@ -86,7 +91,7 @@ export function spawnSlime(scene: THREE.Scene, selected: THREE.Object3D[], x: nu
   lane.visible = false;
   scene.add(lane);
 
-  return {
+  return actor({
     id: nextId++,
     kind: 'slime',
     gen: g,
@@ -115,7 +120,7 @@ export function spawnSlime(scene: THREE.Scene, selected: THREE.Object3D[], x: nu
     lane,
     flashU,
     age: Math.random() * 4,
-  };
+  });
 }
 
 export function spawnBoss(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Actor {
@@ -175,7 +180,7 @@ export function spawnBoss(scene: THREE.Scene, selected: THREE.Object3D[], x: num
   lane.renderOrder = 2;
   scene.add(lane);
 
-  return {
+  return actor({
     id: nextId++,
     kind: 'boss',
     gen: 0,
@@ -204,7 +209,11 @@ export function spawnBoss(scene: THREE.Scene, selected: THREE.Object3D[], x: num
     lane,
     flashU,
     age: 0,
-  };
+  });
+}
+
+function actor(init: Omit<Actor, 'burn' | 'dying' | 'resolved' | 'homeX' | 'homeZ'>): Actor {
+  return { burn: 0, dying: 0, resolved: false, homeX: init.x, homeZ: init.z, ...init };
 }
 
 export function removeActor(actor: Actor, scene: THREE.Scene, selected: THREE.Object3D[]): void {
@@ -214,6 +223,140 @@ export function removeActor(actor: Actor, scene: THREE.Scene, selected: THREE.Ob
   scene.remove(actor.lane);
   const i = selected.indexOf(actor.root);
   if (i >= 0) selected.splice(i, 1);
+}
+
+export function spawnEnemy(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  kind: Actor['kind'],
+  x: number,
+  z: number,
+  gen = 0,
+): Actor {
+  if (kind === 'boss') return spawnBoss(scene, selected, x, z);
+  if (kind === 'beetle') return spawnBeetle(scene, selected, x, z);
+  if (kind === 'wisp') return spawnWisp(scene, selected, x, z);
+  return spawnSlime(scene, selected, x, z, gen);
+}
+
+export function spawnBeetle(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Actor {
+  const flashU = uniform(0);
+  const fill = uniform(0);
+  const mat = toonMaterial('#c9843a', flashU);
+  const root = new THREE.Group();
+  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), mat));
+  body.scale.set(1.15, 0.62, 0.9);
+  body.position.y = TUNE.beetle.radius;
+  const head = shade(new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), toonMaterial('#8a4e22', flashU)));
+  head.position.set(0, 0.15, 0.72);
+  body.add(head);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial('#ffb15a', fill));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.visible = false;
+  scene.add(ring);
+  const lane = laneMesh();
+  scene.add(lane);
+  return actor({
+    id: nextId++,
+    kind: 'beetle',
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp: TUNE.beetle.hp,
+    maxHp: TUNE.beetle.hp,
+    yaw: 0,
+    state: 'idle',
+    stateT: 0,
+    pattern: 'charge',
+    flash: 0,
+    grace: 0.3,
+    alive: true,
+    r: TUNE.beetle.radius,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    root,
+    body,
+    ring,
+    ringFill: fill,
+    lane,
+    flashU,
+    age: 0,
+  });
+}
+
+export function spawnWisp(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Actor {
+  const flashU = uniform(0);
+  const fill = uniform(0);
+  const root = new THREE.Group();
+  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), toonMaterial('#b9a0e8', flashU)));
+  body.position.y = TUNE.wisp.radius;
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 32), ringMaterial('#f0e4ff', fill));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.05;
+  ring.visible = false;
+  scene.add(ring);
+  const lane = laneMesh();
+  lane.visible = false;
+  scene.add(lane);
+  return actor({
+    id: nextId++,
+    kind: 'wisp',
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp: TUNE.wisp.hp,
+    maxHp: TUNE.wisp.hp,
+    yaw: 0,
+    state: 'chase',
+    stateT: 0,
+    pattern: 'slam',
+    flash: 0,
+    grace: 0.25,
+    alive: true,
+    r: TUNE.wisp.radius,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    root,
+    body,
+    ring,
+    ringFill: fill,
+    lane,
+    flashU,
+    age: Math.random() * 3,
+  });
+}
+
+function laneMesh(): THREE.Mesh {
+  const laneMat = new THREE.MeshBasicNodeMaterial();
+  laneMat.transparent = true;
+  laneMat.depthWrite = false;
+  laneMat.opacity = 0.4;
+  laneMat.color = new THREE.Color('#ffb15a');
+  laneMat.side = THREE.DoubleSide;
+  const laneGeo = new THREE.PlaneGeometry(0.7, 3.2);
+  laneGeo.rotateX(-Math.PI / 2);
+  laneGeo.translate(0, 0.06, 1.6);
+  const lane = new THREE.Mesh(laneGeo, laneMat);
+  lane.visible = false;
+  lane.renderOrder = 2;
+  return lane;
 }
 
 export function updateEnemies(
@@ -243,44 +386,87 @@ export function updateEnemies(
     actor.vz += hit.dirZ * knock;
     hooks.sparks(actor.x, actor.r, actor.z, actor.kind === 'boss' ? 8 : 5);
     if (actor.kind === 'boss') hooks.onBossHit(actor.hp / actor.maxHp);
-    if (actor.hp <= 0) {
-      if (actor.kind === 'slime' && actor.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
-        split(actor, scene, selected, spawned, hooks);
-      } else {
-        if (actor.kind === 'boss') bossDead = true;
-        hooks.onDie(actor);
-        hooks.sparks(actor.x, actor.r, actor.z, 12);
-        removeActor(actor, scene, selected);
+  }
+
+  const sweep = (): void => {
+    for (let n = 0; n < 6; n++) {
+      let any = false;
+      for (const foe of actors) {
+        if (!foe.alive || foe.hp > 0) continue;
+        if (foe.kind === 'slime' && foe.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
+          split(foe, scene, selected, spawned, hooks);
+        } else {
+          finishDeath(foe);
+        }
+        any = true;
+      }
+      if (!any) break;
+    }
+  };
+
+  const finishDeath = (foe: Actor): void => {
+    if (!foe.alive || foe.resolved) return;
+    foe.resolved = true;
+    foe.alive = false;
+    foe.dying = 0.28;
+    foe.flash = 1;
+    foe.ring.visible = false;
+    foe.lane.visible = false;
+    if (foe.kind === 'boss') bossDead = true;
+    hooks.onDie(foe);
+    hooks.sparks(foe.x, foe.r, foe.z, 10);
+  };
+
+  sweep();
+
+  for (const foe of actors) {
+    if (foe.dying > 0) {
+      foe.dying -= dt;
+      foe.flashU.value = 1;
+      const s = Math.max(0.04, foe.dying / 0.28);
+      foe.root.scale.setScalar(s);
+      foe.root.position.set(foe.x, 0, foe.z);
+      if (foe.dying <= 0) removeActor(foe, scene, selected);
+      continue;
+    }
+    if (!foe.alive) continue;
+    foe.age += dt;
+    foe.grace = Math.max(0, foe.grace - dt);
+    foe.flash = Math.max(0, foe.flash - dt * 3.4);
+    foe.flashU.value = foe.flash;
+    if (foe.burn > 0) {
+      foe.burn -= dt;
+      if (foe.burn <= 0) {
+        foe.hp -= 1;
+        foe.flash = 1;
+        hooks.sparks(foe.x, foe.r * 0.6, foe.z, 4);
       }
     }
-  }
-
-  const alive = actors.filter((a) => a.alive);
-  for (const actor of alive) {
-    actor.age += dt;
-    actor.grace = Math.max(0, actor.grace - dt);
-    actor.flash = Math.max(0, actor.flash - dt * 3.4);
-    actor.flashU.value = actor.flash;
     const damp = Math.exp(-TUNE.knockDecay * dt);
-    const moved = slide(actor.x, actor.z, actor.r * 0.85, actor.vx * dt, actor.vz * dt, walls, blocks);
-    actor.x = moved.x;
-    actor.z = moved.z;
-    actor.vx *= damp;
-    actor.vz *= damp;
+    const moved = slide(foe.x, foe.z, foe.r * 0.85, foe.vx * dt, foe.vz * dt, walls, blocks);
+    foe.x = moved.x;
+    foe.z = moved.z;
+    foe.vx *= damp;
+    foe.vz *= damp;
 
     if (player.state === 'dead') {
-      actor.state = 'idle';
-      actor.ring.visible = false;
-      actor.lane.visible = false;
-    } else if (actor.kind === 'boss') {
-      const result = updateBoss(actor, player, walls, blocks, dt, blocking, scene, selected, spawned, hooks);
-      playerHit = playerHit || result;
+      foe.state = 'idle';
+      foe.ring.visible = false;
+      foe.lane.visible = false;
+    } else if (foe.kind === 'boss') {
+      playerHit = updateBoss(foe, player, walls, blocks, dt, blocking, scene, selected, spawned, hooks) || playerHit;
+    } else if (foe.kind === 'beetle') {
+      playerHit = updateBeetle(foe, player, walls, blocks, dt, blocking, hooks) || playerHit;
+    } else if (foe.kind === 'wisp') {
+      playerHit = updateWisp(foe, player, walls, blocks, dt, blocking, hooks) || playerHit;
     } else {
-      playerHit = updateSlime(actor, player, walls, blocks, dt, blocking, hooks) || playerHit;
+      playerHit = updateSlime(foe, player, walls, blocks, dt, blocking, hooks) || playerHit;
     }
-    separate(actor, alive, walls, blocks);
-    poseActor(actor);
+    separate(foe, actors.filter((a) => a.alive), walls, blocks);
+    poseActor(foe);
   }
+
+  sweep();
 
   return { playerHit, bossDead, spawned };
 }
@@ -396,7 +582,7 @@ function updateBoss(
 ): boolean {
   const dx = player.x - actor.x;
   const dz = player.z - actor.z;
-  const inArena = player.z < -12.2;
+  const inArena = Math.hypot(dx, dz) < 8.2;
   if (inArena && !actor.aggro) {
     actor.aggro = true;
     hooks.onRoar();
@@ -543,8 +729,158 @@ function touchPlayer(
 }
 
 function clampArena(actor: Actor): void {
-  actor.x = THREE.MathUtils.clamp(actor.x, -6.4, 6.4);
-  actor.z = THREE.MathUtils.clamp(actor.z, -21.4, -13.2);
+  actor.x = THREE.MathUtils.clamp(actor.x, -6.15, 6.15);
+  actor.z = THREE.MathUtils.clamp(actor.z, -6.5, 6.5);
+}
+
+function updateBeetle(
+  actor: Actor,
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  blocking: boolean,
+  hooks: EnemyHooks,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  if (dist < TUNE.beetle.aggro) actor.aggro = true;
+  actor.ring.visible = false;
+  actor.lane.visible = false;
+  if (!actor.aggro || player.state === 'dead') return false;
+
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.yaw = Math.atan2(dx, dz);
+    const step = slide(actor.x, actor.z, actor.r * 0.8, (dx / dist) * TUNE.beetle.speed * dt, (dz / dist) * TUNE.beetle.speed * dt, walls, blocks);
+    actor.x = step.x;
+    actor.z = step.z;
+    actor.state = 'chase';
+    if (dist < TUNE.beetle.reach && !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.pattern = 'charge';
+    }
+    return false;
+  }
+
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    actor.yaw = Math.atan2(player.x - actor.x, player.z - actor.z);
+    actor.lane.visible = true;
+    const grow = Math.max(0.08, Math.min(1, actor.stateT / TUNE.beetle.telegraph));
+    actor.lane.scale.set(1, 1, grow);
+    actor.lane.position.set(actor.x, 0, actor.z);
+    actor.lane.rotation.y = actor.yaw;
+    if (actor.stateT >= TUNE.beetle.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      actor.struck = false;
+      actor.lane.visible = false;
+    }
+    return false;
+  }
+
+  if (actor.state === 'attack') {
+    actor.stateT += dt;
+    const step = slide(
+      actor.x,
+      actor.z,
+      actor.r * 0.85,
+      Math.sin(actor.yaw) * TUNE.beetle.chargeSpeed * dt,
+      Math.cos(actor.yaw) * TUNE.beetle.chargeSpeed * dt,
+      walls,
+      blocks,
+    );
+    actor.x = step.x;
+    actor.z = step.z;
+    const hit = touchPlayer(actor, player, blocking, 1, hooks, walls, blocks);
+    if (actor.stateT >= TUNE.beetle.charge) {
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return hit;
+  }
+
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.beetle.recover) actor.state = 'chase';
+  return false;
+}
+
+function updateWisp(
+  actor: Actor,
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  blocking: boolean,
+  hooks: EnemyHooks,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  if (dist < 9) actor.aggro = true;
+  actor.lane.visible = false;
+  if (!actor.aggro || player.state === 'dead') {
+    actor.ring.visible = false;
+    return false;
+  }
+
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.stateT += dt;
+    const hx = actor.homeX - actor.x;
+    const hz = actor.homeZ - actor.z;
+    const wander = Math.hypot(hx, hz) > 1.4;
+    const mx = wander ? hx : dx * 0.25;
+    const mz = wander ? hz : dz * 0.25;
+    const ml = Math.hypot(mx, mz) || 1;
+    const step = slide(actor.x, actor.z, actor.r * 0.8, (mx / ml) * 1.4 * dt, (mz / ml) * 1.4 * dt, walls, blocks);
+    actor.x = step.x;
+    actor.z = step.z;
+    actor.yaw = Math.atan2(dx, dz);
+    actor.ring.visible = false;
+    if (actor.stateT >= TUNE.wisp.drift && dist < 6.5) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.pattern = 'slam';
+    }
+    return false;
+  }
+
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    actor.ring.visible = true;
+    actor.ringFill.value = actor.stateT / TUNE.wisp.telegraph;
+    actor.ring.scale.setScalar(TUNE.wisp.pulse);
+    actor.ring.position.set(actor.x, 0.05, actor.z);
+    if (actor.stateT >= TUNE.wisp.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      const d = Math.hypot(player.x - actor.x, player.z - actor.z);
+      if (d < TUNE.wisp.pulse + TUNE.playerRadius * 0.3 && !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) {
+        return strike(actor, player, blocking, 1, hooks);
+      }
+    }
+    return false;
+  }
+
+  if (actor.state === 'attack') {
+    actor.ring.visible = false;
+    actor.stateT += dt;
+    if (actor.stateT >= 0.12) {
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return false;
+  }
+
+  actor.stateT += dt;
+  actor.ring.visible = false;
+  if (actor.stateT >= TUNE.wisp.recover) {
+    actor.state = 'chase';
+    actor.stateT = 0;
+  }
+  return false;
 }
 
 function separate(actor: Actor, others: readonly Actor[], walls: readonly AABB[], blocks: readonly Circle[]): void {
@@ -573,9 +909,12 @@ function poseActor(actor: Actor): void {
   actor.body.scale.set(actor.r * (actor.kind === 'boss' ? 1.15 : 1) * (2 - squash) * 0.5 + actor.r * 0.5, actor.r * squash, actor.r);
   if (actor.kind === 'boss') {
     actor.body.scale.set(TUNE.boss.radius * 1.15 * (squash > 1 ? 0.9 : 1), TUNE.boss.radius * 0.95 * squash, TUNE.boss.radius * 1.15);
+  } else if (actor.kind === 'beetle') {
+    actor.body.scale.set(actor.r * 1.7, actor.r * 1.25 * squash, actor.r * 1.35);
   }
   actor.body.position.y = actor.r * squash + bob;
-  actor.root.position.set(actor.x, 0, actor.z);
+  actor.root.scale.setScalar(1);
+  actor.root.position.set(actor.x, actor.kind === 'wisp' ? Math.sin(actor.age * 3) * 0.12 : 0, actor.z);
   actor.root.rotation.y = actor.yaw;
   if (actor.kind === 'slime') {
     actor.ring.position.set(actor.x, 0.06, actor.z);

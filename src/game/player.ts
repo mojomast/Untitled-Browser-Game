@@ -11,7 +11,7 @@ export interface Target {
   r: number;
   alive: boolean;
   grace: number;
-  kind: 'slime' | 'boss';
+  kind: 'slime' | 'boss' | 'beetle' | 'wisp';
 }
 
 export interface SwingHit {
@@ -48,6 +48,11 @@ export interface Player {
   swipe: THREE.Mesh;
   flashU: { value: number };
   age: number;
+  legs: THREE.Mesh[];
+  gait: number;
+  speedMul: number;
+  bonusDamage: number;
+  maxHp: number;
 }
 
 export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Player {
@@ -99,6 +104,20 @@ export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: 
   const tailTip = shade(new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), belly));
   tailTip.position.set(0, 0.52, -0.62);
 
+  const legGeo = new THREE.BoxGeometry(0.08, 0.22, 0.08);
+  legGeo.translate(0, -0.11, 0);
+  const legs: THREE.Mesh[] = [];
+  for (const [lx, ly, lz] of [
+    [-0.12, 0.24, 0.16],
+    [0.12, 0.24, 0.16],
+    [-0.12, 0.22, -0.18],
+    [0.12, 0.22, -0.18],
+  ] as const) {
+    const leg = shade(new THREE.Mesh(legGeo, fur));
+    leg.position.set(lx, ly, lz);
+    legs.push(leg);
+  }
+
   const sword = new THREE.Group();
   const bladeMesh = shade(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.72), blade));
   bladeMesh.position.set(0.02, 0, 0.36);
@@ -128,7 +147,7 @@ export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: 
   shield.position.set(0, 0.55, 0.46);
   shield.visible = false;
 
-  yawPivot.add(body, chest, head, snout, nose, eyeL, eyeR, earL, earR, inL, inR, tail, tailTip, sword, shield);
+  yawPivot.add(body, chest, head, snout, nose, eyeL, eyeR, earL, earR, inL, inR, tail, tailTip, sword, shield, ...legs);
   root.position.set(x, 0, z);
   scene.add(root);
   selected.push(root);
@@ -138,6 +157,7 @@ export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: 
     z,
     yaw: Math.PI,
     hp: TUNE.maxHearts,
+    maxHp: TUNE.maxHearts,
     state: 'free',
     stateT: 0,
     combo: 0,
@@ -158,6 +178,10 @@ export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: 
     swipe,
     flashU,
     age: 0,
+    legs,
+    gait: 0,
+    speedMul: 1,
+    bonusDamage: 0,
   };
 }
 
@@ -165,7 +189,9 @@ export function resetPlayer(player: Player, x: number, z: number): void {
   player.x = x;
   player.z = z;
   player.yaw = Math.PI;
-  player.hp = TUNE.maxHearts;
+  player.hp = player.maxHp;
+  player.gait = 0;
+  player.bonusDamage = 0;
   player.state = 'free';
   player.stateT = 0;
   player.combo = 0;
@@ -218,6 +244,7 @@ export function updatePlayer(
   }
 
   player.age += dt;
+  player.gait = 0;
   player.iframes = Math.max(0, player.iframes - dt);
   player.flash = Math.max(0, player.flash - dt * 3.2);
   player.dodgeCd = Math.max(0, player.dodgeCd - dt);
@@ -267,7 +294,9 @@ export function updatePlayer(
       attacked = true;
     }
     else {
-      const speed = input.block ? TUNE.playerSpeed * TUNE.blockMove : TUNE.playerSpeed;
+      const speed = (input.block ? TUNE.playerSpeed * TUNE.blockMove : TUNE.playerSpeed) * player.speedMul;
+      const moving = Math.hypot(input.moveX, input.moveZ) > 0.08;
+      if (moving) player.gait = input.block || player.speedMul < 0.95 ? 7.5 : 13;
       drift(player, input.moveX, input.moveZ, speed * dt, walls, blocks);
     }
   }
@@ -383,7 +412,7 @@ function collectHits(
     const len = dist || 1;
     out.push({
       id: target.id,
-      damage,
+      damage: damage + player.bonusDamage,
       dirX: dist === 0 ? fx : dx / len,
       dirZ: dist === 0 ? fz : dz / len,
     });
@@ -404,6 +433,11 @@ function pose(player: Player, blocking: boolean): void {
     player.sword.rotation.y = 0.15;
     player.swipe.visible = false;
   }
+  const amp = player.gait <= 0 ? 0 : player.gait > 10 ? 0.95 : 0.55;
+  player.legs.forEach((leg, i) => {
+    const phase = i === 0 || i === 3 ? 0 : Math.PI;
+    leg.rotation.x = Math.sin(player.age * Math.max(player.gait, 1) + phase) * amp;
+  });
   player.shield.visible = blocking;
   const mat = player.shield.material as THREE.MeshBasicNodeMaterial;
   mat.opacity = blocking ? 0.45 : 0;

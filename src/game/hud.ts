@@ -11,6 +11,11 @@ export class Hud {
   private banner: HTMLElement;
   private vignette: HTMLElement;
   private badge: HTMLElement;
+  private stats: HTMLElement;
+  private offer: HTMLElement;
+  private offerRow: HTMLElement;
+  private metaLine: HTMLElement;
+  private qualityButton: HTMLElement;
   private toastUntil = 0;
 
   constructor() {
@@ -26,6 +31,11 @@ export class Hud {
     this.banner = must('#banner');
     this.vignette = must('#vignette');
     this.badge = must('#badge');
+    this.stats = must('#stats');
+    this.offer = must('#offer');
+    this.offerRow = must('#offer-row');
+    this.metaLine = must('#meta-line');
+    this.qualityButton = must('#quality');
     for (let i = 0; i < 5; i++) {
       const heart = document.createElement('span');
       heart.textContent = '♥';
@@ -42,6 +52,12 @@ export class Hud {
   }
 
   setHearts(hp: number, max: number): void {
+    while (this.hearts.children.length < max) {
+      const heart = document.createElement('span');
+      heart.textContent = '♥';
+      this.hearts.append(heart);
+    }
+    while (this.hearts.children.length > max && this.hearts.lastChild) this.hearts.lastChild.remove();
     const nodes = this.hearts.children;
     for (let i = 0; i < nodes.length; i++) {
       nodes[i].classList.toggle('on', i < hp);
@@ -74,9 +90,56 @@ export class Hud {
   }
 
   showDeath(): void {
+    this.showSummary('The garden grows over you', 'Press R, or the button, to try the path again.');
+  }
+
+  showSummary(title: string, body: string): void {
     this.end.hidden = false;
-    this.endTitle.textContent = 'The garden grows over you';
-    this.endBody.textContent = 'Press R, or the button, to try the path again.';
+    this.endTitle.textContent = title;
+    this.endBody.textContent = body;
+  }
+
+  setStats(text: string): void {
+    this.stats.textContent = text;
+  }
+
+  setMetaLine(text: string): void {
+    this.metaLine.textContent = text;
+  }
+
+  setUnlocks(heart: boolean, ember: boolean, petals: number): void {
+    const heartBtn = document.querySelector('#unlock-heart');
+    const emberBtn = document.querySelector('#unlock-ember');
+    if (heartBtn instanceof HTMLButtonElement) {
+      heartBtn.hidden = heart;
+      heartBtn.disabled = petals < 12;
+    }
+    if (emberBtn instanceof HTMLButtonElement) {
+      emberBtn.hidden = ember;
+      emberBtn.disabled = petals < 8;
+    }
+  }
+
+  setQualityLabel(rendererLabel: string, pretty: boolean): void {
+    this.badge.textContent = `${rendererLabel} · ${pretty ? 'pretty' : 'lite'}`;
+    this.qualityButton.textContent = pretty ? 'Quality: pretty' : 'Quality: lite';
+  }
+
+  showOffer(lines: { name: string; blurb: string }[]): void {
+    this.offerRow.replaceChildren();
+    lines.forEach((line, i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.i = String(i);
+      button.textContent = line.name;
+      button.title = line.blurb;
+      this.offerRow.append(button);
+    });
+    this.offer.hidden = lines.length === 0;
+  }
+
+  hideOffer(): void {
+    this.offer.hidden = true;
   }
 
   showBanner(text: string): void {
@@ -88,6 +151,7 @@ export class Hud {
     this.end.hidden = true;
     this.banner.hidden = true;
     this.manual.hidden = true;
+    this.offer.hidden = true;
   }
 }
 

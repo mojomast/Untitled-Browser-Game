@@ -4,102 +4,155 @@
 
 ## Pitch
 
-A bright, Tunic-like pastel garden ruin, seen as a miniature. You are a little fox with a short sword. Slimes in the grass come apart when you hit them. Two sun-stones stay down once you step on them and lift a barred gate. Past the bars, the Moss Warden — a larger slime with a flower crown — waits in a ring of broken columns.
+A bright, Tunic-like pastel garden, seen as a miniature on a table. You are a little fox with a short sword. A run is a short chain of diorama rooms: a clearing, then a shuffled sun-court, a skippable nook, and a petal shrine, then an elite room, then the Moss Warden. Death banks part of what you earned and starts another path immediately. Today's seed is the same garden for everyone.
 
-The slice is one area: an entrance with a manual page and a side nook, a glade with a pond, a puzzle court, and the warden's circle. A careful pass is a few minutes. Death is instant restart.
+Working fantasy, still a placeholder: you are small, the garden is a model, and the fights are readable from above.
 
-Working fantasy, still a placeholder: you are small, the garden is a model on a table, and the fights are readable from above.
+## What this pass borrowed
+
+Short notes from a look at cozy-but-crunchy action games and at three.js r187. These are offers for this pilot, not spec locks.
+
+**Runs.** Hades keeps a run as a readable chain: you can see the next reward before you commit, tells come out early, and death returns you somewhere that keeps a currency and a little progress. "Roguelike and Roguelite Design: Runs, Variety, and Death as a Teacher" (GameDesign.gg) puts that on a permanence axis: death can reset the run and still bank a currency, and the variety that matters is the seed times the build, not a longer content list. Vivien Moll's "Making better progression systems" (2025) uses Cult of the Lamb the same way: a short trip out, something banked into a place you come back to, and the break between runs as part of the loop. A new run here should feel different because of the seed, the charms, and one or two synergies.
+
+**Secrets and the manual.** Tunic and Death's Door stay readable in one screen, and a page you can miss is part of the pleasure. Hollow Knight puts the good secrets off the critical path. You can finish without them. Here the nook holds a page and a blossom. The north door is already open. The page is kept in this browser. It is not a key.
+
+**Juice.** The crunch is the telegraph, the hitstop, the split, and the charm that changes the next room. The cozy part is the miniature, the pastel, and the fact that a failed run still kept something.
+
+Applied here, as placeholders in `src/game/tune.ts` and `src/game/charms.ts`:
+
+- Six rooms. Combat, then puzzle / secret / shop in an order the seed shuffles, then an elite, then the warden.
+- The daily seed is the date (`YYYYMMDD`). Any other path is a random seed. The end card can replay that same seed.
+- One charm offer after a combat, puzzle, or elite clear, picked from three you do not already carry. The shrine sells one for petals earned this run.
+- Two named pairs: Ember + Spark is Wildfire (a pop also burns). Momentum + Petal is Petal tempo (kills are worth more score).
+- Petals bank in full on a win and half (rounded up) on a death, in `localStorage` under `little-fox-meta-v1`. Twelve petals keep a heart. Eight wake you with Ember. Found page ids and a best score live there too.
+- Score counts hits, the combo, a clear, a hidden page, and the warden. R starts a new seed immediately.
+
+**three.js r187, for the tilt-shift look.** The renderer is `WebGPURenderer` from `three/webgpu`, with TSL from `three/tsl`. `?webgl` forces the WebGL2 fallback. Post goes through `RenderPipeline`.
+
+- Tilt-shift DOF still rebuilds view Z with `orthographicDepthToViewZ`, because `PassNode.getViewZNode()` assumes a perspective depth buffer. On the warden's wake-up the focus distance and the bokeh widen, then ease back. That is the focus pull.
+- GTAO stays half resolution (`resolutionScale` 0.5) with temporal filtering off. r187's `denoise()` builds its own noise and takes the camera, and that path wants the inverse projection, which fights this orthographic camera. The grain fix is a separable `gaussianBlur` (horizontal, then vertical) on the AO, mixed out entirely on the lite quality.
+- `bloom(color, strength, radius, threshold)` from `BloomNode.js` adds the bright parts of the scene back on. Sun-stones, the shrine, and hit flashes are the things meant to glow. Lite skips bloom, AO, and DOF and keeps the scene plus the ink outline.
+- Rain and fireflies are `Points` with a TSL `positionNode`, so both backends draw them. A day, gold hour, night, or rain is chosen from the seed: a TSL sky dome, exponential fog, and the fill lights.
+- Grass wind and the pond read a fox-position uniform, so tufts bend and the water ripples when you stand close.
+- Impact motes on WebGPU are a storage buffer stepped with `compute()`. WebGL2 keeps the CPU spark pool. Compute starts on only when the backend is WebGPU and quality is pretty. Quality is the Q key, or the button on the title card, and it is remembered as `little-fox-quality`.
+
+The three.js TSL docs and the r187 addon nodes (`BloomNode.js`, `GTAONode.js`, `GaussianBlurNode.js`, `DepthOfFieldNode.js`) are the references for the post stack.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| WASD or arrows | Move, camera-relative |
+| WASD, arrows, left stick, d-pad | Move. W is north, up the screen |
 | Mouse | Aim the sword |
-| Left click or J | Three-hit melee. A press in the last third of a swing queues the next hit |
-| Space, Shift, or K | Dodge roll, about 0.3s, with i-frames at the start. Can cancel the back half of a swing |
-| Right click | Block. Frontal hits are turned; hits from behind are not |
-| R | Restart the garden |
+| Left click, J, or the south gamepad button | Three-hit melee. A press in the last third of a swing queues the next hit |
+| Space, Shift, K, or the east button | Dodge roll, about 0.3s, with i-frames at the start |
+| Right click, the west button, or a shoulder | Block. Frontal hits are turned |
+| E or F, or the north button | Buy the shrine stone you are standing on |
+| R, or the view button | A new seed, immediately |
+| Q | Pretty or lite quality |
 | V | Soften screen shake |
-| Enter or click | Leave the title card |
+| Enter, or the start button | Leave the title card on today's seed |
 
-Attacks and dodges buffer for about 140ms, so a press slightly early still comes out. Hitstop freezes the simulation (not the drawing) for a short beat on hits, longer on a kill. Knockback shoves the fox and the slimes; the warden barely moves. Shake is trauma-based and fades on its own.
+Attacks and dodges buffer for about 140ms. Hitstop freezes the simulation, not the drawing. The fox has a procedural walk and a faster run, driven by how hard it is moving.
 
-The page on the ground spells the gate out once. The blossom in the east nook heals two hearts if you are hurt, and waits if you are not.
+## The run
 
-## What the slice demonstrates
+| Room | What it asks |
+|---|---|
+| The Clearing | A splitting slime and a wisp. The wisp draws a ring, then pulses. Clear it and pick a charm |
+| Sun Court | Two sun-stones that stay down, and one small slime. Both stones and a quiet court open the north bars |
+| The Nook | The door is already open. A page and a blossom sit off the path. A wisp may be standing near the page |
+| Petal Shrine | Three stones. Press E to buy one with petals from this run. The door is open |
+| Amber Court | A beetle that paints a lane and then charges, plus a wisp |
+| The Warden | The Moss Warden. A slam circle, a charge lane, and two small slimes at half health. Downing it ends the run |
 
-- A fixed orthographic camera, pitched about 53° (16 up, 12 back), with a damped follow and a little look-ahead. It does not rotate.
-- One melee kit: combo, dodge with i-frames, block, hurt invulnerability, death, restart.
-- One enemy family. Big slimes split into two, those split again, the smallest die. Each lunge has a filled telegraph on the ground.
-- A two-plate latch and a gate, then a mini-boss with a slam circle and a charge lane. At half health the warden calls two small slimes.
-- A small HUD: hearts, a boss bar, toasts, the manual page, a death card.
+Enemies telegraph before they commit. A hit flashes and shrinks them out. Slimes still split until the smallest ones.
 
-Feel numbers live in `src/game/tune.ts`. They are placeholders until a person plays them.
+Charms, placeholders:
+
+| Charm | Effect |
+|---|---|
+| Ember | The hit burns for one extra tick |
+| Glass Heart | One more heart, and you move a little slower |
+| Spark | A normal foe pops whoever is standing close |
+| Momentum | From a combo of 6, swings hit harder |
+| Petal | Kills drop extra petals |
 
 ## three.js r187 — what is used, and where
 
-Pinned to `three@0.187.0` and `@types/three@0.187.0`. Imports are `three/webgpu` and `three/tsl` only, plus the addon post nodes. Vite `build.target` is `esnext`. `base` in `vite.config.ts` is `./`, so assets stay relative. `npm run build -- --base /<repo>/pilots/little-fox-diorama/` overrides that for GitHub Pages. The module script in `index.html` is relative (`./src/main.ts`); there are no root-absolute asset URLs.
+Pinned to `three@0.187.0` and `@types/three@0.187.0`. Imports are `three/webgpu` and `three/tsl`, plus the addon post nodes. Vite `build.target` is `esnext`. `base` is `./`, so a Pages build can pass `--base /Untitled-Browser-Game/pilots/little-fox-diorama/` and the script stays `./src/main.ts`. No root-absolute asset URLs.
 
 | Feature | Where |
 |---|---|
-| `WebGPURenderer` from `three/webgpu`, `await renderer.init()`, then `render()` | `src/main.ts`. `?webgl` passes `forceWebGL: true`. Otherwise the renderer falls back to WebGL2 by itself. The corner badge and the console line say which backend actually came up. |
-| `RenderPipeline` (the r183 rename of PostProcessing) | `src/render/pipeline.ts`. `outputColorTransform` is off so tone mapping runs before FXAA. |
-| Orthographic camera | `src/game/cameraRig.ts` |
-| Outline | `outline()` from `three/addons/tsl/display/OutlineNode.js`, on the fox, slimes, warden, gate, plates, page, and blossom |
-| Tilt-shift depth of field | `dof()`, focused on the fox each frame. View Z is rebuilt with `orthographicDepthToViewZ` because `PassNode.getViewZNode()` assumes a perspective depth buffer |
-| GTAO | `ao()` from `GTAONode.js`, fed by a normal/depth pre-pass and applied with `builtinAOContext` so it darkens ambient light. Temporal filtering is off (no TRAA in this slice), samples are modest, and the pass is half resolution |
-| TSL wind | `MeshToonNodeMaterial.positionNode` in `src/render/materials.ts`. Grass, flowers, bushes, and canopies sway from local height. Instance phase comes from `instancedBufferAttribute`. The warden's crown uses the same wind |
-| Toon ramp + hit flash | A 3-texel gradient map, and a TSL `colorNode` / `emissiveNode` driven by a flash uniform |
-| FXAA | Last, after `renderOutput`, because FXAA wants a tone-mapped sRGB image |
+| `WebGPURenderer`, `await renderer.init()`, `?webgl` forces WebGL2 | `src/main.ts`. The corner badge says the backend and pretty or lite |
+| `RenderPipeline` | `src/render/pipeline.ts`. Pretty and lite are two output nodes. Lite does not reference AO, bloom, or DOF |
+| Orthographic camera, damped follow | `src/game/cameraRig.ts` |
+| Outline | `outline()` on the fox, foes, bars, plates, pages, and shrine stones |
+| Tilt-shift DOF and the warden focus pull | `dof()` plus `orthographicDepthToViewZ`. The pull is a temporary focus and bokeh offset in `src/game/game.ts` |
+| Half-res GTAO, then gaussian blur | `ao()` and `gaussianBlur()` in `src/render/pipeline.ts` |
+| Bloom | `bloom()` on the scene color, added back before DOF. Off on lite |
+| Sky, fog, rain, fireflies | `src/render/weather.ts` |
+| Grass bend and pond ripple | `foxXZ` in `src/render/materials.ts` |
+| WebGPU impact compute | `src/render/impacts.ts`. Absent on WebGL2 |
+| Seeded rooms | `src/game/run.ts`, `src/game/diorama.ts` |
+| Charms, petals, meta | `src/game/charms.ts`, `src/game/meta.ts` |
 
-Shadows are a single shadow-mapped directional light, map size 2048, bounds following the camera look point. Pixel ratio is capped at 1.75.
+Shadows are one directional light, map size 2048, bounds following the camera. The shadow type is left at the renderer default. Pixel ratio is capped at 1.75.
 
 ## How this answers the open questions
 
-These are offers, not answers. The questions in SPEC.md stay open.
+These are offers, not answers. The questions in SPEC.md stay open. One new question is filed there for the run shape.
 
 | Open question | What this pilot tries |
 |---|---|
-| Working title | "Little Fox Diorama" as a direction name, not the game's title |
-| Single-player or co-op | Single-player. Nothing here assumes a second fox |
-| Art style | Illustrated pastel, orthographic, thick ink outlines, miniature depth of field. 3D meshes, not sprites |
-| How long is a session | This area is a few minutes. It says nothing about the whole game |
-| Prototype date | Not this document's job |
-| Camera: fixed or free, perspective or ortho | Fixed angle, orthographic, no player-controlled rotate |
-| Characters: models or sprites | Simple 3D meshes (a built fox, sphere slimes). No rigs, no billboards |
-| World building | Hand-placed in code (`src/game/world.ts`), not tiles and not Blender yet |
-| Combat feel | Melee, medium weight: committed swings, a roll, a block. Not a ranged kit |
-| What you do besides fighting | Two pressure plates, a manual page, a healing blossom off the path |
-| Stack | Exercises three.js r187's WebGPU renderer and TSL post. Still a starting pick until SPEC says **Decided** |
+| Working title | "Little Fox Diorama" as a direction name |
+| Single-player or co-op | Single-player |
+| Art style | Illustrated pastel, orthographic, ink outlines, miniature depth of field |
+| How long is a session | One run is a handful of rooms. It says nothing about the whole game |
+| Camera | Fixed angle, orthographic, no player-controlled rotate |
+| Characters | Procedural meshes. The fox has a walk and a run. No authored skeleton |
+| World building | Seeded rooms built in code, one diorama at a time |
+| Combat feel | Melee, a roll, a block, tells you can read |
+| Besides fighting | Sun-stones, a hidden page, a shrine, charms |
+| Stack | three.js r187 WebGPU and TSL, with a WebGL2 fallback. Still a starting pick |
+
+## What was played
+
+On the WebGL2 fallback (`?webgl`), SwiftShader, about 20 fps at 960×600. Today's seed `20261130` is a night garden. One run walked all six rooms: the clearing (slime telegraph, wisp ring, slime split), a Spark offer, the shrine (bought Glass Heart, hearts went to six, petals spent), the sun court (both stones, then Momentum), the nook (pond, the west side, the door already open), Amber Court (the beetle and a wisp), and the Moss Warden, who woke with the slam ring up. The fox died there at one heart. Score 815, two petals kept, seed shown on the card. Same seed put a full fox back in the clearing. Charms carried into the warden were Spark, Glass Heart, Momentum, and Ember, so that run had the Wildfire pair. No page-error or shader error in the console.
+
+Pretty quality on the same WebGL2 path drew the night clearing with the tilt-shift falloff and the fireflies, and a separate rainy seed drew streaks in the fog. Lite was the path for the long run, so the warden focus pull (pretty-only bokeh) was not the look on that fight. WebGPU compute impacts were not exercised: this machine's software WebGPU path has lost the device before, and these passes used `?webgl`. No gamepad was plugged in. The button map is in `src/input.ts`.
+
+A played wisp read as a blown-out white ball. It is a lilac body now, so the ring stays the tell. Rain fog was thick enough to wash the room out; the density is back in line with the clear-day fog.
 
 ## Known limits
 
-- The fox and the slimes are procedural meshes. There is no walk cycle, only a bob, a squash, and a sword swing.
-- GTAO without a temporal resolve can look grainy, especially on the WebGL2 fallback, where the extra passes also cost more. Radius and sample count are tuned for a small scene, not a large one.
-- Outline is reserved for creatures and the gate puzzle. Foliage is not outlined, on purpose: a full-scene outline muddies the miniature read and costs another mask of every leaf.
-- The depth of field assumes a standard (not reversed) depth buffer, which is this renderer's default. A reversed-depth setup would need the other branch of `orthographicDepthToViewZ`.
-- Block is a cone check in front of the fox, not a shield hitbox with its own timing.
-- Audio is a few oscillators and a noise puff, not recorded Foley. The pad starts on the first gesture.
-- No gamepad, no save, no second room. `window.__FOX_PILOT__.snapshot()` is a small playtest hook.
-- Assets are generated in code. Nothing was copied from assetrizz; that library was not needed for this look. See [CREDITS.md](../../CREDITS.md).
-- Hit detection is circles on the ground plane against walls and a few round blockers. Slimes do not block each other except a gentle push apart, so the fox cannot be walled in by a pile of them.
-- A playtest in this environment used the WebGL2 fallback (`?webgl`). Asking SwiftShader for WebGPU created an adapter, then the device was lost and the canvas stayed blank. On a normal GPU the same boot should come up as WebGPU; the badge in the corner says which one you got.
+- Art is procedural. Kyle's assetrizz (MIT) was not copied into this pass, so the repo stays small. See [CREDITS.md](../../CREDITS.md).
+- The fox's legs are a procedural swing, not a skinned clip.
+- GTAO is blurred rather than denoised, for the orthographic camera. It can still read soft.
+- Bloom is a threshold on the whole scene, not a separate emissive mask. Bright stones glow. So can a very bright hit flash.
+- Compute impacts run only on a working WebGPU device with pretty quality. This environment's software WebGPU path has lost the device before, so playtests here use `?webgl`.
+- Block is a cone in front of the fox.
+- Audio is oscillators, not recorded Foley.
+- Meta is `localStorage` in this browser only. There is no account.
+- Feel numbers are placeholders.
 
 ## Layout
 
 ```
-src/main.ts                 renderer boot, backend badge
-src/input.ts                keyboard and mouse
-src/render/materials.ts     toon ramp, wind, ground, water
-src/render/pipeline.ts      GTAO, outline, DOF, FXAA
-src/game/game.ts            fixed step, plates, gate, death, restart
-src/game/player.ts          combo, dodge, block
-src/game/enemies.ts         splitting slimes, Moss Warden
-src/game/world.ts           the ruin
-src/game/cameraRig.ts       orthographic follow
-src/game/feel.ts            buffer, hitstop, shake
-src/game/audio.ts           synthesized cues
-src/game/hud.ts             hearts, toasts, cards
+src/main.ts                 renderer boot, quality, backend badge
+src/input.ts                keyboard, mouse, standard gamepad
+src/render/materials.ts     toon, wind, grass bend, water ripple
+src/render/pipeline.ts      GTAO blur, bloom, DOF, outline, FXAA, lite path
+src/render/weather.ts       sky, fog, rain, fireflies
+src/render/impacts.ts       WebGPU compute motes
+src/game/game.ts            the run loop, score, offers, summary
+src/game/run.ts             seed, daily seed, room order
+src/game/diorama.ts         one room
+src/game/player.ts          combo, dodge, block, walk cycle
+src/game/enemies.ts         slimes, beetle, wisp, Moss Warden
+src/game/charms.ts          offers and the two synergies
+src/game/meta.ts            localStorage petals, pages, unlocks
 src/game/tune.ts            placeholder feel numbers
 ```
+
+`src/game/world.ts` is the first single-garden layout. The run does not load it.

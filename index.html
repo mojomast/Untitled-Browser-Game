@@ -16,11 +16,12 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sky); }
       canvas { display: block; }
       button, p, h1, h2 { font-family: Georgia, "Iowan Old Style", Palatino, serif; }
-      #hud, #hint, #badge, #toast, #banner, #manual {
+      #hud, #hint, #badge, #toast, #banner, #manual, #offer {
         position: fixed; pointer-events: none; color: var(--ink);
       }
       #hud { top: 16px; left: 18px; }
       #hearts { display: flex; gap: 4px; font: 26px/1 Georgia, serif; text-shadow: 0 1px 0 #fff; }
+      #stats { margin-top: 8px; font: 13px/1.35 ui-sans-serif, system-ui, sans-serif; text-shadow: 0 1px 0 #fff; max-width: 36ch; }
       #hearts .on { color: var(--rose); }
       #hearts .off { color: rgba(44, 38, 54, 0.28); }
       #boss { margin-top: 10px; width: 220px; }
@@ -39,7 +40,17 @@
       #toast { bottom: 72px; transition: opacity 0.2s linear; }
       #toast.show { opacity: 1; }
       #banner { top: 18px; opacity: 1; }
-      #banner[hidden], #toast[hidden], #manual[hidden], #title[hidden], #end[hidden], #boss[hidden] { display: none; }
+      #banner[hidden], #toast[hidden], #manual[hidden], #title[hidden], #end[hidden], #boss[hidden], #offer[hidden] { display: none; }
+      #offer {
+        left: 50%; bottom: 108px; transform: translateX(-50%);
+        background: rgba(255, 246, 234, 0.94);
+        border-radius: 16px; padding: 12px 14px 14px;
+        text-align: center; box-shadow: 0 12px 30px rgba(50, 40, 30, 0.16);
+      }
+      #offer p { margin: 0 0 8px; font: 15px/1.3 Georgia, serif; }
+      #offer-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+      #offer button, .card button { margin: 4px; }
+      #offer button { pointer-events: auto; }
       #hint {
         left: 18px; bottom: 14px;
         font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
@@ -99,7 +110,8 @@
   <body>
     <div id="vignette"></div>
     <div id="hud">
-      <div id="hearts"></div>
+        <div id="hearts"></div>
+        <div id="stats"></div>
       <div id="boss" hidden>
         <div id="boss-name">Moss Warden</div>
         <div id="boss-track"><div id="boss-fill"></div></div>
@@ -111,22 +123,32 @@
       <h2>Page I — The garden gate</h2>
       <p>Step on both sun-stones. They stay down, and the bars rise. A roll slips through a bite. The big slime becomes two, then two again.</p>
     </div>
-    <div id="hint">WASD move · mouse aim · click or J attack · Space dodge · right click block · R restart · V soften shake</div>
+    <div id="offer" hidden>
+      <p>The garden offers a charm</p>
+      <div id="offer-row"></div>
+    </div>
+    <div id="hint">WASD move · mouse aim · click or J attack · Space dodge · right click block · E buy · R new run · Q quality · V shake. Gamepad: stick move, south attack, east dodge, west or shoulder block.</div>
     <div id="badge"></div>
     <div id="title">
       <div class="card">
         <p class="kicker">Proposal · not a locked direction</p>
         <h1>Little Fox Diorama</h1>
-        <p>A pastel garden ruin for usr-frank. Slimes split, two stones open the gate, and a warden waits past the bars.</p>
-        <button id="start" type="button">Step into the garden</button>
-        <p class="fine">Click, or press Enter</p>
+        <p>A short seeded garden. Clear rooms, take a charm, spend petals, and try the warden. Today's seed is the same for everyone.</p>
+        <p id="meta-line" class="fine"></p>
+        <button id="start" type="button">Today's garden</button>
+        <button id="fresh" type="button">A new path</button>
+        <button id="unlock-heart" type="button">Keep a heart — 12 petals</button>
+        <button id="unlock-ember" type="button">Wake with Ember — 8 petals</button>
+        <button id="quality" type="button">Quality: pretty</button>
+        <p class="fine">Enter starts today. R is always a new run.</p>
       </div>
     </div>
     <div id="end" hidden>
       <div class="card">
         <h2 id="end-title"></h2>
         <p id="end-body"></p>
-        <button id="restart" type="button">Try again</button>
+        <button id="restart" type="button">A new path</button>
+        <button id="same" type="button">Same seed</button>
       </div>
     </div>
     <script type="module" src="./src/main.ts"></script>

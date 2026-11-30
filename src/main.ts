@@ -37,16 +37,33 @@ const isWebGPU = backend.isWebGPUBackend === true;
 const label = isWebGPU ? 'WebGPU' : 'WebGL2';
 console.log(`Little Fox Diorama renderer: ${label}`);
 hud.setRenderer(label);
-if (boot) boot.textContent = 'Step into the garden';
+if (boot) boot.textContent = "Today's garden";
 
-const pilot = createPilot(renderer, input, hud);
+let storedQuality: string | null = null;
+try {
+  storedQuality = localStorage.getItem('little-fox-quality');
+} catch {
+  storedQuality = null;
+}
+const pretty = params.has('lite') ? false : params.has('pretty') ? true : storedQuality !== 'lite';
+const pilot = createPilot(renderer, input, hud, { webgpu: isWebGPU, pretty });
 
 document.querySelector('#start')?.addEventListener('click', () => pilot.start());
+document.querySelector('#fresh')?.addEventListener('click', () => pilot.fresh());
 document.querySelector('#title')?.addEventListener('click', (event) => {
   if ((event.target as HTMLElement).closest('button')) return;
   pilot.start();
 });
 document.querySelector('#restart')?.addEventListener('click', () => pilot.restart());
+document.querySelector('#same')?.addEventListener('click', () => pilot.again());
+document.querySelector('#quality')?.addEventListener('click', () => pilot.toggleQuality());
+document.querySelector('#unlock-heart')?.addEventListener('click', () => pilot.buyMeta('heart'));
+document.querySelector('#unlock-ember')?.addEventListener('click', () => pilot.buyMeta('ember'));
+document.querySelector('#offer')?.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (!button) return;
+  pilot.choose(Number(button.dataset.i));
+});
 
 window.addEventListener('resize', () => pilot.resize());
 renderer.setAnimationLoop(() => pilot.frame());

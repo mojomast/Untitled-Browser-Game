@@ -8,19 +8,24 @@ import {
   orthographicDepthToViewZ,
   pass,
   renderOutput,
-  screenUV,
   uniform,
+  vec2,
   vec4,
 } from 'three/tsl';
 import { outline } from 'three/addons/tsl/display/OutlineNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { gaussianBlur } from 'three/addons/tsl/display/GaussianBlurNode.js';
 
 export interface FramePipeline {
   render: () => void;
   /** Positive distance from the camera to the focus point, in world units. */
   setFocus: (distance: number) => void;
+  setBokeh: (amount: number) => void;
+  /** Pretty keeps AO, bloom, and tilt-shift. Lite draws the scene and the outline. */
+  setQuality: (pretty: boolean) => void;
 }
 
 /**
@@ -45,13 +50,18 @@ export function createPipeline(
 
   const scenePass = pass(scene, camera);
   const aoPass = ao(preDepth, preNormal, camera);
-  aoPass.samples.value = 10;
+  aoPass.samples.value = 8;
   aoPass.radius.value = 0.62;
   aoPass.thickness.value = 1.6;
   aoPass.scale.value = 0.62;
   aoPass.resolutionScale = 0.5;
   aoPass.useTemporalFiltering = false;
-  scenePass.contextNode = builtinAOContext(aoPass.getTextureNode().sample(screenUV).r);
+  // Half-res GTAO, then a separable blur. r187 denoise() wants the camera's inverse
+  // projection, which fights this orthographic tilt-shift, so the grain fix is the blur.
+  const aoTex = aoPass.getTextureNode();
+  const aoSoft = gaussianBlur(gaussianBlur(aoTex, vec2(1, 0), 1.25), vec2(0, 1), 1.25);
+  const aoMix = uniform(1);
+  scenePass.contextNode = builtinAOContext(aoSoft.r.mul(aoMix).add(float(1).sub(aoMix)));
 
   const edges = outline(scene, camera, {
     selectedObjects: selected,
@@ -68,12 +78,16 @@ export function createPipeline(
   const focus = uniform(20);
   const focal = uniform(5.5);
   const bokeh = uniform(6.5);
-  const composed = scenePass.add(vec4(outlineColor, 0));
+  const bloomAmt = uniform(1);
+  const bloomPass = bloom(scenePass, 0.45, 0.38, 0.62);
+  const composed = scenePass.add(vec4(outlineColor, 0)).add(bloomPass.mul(bloomAmt));
   const blurred = dof(composed, viewZ, focus, focal, bokeh);
+  const prettyOut = fxaa(renderOutput(blurred));
+  const liteOut = fxaa(renderOutput(scenePass.add(vec4(outlineColor, 0))));
 
   const pipeline = new THREE.RenderPipeline(renderer);
   pipeline.outputColorTransform = false;
-  pipeline.outputNode = fxaa(renderOutput(blurred));
+  pipeline.outputNode = prettyOut;
 
   return {
     render: () => {
@@ -83,6 +97,15 @@ export function createPipeline(
     },
     setFocus: (distance: number) => {
       focus.value = distance;
+    },
+    setBokeh: (amount: number) => {
+      bokeh.value = amount;
+    },
+    setQuality: (pretty: boolean) => {
+      aoMix.value = pretty ? 1 : 0;
+      bloomAmt.value = pretty ? 1 : 0;
+      pipeline.outputNode = pretty ? prettyOut : liteOut;
+      pipeline.needsUpdate = true;
     },
   };
 }
