@@ -18,29 +18,21 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-29)
+## Current status (2026-11-30)
 
-Done:
-- Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
-- Spec moved into the repo; draft phase table added.
+This branch is **Pilot B, a proposal** for usr-frank. It is not a locked direction. The write-up is [docs/pilots/little-fox-diorama.md](docs/pilots/little-fox-diorama.md). Other pilots belong on their own branches.
 
-Not yet verified:
-- **The code has never been installed, built or run.** It was written on a machine without Node. First job for anyone with Node: `npm install && npm run build && npm run dev`, fix anything that breaks, then commit the generated `package-lock.json`.
-- **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+On this branch:
+- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with the built-in WebGL2 fallback, TSL toon and wind materials, and a `RenderPipeline` of GTAO, outline, tilt-shift DOF, and FXAA.
+- A playable garden: fox movement and a three-hit melee, dodge with i-frames, block, splitting slimes, two pressure plates and a gate, the Moss Warden mini-boss, hearts, death, and restart.
+- The code is split under `src/game/` and `src/render/`. Feel numbers are placeholders in `src/game/tune.ts`.
+- Played through once on the WebGL2 fallback (`?webgl`): slimes split, both plates opened the gate, the Moss Warden went down. SwiftShader WebGPU created an adapter here and then lost the device, so that path was not the one rendered.
 
-## Next up: Phase 0 prototype
+`npm run build` is the check (typecheck plus Vite). GitHub Pages may still be off until the repo owner sets Settings → Pages → Source to **GitHub Actions**. This branch does not change that, and it does not merge to `main` by itself.
 
-The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
+## Next up
 
-Suggested order:
-1. Verify the build (above).
-2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
-3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
-4. Player health, death, and restart (a simple HUD line is enough).
-5. Tune feel (speed, attack timing, knockback) and stop; the gate to Phase 1 is a human playtest.
-
-As the game grows, split `src/main.ts` into modules (e.g. `player.ts`, `enemy.ts`, `world.ts`) rather than growing one file.
+A person should play the slice and say whether this direction is worth keeping. Don't treat the pilot as a spec decision. If it is worth keeping, the next chunk is a human playtest of feel (speed, swing timing, slime split, warden), then stop. The gate to anything larger is still that playtest.
 
 ## Commands
 
