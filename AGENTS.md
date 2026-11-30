@@ -22,6 +22,8 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 This branch is **Pilot B, a proposal** for usr-frank. It is not a locked direction. The write-up is [docs/pilots/little-fox-diorama.md](docs/pilots/little-fox-diorama.md). Other pilots belong on their own branches.
 
+Main's Pages workflow publishes this branch at `/pilots/little-fox-diorama/` when the branch is on the remote. The site root stays `main`.
+
 On this branch:
 - three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with the built-in WebGL2 fallback, TSL toon and wind materials, and a `RenderPipeline` of GTAO, outline, tilt-shift DOF, and FXAA.
 - A playable garden: fox movement and a three-hit melee, dodge with i-frames, block, splitting slimes, two pressure plates and a gate, the Moss Warden mini-boss, hearts, death, and restart.
