@@ -39,7 +39,7 @@ Feel numbers live in `src/game/tune.ts`. They are placeholders until a person pl
 
 ## three.js r187 — what is used, and where
 
-Pinned to `three@0.187.0` and `@types/three@0.187.0`. Imports are `three/webgpu` and `three/tsl` only, plus the addon post nodes. Vite `build.target` is `esnext`.
+Pinned to `three@0.187.0` and `@types/three@0.187.0`. Imports are `three/webgpu` and `three/tsl` only, plus the addon post nodes. Vite `build.target` is `esnext`. `base` in `vite.config.ts` is `./`, so assets stay relative. `npm run build -- --base /<repo>/pilots/little-fox-diorama/` overrides that for GitHub Pages. The module script in `index.html` is relative (`./src/main.ts`); there are no root-absolute asset URLs.
 
 | Feature | Where |
 |---|---|

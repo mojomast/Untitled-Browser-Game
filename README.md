@@ -36,4 +36,8 @@ assets-src/         source files (.blend etc.) that are not shipped
 ## Deploy
 
 Pushing to `main` builds and deploys to GitHub Pages through `.github/workflows/deploy.yml`.
-One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions**.
+One-time setup: in the GitHub repo, go to Settings → Pages → Source and pick **GitHub Actions** (done).
+
+Live build of `main`: https://usr-frank.github.io/Untitled-Browser-Game/
+
+This proposal builds under a subpath when Pages asks it to: `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-diorama/`.

@@ -27,8 +27,9 @@ On this branch:
 - A playable garden: fox movement and a three-hit melee, dodge with i-frames, block, splitting slimes, two pressure plates and a gate, the Moss Warden mini-boss, hearts, death, and restart.
 - The code is split under `src/game/` and `src/render/`. Feel numbers are placeholders in `src/game/tune.ts`.
 - Played through once on the WebGL2 fallback (`?webgl`): slimes split, both plates opened the gate, the Moss Warden went down. SwiftShader WebGPU created an adapter here and then lost the device, so that path was not the one rendered.
+- `npm run build -- --base /<repo>/pilots/little-fox-diorama/` is how Pages should publish this branch. Vite's own `base` stays `./`, and the source does not hard-code root-absolute asset URLs.
 
-`npm run build` is the check (typecheck plus Vite). GitHub Pages may still be off until the repo owner sets Settings → Pages → Source to **GitHub Actions**. This branch does not change that, and it does not merge to `main` by itself.
+Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/ (first green deploy 2026-11-30). This branch does not deploy by itself and does not merge to `main`.
 
 ## Next up
 

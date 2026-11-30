@@ -140,6 +140,7 @@ One row per pass, newest on top.
 | Date | Who | What changed |
 |---|---|---|
 | 2026-11-30 | Cursor, for Kyle | Pilot proposal only: Little Fox Diorama on branch `pilot/little-fox-diorama` (pastel orthographic garden, splitting slimes, two-plate gate, Moss Warden). Write-up in docs/pilots/little-fox-diorama.md. No other spec text changed |
+| 2026-11-30 | Claude, for usr-frank | Verified the build, committed package-lock.json, added configure-pages to the deploy workflow. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | usr-frank takes Content lead for now and can help with code; Code lead still open |
 | 2026-11-29 | Claude, for usr-frank | Moved the spec from the Claude Doc into the repo as SPEC.md, now the source of truth; "own tab" rule became "own file in docs/"; added an edit-in-the-repo rule |
