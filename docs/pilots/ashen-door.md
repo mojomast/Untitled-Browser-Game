@@ -86,5 +86,5 @@ Camera, physics, and the stack stay easy to swap. The fight rules live in one mo
 - Godrays need the shadow map. If a browser drops shadows, the shafts go with them. They are also easy to lose in the fog; the density in `src/pipeline.ts` is a first guess.
 - Bloom only sees emissive materials. A mesh that should glow has to write `emissiveNode`, including the basic-material sparks (the typed material has no `emissiveNode` field; the node material still runs it).
 - The production bundle is one large chunk. That is three's WebGPU bundle, not a pile of assets.
-- `?webgl` is the reliable path in a headless software GL. A real GPU should be allowed to take WebGPU. See the badge.
+- `?webgl` is the reliable path on a software GL. The clear that beat the reaper here used that fallback (the badge reads webgl2). Headless WebGPU created a device and then lost it. A real GPU should be allowed to take WebGPU. See the badge.
 - Feel values (health, windups, buffer lengths, shake) are marked as placeholders in `src/game.ts`. They are not a combat design.

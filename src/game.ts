@@ -174,7 +174,7 @@ export class Game {
     };
     this.boss = {
       x: 0, z: 0, px: 0, pz: 0, yaw: 0, pyaw: 0, vx: 0, vz: 0, radius: 0.72,
-      hp: 10, maxHp: 10, alive: true, state: 'dormant', t: 0, windup: 0.5, activeDur: 0.2,
+      hp: 6, maxHp: 6, alive: true, state: 'dormant', t: 0, windup: 0.5, activeDur: 0.2,
       cooldown: 0, didHit: false, deathT: 0, awakened: false, pattern: 0, dashYaw: 0,
       homeX: world.bossSpawn.x, homeZ: world.bossSpawn.z, flash: bossMesh.body.flash,
     };
@@ -912,7 +912,7 @@ export class Game {
     }
     if (b.t >= b.windup + b.activeDur) {
       b.state = 'recover';
-      b.t = b.hp <= b.maxHp / 2 ? 0.7 : 1.05;
+      b.t = b.hp <= b.maxHp / 2 ? 0.9 : 1.05;
       b.cooldown = 0.12;
     }
   }
