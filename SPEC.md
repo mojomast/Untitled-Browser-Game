@@ -139,6 +139,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | usr-frank takes Content lead for now and can help with code; Code lead still open |
 | 2026-11-29 | Claude, for usr-frank | Moved the spec from the Claude Doc into the repo as SPEC.md, now the source of truth; "own tab" rule became "own file in docs/"; added an edit-in-the-repo rule |
 | 2026-11-29 | Claude, for usr-frank | Added a draft phase table to Scope and milestones (Prototype, Vertical slice, Production, Polish and release); contents and gates are placeholders, dates TBD |

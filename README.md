@@ -4,6 +4,8 @@ A top-down, 2.5D action-adventure that runs in the browser. Built with three.js,
 
 Design lives in the living spec: **[SPEC.md](SPEC.md)**. Edit it right here in the repo; it's the source of truth for what we're building.
 
+AI agents (and humans catching up): current status and next steps are in [AGENTS.md](AGENTS.md).
+
 ## Getting started
 
 Requires Node.js 20 or newer.
