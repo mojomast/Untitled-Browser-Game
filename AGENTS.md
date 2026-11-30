@@ -23,6 +23,7 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 Done:
 - Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
 - GitHub Pages deploy on push to `main` (`.github/workflows/deploy.yml`) works: first green deploy 2026-11-30. Live at https://usr-frank.github.io/Untitled-Browser-Game/
+- The same workflow also builds every remote `pilot/*` branch into `/pilots/<slug>/` (slug is the branch name after `pilot/`) and writes a `/pilots/` index. A pilot that fails to build is skipped with a warning. Refresh is a push to `main`, `workflow_dispatch`, or a cron every 6 hours. The `github-pages` environment still deploys from `main` only.
 - Spec moved into the repo; draft phase table added.
 - Build verified (2026-11-30): `npm install && npm run build` passes on Node 22, the built page renders the room and the player moves; `package-lock.json` committed. The build job in CI also passes.
 
