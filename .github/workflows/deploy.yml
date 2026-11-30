@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # Refresh pilot branches without a new commit on main.
+    - cron: '0 */6 * * *'
 
 permissions:
   contents: read
@@ -26,9 +29,14 @@ jobs:
         run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - run: npm run build
       - uses: actions/configure-pages@v5
+        id: pages
+      - name: Assemble root site and pilot subpaths
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: bash .github/scripts/assemble-pilots.sh
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: site
 
   deploy:
     needs: build
