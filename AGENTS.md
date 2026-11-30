@@ -20,15 +20,13 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-11-30)
 
-This branch (`pilot/glass-tide`) is **proposal pilot D**, not a locked direction. The playable slice and the write-up are in [docs/pilots/glass-tide.md](docs/pilots/glass-tide.md). three is pinned to 0.187.0, `npm run build` passes, and `package-lock.json` is in the repo.
+This branch (`pilot/glass-tide`) is **proposal pilot D**, not a locked direction. The playable slice and the write-up are in [docs/pilots/glass-tide.md](docs/pilots/glass-tide.md). three is pinned to 0.187.0, `npm run build` passes, and `package-lock.json` is in the repo. SPEC.md Phase 0 is still the team's prototype gate. This pilot does not replace that.
 
-Still true for the project, and unchanged by this proposal:
-- GitHub Pages may not be turned on. The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
-- SPEC.md Phase 0 is still the team's prototype gate. A person playtests, then decides. This pilot does not replace that.
+On `main`, GitHub Pages is live at https://usr-frank.github.io/Untitled-Browser-Game/ . The same workflow builds every remote `pilot/*` branch into `/pilots/<slug>/` and writes a `/pilots/` index. This branch is published at `/pilots/glass-tide/` when that job runs. A pilot that fails `npm run build` is skipped. The `github-pages` environment still deploys from `main` only.
 
 ## Next up
 
-usr-frank reviews the pilot (and the other pilots on their own branches) and says what to keep. Don't promote Glass Tide into the spec unless a person asks. If someone continues this branch: play it on a machine with a real GPU so the WebGPU path can be compared with the WebGL2 fallback (`?webgl`).
+usr-frank reviews the pilot (and the other pilots on their own branches) and says what to keep. Don't promote Glass Tide into the spec unless a person asks. If someone continues this branch: play it on a machine with a real GPU so the WebGPU path can be compared with the WebGL2 fallback (`?webgl`). The Pages build passes `--base /Untitled-Browser-Game/pilots/glass-tide/` to `vite build`, so keep asset URLs relative.
 
 ## Commands
 
