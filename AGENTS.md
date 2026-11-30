@@ -18,29 +18,17 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-29)
+## Current status (2026-11-30)
 
-Done:
-- Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy workflow on push to `main` (`.github/workflows/deploy.yml`).
-- Spec moved into the repo; draft phase table added.
+This branch (`pilot/glass-tide`) is **proposal pilot D**, not a locked direction. The playable slice and the write-up are in [docs/pilots/glass-tide.md](docs/pilots/glass-tide.md). three is pinned to 0.187.0, `npm run build` passes, and `package-lock.json` is in the repo.
 
-Not yet verified:
-- **The code has never been installed, built or run.** It was written on a machine without Node. First job for anyone with Node: `npm install && npm run build && npm run dev`, fix anything that breaks, then commit the generated `package-lock.json`.
-- **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+Still true for the project, and unchanged by this proposal:
+- GitHub Pages may not be turned on. The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
+- SPEC.md Phase 0 is still the team's prototype gate. A person playtests, then decides. This pilot does not replace that.
 
-## Next up: Phase 0 prototype
+## Next up
 
-The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
-
-Suggested order:
-1. Verify the build (above).
-2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
-3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
-4. Player health, death, and restart (a simple HUD line is enough).
-5. Tune feel (speed, attack timing, knockback) and stop; the gate to Phase 1 is a human playtest.
-
-As the game grows, split `src/main.ts` into modules (e.g. `player.ts`, `enemy.ts`, `world.ts`) rather than growing one file.
+usr-frank reviews the pilot (and the other pilots on their own branches) and says what to keep. Don't promote Glass Tide into the spec unless a person asks. If someone continues this branch: play it on a machine with a real GPU so the WebGPU path can be compared with the WebGL2 fallback (`?webgl`).
 
 ## Commands
 
