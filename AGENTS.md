@@ -20,28 +20,19 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-11-30)
 
-Done:
-- Starter scene: greybox room, capsule player, angled overhead perspective camera following the player, WASD/arrow movement clamped inside the walls (`src/main.ts`, `src/input.ts`).
-- GitHub Pages deploy on push to `main` (`.github/workflows/deploy.yml`) works: first green deploy 2026-11-30. Live at https://usr-frank.github.io/Untitled-Browser-Game/
-- The same workflow also builds every remote `pilot/*` branch into `/pilots/<slug>/` (slug is the branch name after `pilot/`) and writes a `/pilots/` index. A pilot that fails to build is skipped with a warning. Refresh is a push to `main`, `workflow_dispatch`, or a cron every 6 hours. The `github-pages` environment still deploys from `main` only.
-- Spec moved into the repo; draft phase table added.
-- Build verified (2026-11-30): `npm install && npm run build` passes on Node 22, the built page renders the room and the player moves; `package-lock.json` committed. The build job in CI also passes.
+This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight.md](docs/pilots/pixel-knight.md). Nothing in SPEC.md is locked by this pilot except the changelog rows that point at it.
 
-Not yet verified:
-- Nobody has opened the live URL in a real browser yet (the agent sandbox can't reach github.io).
+`main` is live at https://usr-frank.github.io/Untitled-Browser-Game/ . The Pages workflow also builds every remote `pilot/*` branch into `/pilots/<slug>/` (this one: `/pilots/pixel-knight/`) on a push to `main`, `workflow_dispatch`, or every 6 hours. A pilot that fails `npm run build` is skipped. Stay subpath-safe: Vite `base` is overridden with `--base`, and asset URLs go through `import.meta.env.BASE_URL` or relative paths.
 
-## Next up: Phase 0 prototype
+Done on this branch:
+- three.js pinned to 0.187.0. `npm run build` passes.
+- Seeded six-room run: combat, puzzle, treasure, shop, elite, boss; relics with a few named pairs; embers and a `localStorage` purse; score and a run summary. Sprites take torch light, an outline, and a dissolve. Bloom and compute particles have toggles and a WebGL2 path. See the pilot doc. The greybox on `main` is still the baseline.
 
-The goal (from SPEC.md): one character moves around one greybox room under the 2.5D camera, attacks, fights one enemy type, can die, and restarts. Don't build beyond that unless a person asks.
+## Next up
 
-Suggested order:
-1. Playtest the live build (link above) to confirm it loads.
-2. Player attack: a short melee swing with a hitbox in front of the player (mouse or key; placeholder input, note it in Open questions).
-3. One enemy type: chases the player, deals contact damage, has health, dies when hit enough.
-4. Player health, death, and restart (a simple HUD line is enough).
-5. Tune feel (speed, attack timing, knockback) and stop; the gate to Phase 1 is a human playtest.
+Keep this pilot a proposal. The run is playable; a human playtest is the gate, especially elite and boss feel, relic numbers, and whether the CRT grade should stay this mild. Do not decide the team's stack or art style from this branch. If the proposal is dropped, `main` stays on the Phase 0 greybox plan.
 
-As the game grows, split `src/main.ts` into modules (e.g. `player.ts`, `enemy.ts`, `world.ts`) rather than growing one file.
+Modules live under `src/` (`game.ts`, `rooms.ts`, `player.ts`, `enemy.ts`, `relics.ts`, `billboard.ts`, `post.ts`, `particles.ts`, and the rest). Keep new work in modules.
 
 ## Commands
 

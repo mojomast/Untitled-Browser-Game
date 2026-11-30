@@ -139,6 +139,8 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-30 | Cursor, for Kyle | Pilot E, second pass: seeded rooms, relics, a browser purse, and TSL lighting / bloom / particles. Still a proposal; no spec decisions locked. Notes in docs/pilots/pixel-knight.md. |
+| 2026-11-30 | Cursor, for Kyle | Pilot E proposal: Pixel Knight 2.5D (docs/pilots/pixel-knight.md). Sprites-in-3D slice on branch `pilot/pixel-knight`; no spec decisions locked. |
 | 2026-11-30 | Cursor, for Kyle | Pages workflow also publishes each remote `pilot/*` branch at `/pilots/<slug>/`, plus a `/pilots/` index. Main's root deploy is unchanged. No design content changed |
 | 2026-11-30 | Claude, for usr-frank | Verified the build, committed package-lock.json, added configure-pages to the deploy workflow. No spec content changed. (This row had landed in the roles table; moved here.) |
 | 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |
