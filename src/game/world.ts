@@ -778,7 +778,7 @@ function addWingShell(
   scene.add(corridorFloor);
   if (link.axis === 'x') {
     addWall(scene, walls, corridorX, corridor.minZ, corridorWidth + 0.5, 0.45, 0.95, wallMat);
-    addWall(scene, walls, corridorX, corridor.maxZ, corridorWidth + 0.5, 0.95, wallMat);
+    addWall(scene, walls, corridorX, corridor.maxZ, corridorWidth + 0.5, 0.45, 0.95, wallMat);
   } else {
     addWall(scene, walls, corridor.minX, corridorZ, 0.45, corridorDepth + 0.5, 0.95, wallMat);
     addWall(scene, walls, corridor.maxX, corridorZ, 0.45, corridorDepth + 0.5, 0.95, wallMat);
