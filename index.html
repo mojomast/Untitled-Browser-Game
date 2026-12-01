@@ -194,6 +194,83 @@
         z-index: 12;
       }
 
+      #quest-tracker {
+        position: fixed;
+        top: calc(174px + env(safe-area-inset-top));
+        left: calc(16px + env(safe-area-inset-left));
+        width: min(280px, calc(100vw - 32px));
+        padding: 10px 13px;
+        border: 1px solid rgba(234, 185, 84, 0.48);
+        border-radius: 12px;
+        background: rgba(39, 32, 51, 0.88);
+        color: #fff8ee;
+        box-shadow: 0 5px 18px rgba(39, 32, 51, 0.16);
+        pointer-events: none;
+        z-index: 11;
+      }
+      #quest-step {
+        color: #f2cd78;
+        font: 600 10px/1.2 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+      #quest-title {
+        margin-top: 3px;
+        font: 600 15px/1.25 Georgia, serif;
+      }
+      #quest-hint {
+        margin-top: 5px;
+        font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
+      }
+      #quest-controls {
+        margin-top: 6px;
+        color: rgba(255, 248, 238, 0.7);
+        font: 10px/1.3 ui-sans-serif, system-ui, sans-serif;
+      }
+      #quest-tracker.compact {
+        width: min(230px, calc(100vw - 32px));
+        padding: 7px 11px;
+      }
+      #quest-tracker.compact #quest-hint,
+      #quest-tracker.compact #quest-controls {
+        display: none;
+      }
+      #quest-arrow {
+        position: fixed;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 13;
+      }
+      #quest-arrow-head {
+        width: 0;
+        height: 0;
+        border-top: 8px solid transparent;
+        border-bottom: 8px solid transparent;
+        border-left: 14px solid #ffe08a;
+        filter: drop-shadow(0 1px 2px rgba(39, 32, 51, 0.65));
+      }
+      #quest-distance {
+        padding: 3px 7px;
+        border-radius: 999px;
+        background: rgba(39, 32, 51, 0.86);
+        color: #fff8ee;
+        font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
+        white-space: nowrap;
+      }
+      #quest-arrow.ping #quest-arrow-head {
+        animation: quest-ping 0.45s ease-out;
+      }
+      .quest-toast-sub {
+        margin-top: 2px;
+        font: 12px/1.35 ui-sans-serif, system-ui, sans-serif;
+      }
+      @keyframes quest-ping {
+        50% { opacity: 0.25; }
+      }
+
       #top-controls {
         position: fixed;
         top: calc(14px + env(safe-area-inset-top));
@@ -746,11 +823,13 @@
         background: rgba(214, 255, 232, 0.96);
         border-color: rgba(40, 140, 90, 0.4);
       }
-      body.reduced-motion #hearts .pop {
+      body.reduced-motion #hearts .pop,
+      body.reduced-motion #quest-arrow.ping #quest-arrow-head {
         animation: none;
       }
       @media (prefers-reduced-motion: reduce) {
-        #hearts .pop {
+        #hearts .pop,
+        #quest-arrow.ping #quest-arrow-head {
           animation: none;
         }
       }
@@ -784,6 +863,16 @@
     <canvas id="minimap" width="132" height="184" aria-hidden="true"></canvas>
     <div id="zone-pill">Sunlit Courtyard · Morning Glade</div>
     <div id="objective" hidden></div>
+    <div id="quest-tracker" role="status" aria-live="polite" hidden>
+      <div id="quest-step">Objective</div>
+      <div id="quest-title"></div>
+      <div id="quest-hint"></div>
+      <div id="quest-controls"></div>
+    </div>
+    <div id="quest-arrow" aria-hidden="true" hidden>
+      <div id="quest-arrow-head"></div>
+      <span id="quest-distance"></span>
+    </div>
 
     <div id="top-controls">
       <button id="mood-btn" class="mini-btn" type="button" title="Cycle Time-of-Day / Weather (M)">☀ Mood</button>
@@ -952,6 +1041,7 @@
             <tr><td>Foxfire Sight</td><td>Hold G</td><td>Hold Y (LB in Shield)</td><td>Hold Sight</td></tr>
             <tr><td>Glide</td><td>Z, on a launch stone</td><td>LT</td><td>Glide</td></tr>
             <tr><td>Map / pause</td><td>Tab / Esc</td><td>Back / Start</td><td>Map / Pause</td></tr>
+            <tr><td>Objective</td><td>O compact, P re-ping</td><td>Hold L3 to re-ping</td><td>Map objective</td></tr>
             <tr><td>Menus</td><td>Arrows and Enter</td><td>Stick or d-pad, A confirm, B back</td><td>Tap</td></tr>
           </tbody>
         </table>
@@ -997,6 +1087,7 @@
       <div class="card wide">
         <p class="kicker">Explored ground stays marked</p>
         <h2 id="map-title">Garden map</h2>
+        <p id="map-objective" class="fine">Current objective</p>
         <canvas id="map-canvas" width="400" height="560"></canvas>
         <div id="map-warps" class="btn-row"></div>
         <div class="btn-row">

@@ -15,6 +15,7 @@ import {
 } from './progression';
 import { hintLine, MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
 import type { NavDir } from '../input';
+import type { QuestStep } from './quests';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -133,8 +134,24 @@ export class Hud {
   private mapScreen: HTMLElement;
   private mapCanvas: HTMLCanvasElement;
   private mapWarps: HTMLElement;
+  private mapObjective: HTMLElement;
+  private questTracker: HTMLElement;
+  private questStepLabel: HTMLElement;
+  private questTitle: HTMLElement;
+  private questHint: HTMLElement;
+  private questControls: HTMLElement;
+  private questArrow: HTMLElement;
+  private questArrowHead: HTMLElement;
+  private questDistance: HTMLElement;
   private bossName: HTMLElement;
   private focusEl: HTMLElement | null = null;
+  private questTarget: { x: number; z: number } | null = null;
+  private questKey = '';
+  private questCompact = false;
+  private reducedMotion = false;
+  private questPingUntil = 0;
+  private questToastQueue: { title: string; sub: string }[] = [];
+  private toastQuestActive = false;
 
   private toastUntil = 0;
   private rendererLabel = '';
@@ -210,6 +227,15 @@ export class Hud {
     this.mapScreen = must('#map-screen');
     this.mapCanvas = must('#map-canvas') as HTMLCanvasElement;
     this.mapWarps = must('#map-warps');
+    this.mapObjective = must('#map-objective');
+    this.questTracker = must('#quest-tracker');
+    this.questStepLabel = must('#quest-step');
+    this.questTitle = must('#quest-title');
+    this.questHint = must('#quest-hint');
+    this.questControls = must('#quest-controls');
+    this.questArrow = must('#quest-arrow');
+    this.questArrowHead = must('#quest-arrow-head');
+    this.questDistance = must('#quest-distance');
     this.bossName = must('#boss-name');
 
     must('#settings-btn').addEventListener('click', () => this.toggleSettings());
@@ -417,6 +443,7 @@ export class Hud {
     this.deadReadout.textContent = `${deadPct}%`;
     this.optRumble.checked = settings.rumble;
     this.optLayout.value = settings.padLayout;
+    this.reducedMotion = settings.reducedMotion;
     document.body.classList.toggle('large-hud', settings.largeHud);
     document.body.classList.toggle('reduced-motion', settings.reducedMotion);
   }
@@ -502,6 +529,46 @@ export class Hud {
       nodes[i].classList.toggle('on', i < hp);
       nodes[i].classList.toggle('off', i >= hp);
     }
+  }
+
+  setQuest(step: QuestStep | null, index: number, total: number, device: PromptDevice): void {
+    const key = step ? `${step.id}|${index}|${total}|${device}` : `done|${device}`;
+    if (key === this.questKey) return;
+    this.questKey = key;
+    this.questTracker.hidden = step === null;
+    this.questTarget = step ? { x: step.target.x, z: step.target.z } : null;
+    if (!step) {
+      this.mapObjective.textContent = 'Objective: the garden quest chain is complete.';
+      return;
+    }
+    this.questStepLabel.textContent = `Objective ${index + 1}/${total}`;
+    this.questTitle.textContent = step.title;
+    this.questHint.textContent = step.hint;
+    this.questControls.textContent =
+      device === 'pad' ? 'Hold L3 to re-ping · Back opens the map' : device === 'touch' ? 'Map shows the current objective' : 'O compact · P re-ping · Tab map';
+    this.mapObjective.textContent = `Objective ${index + 1}/${total}: ${step.title} — ${step.hint}`;
+  }
+
+  toggleQuestCompact(): boolean {
+    this.questCompact = !this.questCompact;
+    this.questTracker.classList.toggle('compact', this.questCompact);
+    return this.questCompact;
+  }
+
+  setQuestArrow(point: { x: number; y: number; angle: number; distance: number } | null): void {
+    this.questArrow.hidden = point === null;
+    if (!point) return;
+    this.questArrow.style.left = `${point.x}px`;
+    this.questArrow.style.top = `${point.y}px`;
+    this.questArrowHead.style.transform = `rotate(${point.angle}rad)`;
+    this.questDistance.textContent = `${Math.max(0, Math.round(point.distance))} m`;
+  }
+
+  pingQuestArrow(): void {
+    this.questArrow.classList.remove('ping');
+    void this.questArrow.offsetWidth;
+    this.questArrow.classList.add('ping');
+    this.questPingUntil = performance.now() + 450;
   }
 
   setRunStats(opts: {
@@ -620,7 +687,8 @@ export class Hud {
   }
 
   setHint(device: PromptDevice, layout: PadLayout): void {
-    const line = hintLine(device, layout);
+    const questControls = device === 'pad' ? ' · hold L3 quest ping' : device === 'key' ? ' · O objective · P quest ping' : '';
+    const line = hintLine(device, layout) + questControls;
     if (this.hint.textContent !== line) this.hint.textContent = line;
   }
 
@@ -772,6 +840,14 @@ export class Hud {
       ctx.arc(col * cw, row * ch, Math.max(2, cw * 0.45), 0, Math.PI * 2);
       ctx.fill();
     }
+    if (this.questTarget) {
+      const col = Math.floor((this.questTarget.x - MAP_ORIGIN_X) / MAP_CELL);
+      const row = Math.floor((this.questTarget.z - MAP_ORIGIN_Z) / MAP_CELL);
+      const alpha = this.reducedMotion ? 0.9 : 0.65 + Math.sin(performance.now() / 240) * 0.3;
+      ctx.strokeStyle = `rgba(255, 220, 110, ${alpha})`;
+      ctx.lineWidth = Math.max(1.5, cw * 0.18);
+      ctx.strokeRect(col * cw + 1, row * ch + 1, Math.max(1, cw - 2), Math.max(1, ch - 2));
+    }
     const px = ((x - MAP_ORIGIN_X) / MAP_CELL) * cw;
     const pz = ((z - MAP_ORIGIN_Z) / MAP_CELL) * ch;
     ctx.fillStyle = '#ff7a3c';
@@ -818,14 +894,42 @@ export class Hud {
 
   say(text: string, seconds = 2.8): void {
     this.toast.textContent = text;
+    this.toastQuestActive = false;
     this.toast.classList.add('show');
     this.toastUntil = performance.now() + seconds * 1000;
   }
 
+  questToast(title: string, sub: string): void {
+    if (this.toastQuestActive && performance.now() < this.toastUntil) {
+      this.questToastQueue.push({ title, sub });
+      return;
+    }
+    this.presentQuestToast(title, sub);
+  }
+
+  private presentQuestToast(title: string, sub: string): void {
+    const heading = document.createElement('strong');
+    heading.textContent = title;
+    const detail = document.createElement('div');
+    detail.className = 'quest-toast-sub';
+    detail.textContent = sub;
+    this.toast.replaceChildren(heading, detail);
+    this.toastQuestActive = true;
+    this.toast.classList.add('show');
+    this.toastUntil = performance.now() + 3200;
+  }
+
   tick(): void {
+    if (this.questPingUntil > 0 && performance.now() > this.questPingUntil) {
+      this.questArrow.classList.remove('ping');
+      this.questPingUntil = 0;
+    }
     if (this.toastUntil > 0 && performance.now() > this.toastUntil) {
       this.toast.classList.remove('show');
       this.toastUntil = 0;
+      this.toastQuestActive = false;
+      const next = this.questToastQueue.shift();
+      if (next) this.presentQuestToast(next.title, next.sub);
     }
   }
 
@@ -877,6 +981,7 @@ export class Hud {
     this.pause.hidden = true;
     this.help.hidden = true;
     this.coach.hidden = true;
+    this.questArrow.hidden = true;
     this.coachId = null;
   }
 }

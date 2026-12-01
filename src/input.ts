@@ -76,6 +76,8 @@ export class Input {
   cancelEdge = false;
   mapEdge = false;
   interactEdge = false;
+  questTrackerEdge = false;
+  questPingHeld = false;
   navEdge: NavDir | null = null;
   choiceEdge: number | null = null;
 
@@ -267,6 +269,8 @@ export class Input {
     if (this.pressed.has('KeyZ')) this.glideEdge = true;
     if (this.pressed.has('KeyE')) this.interactEdge = true;
     if (this.pressed.has('Tab')) this.mapEdge = true;
+    if (this.pressed.has('KeyO')) this.questTrackerEdge = true;
+    this.questPingHeld = this.isDown('KeyP');
     if (this.pressed.has('KeyR')) this.restartEdge = true;
     if (this.pressed.has('KeyV')) this.shakeEdge = true;
     if (this.pressed.has('KeyM')) this.moodEdge = true;
@@ -331,7 +335,7 @@ export class Input {
 
       const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
       const edge = (idx: number) => btn(idx) && !this.padPrev[idx];
-      const anyEdge = scheme.light.some(edge) || scheme.heavy.some(edge) || scheme.dodge.some(edge) || edge(9) || edge(8) || edge(11);
+      const anyEdge = scheme.light.some(edge) || scheme.heavy.some(edge) || scheme.dodge.some(edge) || edge(9) || edge(8) || edge(10) || edge(11);
       if (anyEdge || Math.hypot(left.x, left.y) > 0.2 || dpadX !== 0 || dpadY !== 0) this.device = 'pad';
 
       padAttackHeld = scheme.light.some(btn);
@@ -355,6 +359,7 @@ export class Input {
         this.startEdge = true;
       }
       if (edge(8)) this.mapEdge = true;
+      if (btn(10)) this.questPingHeld = true;
       if (edge(14)) this.choiceEdge = 0;
       if (edge(12)) this.choiceEdge = 1;
       if (edge(15)) this.choiceEdge = 2;
@@ -402,6 +407,7 @@ export class Input {
     this.cancelEdge = false;
     this.mapEdge = false;
     this.interactEdge = false;
+    this.questTrackerEdge = false;
     this.navEdge = null;
     this.choiceEdge = null;
   }

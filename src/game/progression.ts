@@ -1,6 +1,7 @@
 import type { QualityTier } from '../render/pipeline';
 import type { CharmId, SynergyId } from './charms';
 import type { PadLayout } from './metro';
+import { clampStep, QUESTS } from './quests';
 
 export type BlessingId = 'vitality' | 'keen_blade' | 'swift_paws' | 'lucky_dew';
 
@@ -94,9 +95,27 @@ export interface SaveData {
   soilOpen: boolean;
   bridgeOpen: boolean;
   gloamOpen: boolean;
+  questStep: number;
 }
 
 const STORAGE_KEY = 'little-fox-neon-v1';
+
+function legacyQuestStep(parsed: Partial<SaveData>): number {
+  if (parsed.glideUnlocked === true && typeof parsed.victories === 'number' && parsed.victories > 0) return QUESTS.length;
+  let step = 0;
+  const unlocks = [
+    ['pounce', parsed.pounceUnlocked],
+    ['burrow', parsed.burrowUnlocked],
+    ['sight', parsed.sightUnlocked],
+    ['glide', parsed.glideUnlocked],
+  ] as const;
+  for (const [ability, unlocked] of unlocks) {
+    if (!unlocked) continue;
+    const index = QUESTS.findIndex((quest) => quest.grants === ability);
+    if (index >= 0) step = Math.max(step, index + 1);
+  }
+  return step;
+}
 
 function emptyModifierBests(): Record<RunModifier, ModifierRecord> {
   const row = (): ModifierRecord => ({ bestTimeSec: null, bestScore: 0, clears: 0 });
@@ -149,6 +168,7 @@ function defaultSave(): SaveData {
     soilOpen: false,
     bridgeOpen: false,
     gloamOpen: false,
+    questStep: 0,
     fenQuestsCleared: 0,
     motesBanked: 0,
     lastModifier: 'standard',
@@ -218,6 +238,7 @@ export class ProgressionStore {
         soilOpen: parsed.soilOpen === true,
         bridgeOpen: parsed.bridgeOpen === true,
         gloamOpen: parsed.gloamOpen === true,
+        questStep: typeof parsed.questStep === 'number' ? clampStep(parsed.questStep) : legacyQuestStep(parsed),
       };
     } catch {
       return base;

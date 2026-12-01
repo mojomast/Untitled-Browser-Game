@@ -61,11 +61,16 @@ import {
   SOIL_GATE,
   TENDER,
   GALE_SWITCH,
+  MAP_CELL,
   MAP_COLS,
+  MAP_ORIGIN_X,
+  MAP_ORIGIN_Z,
   MAP_ROWS,
 } from './metro';
 import { applyMoodToWorld, applyShortcuts, buildWorld, createRng, resetWorld, type World } from './world';
-import { ZONES, zoneAt } from './zones';
+import { ZONES, zoneAt, type Ability } from './zones';
+import { gridFromWalls, nextWaypoint, zoneRoute, type NavGrid } from './nav';
+import { currentStep, QUESTS, validateQuests, type QuestStep } from './quests';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -75,6 +80,29 @@ function audioVolume(value: number | undefined): number {
 }
 
 const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow']);
+const QUEST_NAV_CELL = 1;
+const QUEST_ENTRANCES: Record<string, { x: number; z: number }> = {
+  'court>fen': { x: 0, z: 14.9 },
+  'fen>court': { x: 0, z: 17 },
+  'court>boss': { x: 0, z: -9.8 },
+  'boss>court': { x: 0, z: -12.6 },
+  'court>orchard': { x: -19, z: 2.8 },
+  'orchard>court': { x: -21, z: 2.8 },
+  'court>mire': { x: 22.5, z: 11.7 },
+  'mire>court': { x: 25.5, z: 11.7 },
+  'fen>root': { x: -6, z: 20.15 },
+  'root>fen': { x: -8.5, z: 20.15 },
+  'root>burrows': { x: -19, z: 21.4 },
+  'burrows>root': { x: -21, z: 21.4 },
+  'fen>gale': { x: 10.8, z: 18.35 },
+  'gale>fen': { x: 16.2, z: 18.35 },
+  'boss>gloam': { x: -4.35, z: -21.5 },
+  'gloam>boss': { x: -4.35, z: -24 },
+  'boss>cliffs': { x: 22.5, z: -5.8 },
+  'cliffs>boss': { x: 25.5, z: -5.8 },
+  'gloam>hollow': { x: -4.35, z: -27 },
+  'hollow>gloam': { x: -4.35, z: -31 },
+};
 
 function wingAt(x: number, z: number) {
   for (const zone of ZONES) {
@@ -122,6 +150,7 @@ export interface PilotSnapshot {
   bell: number;
   braziers: number;
   quest: boolean;
+  questStep: number;
   pounce: boolean;
   burrow: boolean;
   sight: boolean;
@@ -164,6 +193,8 @@ export function createPilot(
   isWebGPU: boolean,
 ): Pilot {
   const store = new ProgressionStore();
+  const questErrors = validateQuests(ZONES);
+  if (questErrors.length > 0) throw new Error(questErrors.join(' '));
   const audioSettings = store.data.settings as AudioSettings;
   audioSettings.musicVolume = audioVolume(audioSettings.musicVolume);
   audioSettings.sfxVolume = audioVolume(audioSettings.sfxVolume);
@@ -230,6 +261,13 @@ export function createPilot(
   let last = performance.now();
   let fpsSmooth = 60;
   let compassTimer = 0;
+  let questNavTimer = 0;
+  let questPingCooldown = 0;
+  let questGrid: NavGrid | null = null;
+  let questNavSignature = '';
+  let questWaypoint: { x: number; z: number } | null = null;
+  const questProjection = new THREE.Vector3();
+  const questArrowPoint = { x: 0, y: 0, angle: 0, distance: 0 };
 
   function motionScale(): number {
     return store.data.settings.reducedMotion ? 0.15 : 1;
@@ -316,6 +354,70 @@ export function createPilot(
     return world.braziers.filter((b) => b.lit).length;
   }
 
+  function unlockedAbilities(): Ability[] {
+    const have: Ability[] = [];
+    if (store.data.pounceUnlocked) have.push('pounce');
+    if (store.data.burrowUnlocked) have.push('burrow');
+    if (store.data.sightUnlocked) have.push('sight');
+    if (store.data.glideUnlocked) have.push('glide');
+    return have;
+  }
+
+  function currentQuestZone(): string {
+    const direct = zoneAt(player.x, player.z);
+    if (direct !== 'wild') return direct;
+    if (Math.abs(player.x) <= 16 && player.z >= -22.4 && player.z <= 16.15) return 'court';
+    let nearest = 'court';
+    let best = Infinity;
+    for (const zone of ZONES) {
+      const dx = Math.max(zone.rect.minX - player.x, 0, player.x - zone.rect.maxX);
+      const dz = Math.max(zone.rect.minZ - player.z, 0, player.z - zone.rect.maxZ);
+      const distance = dx * dx + dz * dz;
+      if (distance < best) {
+        best = distance;
+        nearest = zone.id;
+      }
+    }
+    return nearest;
+  }
+
+  function questSatisfied(step: QuestStep): boolean {
+    if (step.done.startsWith('enter:')) return zoneAt(player.x, player.z) === step.done.slice(6);
+    if (step.done === 'manual') return world.manual.taken;
+    if (step.done === 'pounce') return store.data.pounceUnlocked || litBraziers() >= world.braziers.length;
+    if (step.done === 'bell') return world.bell.cleared;
+    if (step.done === 'burrow') return store.data.burrowUnlocked;
+    if (step.done === 'sight') return store.data.sightUnlocked;
+    if (step.done === 'keeper') return store.data.glideUnlocked;
+    if (step.done === 'glide') return store.data.glideUnlocked;
+    if (step.done === 'boss') return won;
+    return false;
+  }
+
+  function syncQuestProgress(announce: boolean): void {
+    const completed: { step: QuestStep; next: QuestStep | null }[] = [];
+    let step = currentStep(store.data.questStep);
+    while (step && questSatisfied(step)) {
+      store.data.questStep += 1;
+      const next = currentStep(store.data.questStep);
+      completed.push({ step, next });
+      step = next;
+    }
+    if (completed.length === 0) return;
+    store.save();
+    questNavTimer = 1;
+    if (!announce) return;
+    audio.stinger(completed.some((entry) => entry.step.grants) ? 'ability' : 'clear');
+    for (const entry of completed) {
+      hud.questToast(`Complete: ${entry.step.title}`, entry.next ? `Next: ${entry.next.title}` : 'The garden quest chain is complete.');
+    }
+  }
+
+  function questEvent(done: string): void {
+    const step = currentStep(store.data.questStep);
+    if (step && (step.done === done || questSatisfied(step))) syncQuestProgress(true);
+  }
+
   function syncAbilities(): void {
     player.pounceEnabled = store.data.pounceUnlocked || litBraziers() >= world.braziers.length;
     player.burrowEnabled = store.data.burrowUnlocked;
@@ -343,6 +445,10 @@ export function createPilot(
   }
 
   function finishRun(victory: boolean): void {
+    if (victory) {
+      won = true;
+      questEvent('boss');
+    }
     mode = 'recap';
     const bonusShards = victory ? 18 : 4;
     addShards(bonusShards);
@@ -443,6 +549,10 @@ export function createPilot(
           'Z, or LT, only works on a launch stone. You cross the gale gap. Throw the far switch to leave a bridge.',
           store.seenHint('glide'),
         );
+      }
+      if (actor.kind === 'keeper') {
+        questEvent('keeper');
+        questEvent('glide');
       }
       if (build.has('thornbloom') && player.hp < player.maxHp && runRng() < 0.28) {
         player.hp = Math.min(player.maxHp, player.hp + 1);
@@ -783,6 +893,7 @@ export function createPilot(
     activeAltarId = null;
     needsFresh = false;
     syncAbilities();
+    syncQuestProgress(false);
     feel.hitstopLeft = 0;
     feel.trauma = 0;
     rig.snapped = false;
@@ -860,6 +971,7 @@ export function createPilot(
         'C, or X, dives through soft soil. You are invincible while underground. The shortcut stays on later runs.',
         store.seenHint('burrow'),
       );
+      questEvent('burrow');
       return true;
     }
     if (store.data.burrowUnlocked && !store.data.sightUnlocked && near(TENDER.x, TENDER.z, 1.45)) {
@@ -875,6 +987,7 @@ export function createPilot(
         'Hold G, or Y. It slows you, opens the north bars, unveils a dew mote, and staggers the Gloam Keeper.',
         store.seenHint('sight'),
       );
+      questEvent('sight');
       return true;
     }
     if (!store.data.bridgeOpen && player.x > 15.3 && near(GALE_SWITCH.x, GALE_SWITCH.z, 1.3)) {
@@ -933,6 +1046,7 @@ export function createPilot(
             'Hold the direction you want to leap, then press Q, F, or Leap. You sail over the blackwater. It is saved for later runs.',
             store.seenHint('pounce'),
           );
+          questEvent('pounce');
         } else {
           hud.say(`Brazier lit (${lit}/${world.braziers.length}).`, 1.8);
         }
@@ -1003,6 +1117,7 @@ export function createPilot(
           triggerFocusPull(rig, 0, 25.2, 1.1, 0.6);
           addScore(220);
           hud.say('The reed gate lifts. The Lantern Heart is yours to take.', 3.2);
+          questEvent('bell');
         } else {
           hud.say(`Fen bell ${world.bell.hits}/3. The lurkers flinch.`, 1.6);
         }
@@ -1473,6 +1588,7 @@ export function createPilot(
         addScore(50);
         hud.showManual(true);
         manualLeft = 9;
+        questEvent('manual');
       }
 
       if (!world.blossom.taken && Math.hypot(player.x - world.blossom.x, player.z - world.blossom.z) < 0.88) {
@@ -1551,6 +1667,83 @@ export function createPilot(
         hud.say('Follow the stone conduits to both Sun-Stones.');
       }
     }
+  }
+
+  function updateQuestGuidance(realDt: number): void {
+    questPingCooldown = Math.max(0, questPingCooldown - realDt);
+    questNavTimer = Math.min(0.2, questNavTimer + realDt);
+    if (input.questTrackerEdge && (mode === 'play' || mode === 'map')) hud.toggleQuestCompact();
+    if (mode === 'play' && input.questPingHeld && questPingCooldown <= 0) {
+      questNavTimer = 0.2;
+      hud.pingQuestArrow();
+      questPingCooldown = 0.65;
+    }
+    if (mode === 'play' && questNavTimer >= 0.2) {
+      questNavTimer = 0;
+      questEvent(`enter:${zoneAt(player.x, player.z)}`);
+      const step = currentStep(store.data.questStep);
+      if (!step) {
+        questWaypoint = null;
+      } else {
+        const signature = `${world.gate.t >= 0.72}|${world.fenGate.t >= 0.72}|${world.veilBarriers.map((barrier) => barrier.open ? 1 : 0).join('')}|${world.breakables.filter((prop) => prop.wallBox).map((prop) => prop.broken ? 1 : 0).join('')}`;
+        if (!questGrid || signature !== questNavSignature) {
+          questNavSignature = signature;
+          questGrid = gridFromWalls(activeWalls(), {
+            originX: MAP_ORIGIN_X,
+            originZ: MAP_ORIGIN_Z,
+            cell: QUEST_NAV_CELL,
+            cols: MAP_COLS * (MAP_CELL / QUEST_NAV_CELL),
+            rows: MAP_ROWS * (MAP_CELL / QUEST_NAV_CELL),
+            pad: 0.08,
+          });
+        }
+        const fromZone = currentQuestZone();
+        let goal: { x: number; z: number } | null = step.target;
+        let approach: { x: number; z: number } | null = null;
+        if (fromZone !== step.zone) {
+          goal = null;
+          const route = zoneRoute(fromZone, step.zone, unlockedAbilities());
+          if (route && route.length > 1) {
+            const nextZone = route[1];
+            approach = QUEST_ENTRANCES[`${fromZone}>${nextZone}`] ?? null;
+            const zone = ZONES.find((entry) => entry.id === nextZone);
+            if (zone) goal = { x: (zone.rect.minX + zone.rect.maxX) * 0.5, z: (zone.rect.minZ + zone.rect.maxZ) * 0.5 };
+            else goal = approach;
+          }
+        }
+        questWaypoint = null;
+        if (goal && questGrid) {
+          questWaypoint = nextWaypoint(questGrid, player, goal, { originX: MAP_ORIGIN_X, originZ: MAP_ORIGIN_Z, cell: QUEST_NAV_CELL });
+          if (!questWaypoint && approach && goal !== approach) {
+            questWaypoint = nextWaypoint(questGrid, player, approach, { originX: MAP_ORIGIN_X, originZ: MAP_ORIGIN_Z, cell: QUEST_NAV_CELL });
+          }
+        }
+      }
+    }
+    if (mode !== 'play' || !questWaypoint) {
+      hud.setQuestArrow(null);
+      return;
+    }
+    const distance = Math.hypot(questWaypoint.x - player.x, questWaypoint.z - player.z);
+    questProjection.set(questWaypoint.x, 0.8, questWaypoint.z).project(rig.camera);
+    const projectedX = (questProjection.x * 0.5 + 0.5) * window.innerWidth;
+    const projectedY = (-questProjection.y * 0.5 + 0.5) * window.innerHeight;
+    const cx = window.innerWidth * 0.5;
+    const cy = window.innerHeight * 0.5;
+    const dx = projectedX - cx;
+    const dy = projectedY - cy;
+    if (distance < 0.45 || Math.hypot(dx, dy) < 0.001) {
+      hud.setQuestArrow(null);
+      return;
+    }
+    const scaleX = Math.abs(dx) < 0.001 ? Infinity : Math.max(20, cx - 58) / Math.abs(dx);
+    const scaleY = Math.abs(dy) < 0.001 ? Infinity : Math.max(20, cy - 68) / Math.abs(dy);
+    const scale = Math.min(scaleX, scaleY);
+    questArrowPoint.x = cx + dx * scale;
+    questArrowPoint.y = cy + dy * scale;
+    questArrowPoint.angle = Math.atan2(dy, dx);
+    questArrowPoint.distance = distance;
+    hud.setQuestArrow(questArrowPoint);
   }
 
   function applyZoneLight(): void {
@@ -1739,6 +1932,7 @@ export function createPilot(
     );
     pipeline.setFocus(camRes.focus, camRes.bokehBoost);
     followSun(world, rig);
+    updateQuestGuidance(realDt);
     animateWorldProps(world, clock, motionScale());
     sparks.update(simTime > 0 ? simTime : realDt * 0.35);
 
@@ -1761,6 +1955,7 @@ export function createPilot(
       meter?.state === 'stunned',
     );
     const pounceReady = player.pounceEnabled && player.pounceCd <= 0 && player.state === 'free';
+    hud.setQuest(currentStep(store.data.questStep), store.data.questStep, QUESTS.length, input.device);
     hud.setRunStats({
       timeSec: runTime,
       score,
@@ -1810,6 +2005,7 @@ export function createPilot(
   }
   spawnInitial();
   syncAbilities();
+  syncQuestProgress(false);
   hud.setContinue(store.data.lastShrine);
   applyQuality(initialQuality);
   applySettings();
@@ -1869,6 +2065,7 @@ export function createPilot(
       bell: world.bell.hits,
       braziers: litBraziers(),
       quest: questDone,
+      questStep: store.data.questStep,
       pounce: player.pounceEnabled,
       burrow: player.burrowEnabled,
       sight: player.sightEnabled,
