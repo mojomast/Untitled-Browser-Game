@@ -293,7 +293,7 @@ export class Input {
       if (Math.hypot(right.x, right.y) > 0.01) {
         this.aimMode = 'stick';
         this.stickAimX = right.x;
-        this.stickAimY = -right.y;
+        this.stickAimY = right.y; // screen-up (axes[3] < 0) aims away from the camera (-Z)
         this.device = 'pad';
       } else if (Math.hypot(this.padMoveX, this.padMoveY) > 0.2 && this.aimMode === 'stick') {
         this.stickAimX = this.padMoveX;
