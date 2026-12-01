@@ -2,6 +2,8 @@
 
 Instructions for any AI agent (Claude, Codex, Copilot, Cursor, etc.) working in this repo. Read this first, then [SPEC.md](SPEC.md).
 
+This branch is the Pixel Knight Neon app. Humans and agents changing it should start at [docs/pixel-knight/README.md](docs/pixel-knight/README.md): architecture and file map, task cookbook, contributing, glossary, and the ADRs. The pilot notes in [docs/pilots/pixel-knight-neon.md](docs/pilots/pixel-knight-neon.md) are the design proposal. They do not lock [SPEC.md](SPEC.md).
+
 ## The project
 
 A top-down, 2.5D action-adventure that runs in the browser. Two-person team, working on GitHub at `usr-frank/Untitled-Browser-Game`.
@@ -41,19 +43,50 @@ A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser
 1. One character, one room, attack, one enemy, death and restart.
 2. Human playtest before any more systems.
 
-The slice is already split into modules under `src/` (`player.ts`, `enemy.ts`, `world.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules.
+The slice is already split into modules under `src/` (`game.ts`, `rooms.ts`, `player.ts`, `enemy.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules. The codemap is [docs/pixel-knight/ARCHITECTURE.md](docs/pixel-knight/ARCHITECTURE.md).
 
 ## Commands
 
 ```sh
 npm install
-npm run dev        # dev server
-npm run build      # tsc --noEmit + vite build into dist/
-npm run typecheck
-npm test           # node:test suites under tests/
+npm run dev        # Vite dev server
+npm run build      # tsc --noEmit && vite build into dist/
+npm run build -- --base /Untitled-Browser-Game/pilots/pixel-knight-neon/
+npm run preview    # serve dist/ locally
+npm run typecheck  # tsc --noEmit
+npm test           # node --experimental-strip-types --test tests/*.test.mjs
+node --experimental-strip-types --test tests/pk-quest.test.mjs   # one file
+node docs/pixel-knight/check-links.mjs   # docs path check
 ```
 
-Requires Node 20+.
+Requires Node 20+. `tsconfig.json` has `"strict": true`, `noUnusedLocals`, and `noUnusedParameters`. Do not weaken those flags to make a change compile.
+
+Pages for this pilot: `/Untitled-Browser-Game/pilots/pixel-knight-neon/`. Asset URLs go through `pxUrl` in `src/assets.ts` (`import.meta.env.BASE_URL`). Vite `base` defaults to `./` in `vite.config.ts`.
+
+## Rules
+
+- **Strict TypeScript.** `npm run build` runs `tsc --noEmit` before Vite. Fix the type. Do not cast through `any` or turn a flag off.
+- **Never weaken a test.** Suites live in `tests/*.test.mjs` and import `src/*.ts` with Node's type stripper. Add a `test()` when you add content. Do not delete an assertion, skip a case, or loosen an expected value so a red check goes green. `tests/pk-bestiary.test.mjs` locks the original foe HP numbers. `tests/pk-region.test.mjs` requires `auditReachability()` to return `[]` and exactly one area with `boss: true`.
+- **No secrets.** Do not commit tokens, keys, `.env` files, or private hostnames. `.github/workflows/deploy.yml` does not run a secret scanner. Run gitleaks (or read the diff yourself if it is not installed) before you push.
+- **Never force-push.**
+- **Do not decide the game.** This branch is a proposal. Placeholder numbers stay marked as placeholders. Disagreements go in [SPEC.md](SPEC.md) Open questions. Log a docs or design pass in the spec Changelog.
+
+## Where things live
+
+| Path | What it is |
+|---|---|
+| `src/main.ts` | Boots `bindHud` and `createGame` |
+| `src/game.ts` | Loop, saves, combat wiring, room changes |
+| `src/region.ts` | Area graph (`AREAS`) |
+| `src/rooms.ts` | Mesh build and foe spawn |
+| `src/player.ts`, `src/enemy.ts` | Knight and foes |
+| `src/quest.ts`, `src/sidequests.ts`, `src/shop.ts`, `src/setpieces.ts` | Quest, side quests, shop, arenas |
+| `tests/` | `node:test` suites (`pk-*.test.mjs`) |
+| `public/px/` | Shipped `pixel_32` PNGs |
+| `index.html` | Always-on HUD shell |
+| `docs/pixel-knight/` | Contributor docs for this pilot |
+
+Task recipes (which function to edit, and which test to add) are in [docs/pixel-knight/HOWTO.md](docs/pixel-knight/HOWTO.md). Setup and PR shape are in [docs/pixel-knight/CONTRIBUTING.md](docs/pixel-knight/CONTRIBUTING.md).
 
 ## Repo conventions
 
