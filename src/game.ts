@@ -6,6 +6,7 @@ import {
   DirectionalLight,
   Fog,
   HemisphereLight,
+  IcosahedronGeometry,
   MathUtils,
   Mesh,
   MeshStandardNodeMaterial,
@@ -23,6 +24,7 @@ import { loadBank } from './assets';
 import { AudioBus } from './audio';
 import { combatLevel, type CombatInput } from './sound/cues';
 import { createBillboard, decayFlash, facingPose, lookYaw, type SpriteRig } from './billboard';
+import { GEAR_PLACEMENTS, grantGear, hasGear, type GearId } from './gear';
 import { hitsAny, lineClear, type AABB } from './collision';
 import { hasAnyStatus, strikeEnemy, updateEnemy, wakeBoss, type Enemy } from './enemy';
 import type { Hud, SanctuaryOption, WellCard } from './hud';
@@ -342,6 +344,17 @@ export async function createGame(hud: Hud): Promise<Game> {
   type LoreMarker = { page: (typeof LORE)[number]; mesh: Mesh; phase: number };
   let npcMarkers: NpcMarker[] = [];
   let loreMarkers: LoreMarker[] = [];
+  const gearGeometry = new IcosahedronGeometry(0.28, 0);
+  const gearMaterial = new MeshStandardNodeMaterial({
+    color: 0xb7f3ff,
+    emissive: new Color(0x7ec8ff),
+    emissiveIntensity: 1.15,
+    roughness: 0.35,
+    metalness: 0.2,
+    flatShading: true,
+  });
+  type GearMarker = { id: GearId; mesh: Mesh; phase: number };
+  let gearMarkers: GearMarker[] = [];
   const dialogueJobs: { lines: readonly Line[]; done?: () => void }[] = [];
   let dialoguePlaying = false;
   let dialogueDrain: (() => void) | null = null;
@@ -411,6 +424,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   let trauma = 0;
   let acc = 0;
   let elapsed = 0;
+  let attackTrail = 0;
   let runStats: RunStats = emptyStats();
   let runMods = ngPlus(difficulty(save.difficulty), save.cycle);
   let damageFraction = 0;
@@ -477,12 +491,16 @@ export async function createGame(hud: Hud): Promise<Game> {
     kills: save.kills,
     areas: save.areas,
     secrets: meta.foundSecrets,
-    upgrades: Object.keys(meta.upgrades).filter((key) => meta.upgrades[key as MetaUpgradeKey] > 0),
+    upgrades: [
+      ...Object.keys(meta.upgrades).filter((key) => meta.upgrades[key as MetaUpgradeKey] > 0),
+      ...(meta.gear.dashStrike ? ['dash-strike'] : []),
+      ...(meta.gear.charmSlot ? ['charm-slot'] : []),
+    ],
   });
   const codexTotals = (): { areas: number; secrets: number; upgrades: number } => ({
     areas: AREA_COUNT,
     secrets: AREAS.filter((area) => area.secret !== undefined).length,
-    upgrades: Object.keys(meta.upgrades).length,
+    upgrades: Object.keys(meta.upgrades).length + 2,
   });
   const syncRunStats = (): void => {
     runStats.time = runElapsed;
@@ -608,6 +626,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     for (const id of modifiers) labels.push({ text: modifierById(id).name, risk: true });
     if (boonName && curseName) labels.push({ text: `${boonName} / ${curseName}` });
     for (const verb of verbs) labels.push({ text: verbName(verb) });
+    if (meta.gear.dashStrike) labels.push({ text: 'Gale Dash' });
+    if (meta.gear.charmSlot) labels.push({ text: 'Heart Locket' });
     if (revives > 0) labels.push({ text: `Shrine ${revives}` });
     hud.tags(labels);
   };
@@ -918,7 +938,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     }));
     if (def.boss && use.ashWarden) bossName = 'Ash Warden';
     else if (def.boss) bossName = 'Sovereign Beetle';
-    else if (def.miniboss) bossName = 'Chain Seneschal';
+    else if (def.miniboss) bossName = id === 'gale-aerie' ? 'Gale Harrier' : 'Chain Seneschal';
 
     room = buildRoom(scene, bank, bp, rng, quality, use);
     if (def.kind === 'well') wellPact = rollPact(rng);
@@ -930,6 +950,15 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
     if (def.secret && !meta.foundSecrets.includes(`${id}-${def.secret}`)) {
       room.extras.push({ x: 6.6, z: 5.2, kind: 'secret', secret: def.secret, id: `${id}-${def.secret}` });
+    }
+    gearMarkers = [];
+    const gearSpot = GEAR_PLACEMENTS[id];
+    if (gearSpot && !hasGear(meta.gear, gearSpot.id)) {
+      room.extras.push({ x: gearSpot.x, z: gearSpot.z, kind: 'upgrade', upgrade: gearSpot.id, id: `${id}-${gearSpot.id}` });
+      const mesh = new Mesh(gearGeometry, gearMaterial);
+      mesh.position.set(gearSpot.x, 0.85, gearSpot.z);
+      room.group.add(mesh);
+      gearMarkers.push({ id: gearSpot.id, mesh, phase: gearSpot.id === 'dash-strike' ? 0.4 : 1.3 });
     }
     addStoryToRoom(id);
 
@@ -1002,7 +1031,9 @@ export async function createGame(hud: Hud): Promise<Game> {
       hud.flashRoomBanner(bp.title, def.grant && !verbs.has(def.grant)
         ? `${verbName(def.grant)} is in this hall.`
         : def.miniboss
-          ? 'The Chain Seneschal waits. Riposte the yank.'
+          ? (id === 'gale-aerie'
+            ? 'The Gale Harrier hunts. Dodge the dive, then the slam.'
+            : 'The Chain Seneschal waits. Riposte the yank.')
           : 'Doors you have earned stay open.');
     }
     paintChart();
@@ -1652,6 +1683,11 @@ export async function createGame(hud: Hud): Promise<Game> {
       }
     }
 
+    if (enemy.kind === 'splitter' && room) {
+      spawnFoe(scene, bank, room, 'mite', enemy.x + 0.85, enemy.z + 0.2, { hpScale: foeScale() * 0.85 });
+      spawnFoe(scene, bank, room, 'mite', enemy.x - 0.75, enemy.z + 0.35, { hpScale: foeScale() * 0.85 });
+      floatAt(enemy.x, 1.6, enemy.z, 'SPLIT', 'hurt');
+    }
     if (enemy.kind === 'boss') {
       runStats.bossDown = true;
       runStats.perfectBoss = !bossTookDamage;
@@ -1737,7 +1773,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     silenceT = Math.max(0, silenceT - dt);
     updatePlayer(player, dt, wish.x, wish.z, aim, buffers, solids, control, buildStats, verbs.has('phase'), input.actionDown('heavy'));
     if (player.state !== 'dodge') phaseHits.clear();
-    else if (verbs.has('phase')) {
+    else if (verbs.has('phase') || buildStats.dashStrike) {
       for (const enemy of room.enemies) {
         if (!enemy.alive || phaseHits.has(enemy.id)) continue;
         if (Math.hypot(enemy.x - player.x, enemy.z - player.z) > enemy.r + player.r + 0.15) continue;
@@ -1745,7 +1781,8 @@ export async function createGame(hud: Hud): Promise<Game> {
         const dx = enemy.x - player.x;
         const dz = enemy.z - player.z;
         const dist = Math.hypot(dx, dz) || 1;
-        damageEnemy(enemy, 2, dx / dist, dz / dist, { source: 'melee', isDashStrike: true, pierce: true, stagger: 2 });
+        const dashDamage = (verbs.has('phase') ? 2 : 0) + (buildStats.dashStrike ? 2 : 0);
+        damageEnemy(enemy, dashDamage, dx / dist, dz / dist, { source: 'melee', isDashStrike: true, pierce: true, stagger: 2 });
         gainFocus(8);
         particles.emitBurst(enemy.x, 0.8, enemy.z, 10, 'spark', 0x7cefff, 3.4);
       }
@@ -1783,6 +1820,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       const reach = player.weapon === 'halberd' ? 1.35 : 0.95;
       const sc = player.weapon === 'halberd' ? 1.35 : player.swing === 3 ? 1.2 : 1.0;
       spawn(slashes, player.x + player.facingX * reach, 0.95, player.z + player.facingZ * reach, 0.25, player.swing === 2 ? 1 : 0, player.weapon === 'halberd' ? 0x9ceeff : 0xffe4b8, sc);
+      spawn(slashes, player.x + player.facingX * reach * 0.45, 0.8, player.z + player.facingZ * reach * 0.45, 0.18, player.swing === 3 ? 1 : 0, 0xfff6d0, sc * 0.72);
     } else if (player.cue === 'spin') {
       audio.spin();
       for (let i = 0; i < 3; i++) {
@@ -1809,6 +1847,9 @@ export async function createGame(hud: Hud): Promise<Game> {
       audio.dodge();
       spawn(dusts, player.x, 0.04, player.z, 0.28);
       particles.emitBurst(player.x, 0.2, player.z, 8, 'dust', 0xd8c8a8, 2.5);
+      if (buildStats.dashStrike) {
+        spawn(slashes, player.x + player.facingX * 0.4, 0.7, player.z + player.facingZ * 0.4, 0.22, 0, 0x7cefff, 1.05);
+      }
     } else if (player.cue === 'javelin') {
       audio.javelin();
       projectiles.spawn({
@@ -1825,6 +1866,31 @@ export async function createGame(hud: Hud): Promise<Game> {
         bounces: buildStats.javelinBounces,
       });
       particles.emitBurst(player.x + player.facingX * 0.5, 0.85, player.z + player.facingZ * 0.5, 8, 'spark', 0x6ae8ff, 3.2);
+    }
+
+    if (player.attack && player.attack.kind !== 'spin') {
+      attackTrail -= dt;
+      if (attackTrail <= 0) {
+        attackTrail = 0.05;
+        spawn(
+          slashes,
+          player.x - player.facingX * 0.25,
+          0.72,
+          player.z - player.facingZ * 0.25,
+          0.14,
+          player.swing === 2 ? 1 : 0,
+          player.attack.isDashStrike ? 0x7cefff : 0xfff1c4,
+          0.58,
+        );
+      }
+    } else if (player.state === 'dodge' && buildStats.dashStrike) {
+      attackTrail -= dt;
+      if (attackTrail <= 0) {
+        attackTrail = 0.06;
+        spawn(slashes, player.x - player.dodgeX * 0.35, 0.55, player.z - player.dodgeZ * 0.35, 0.12, 0, 0x9af6ff, 0.7);
+      }
+    } else {
+      attackTrail = 0;
     }
 
     // Update enemies
@@ -1938,7 +2004,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       const dist = Math.hypot(dx, dz);
 
       // Charge contact
-      if (enemy.touchCd <= 0 && dist <= player.r + enemy.r && enemy.state === 'charge' && enemy.teleKind !== 'dive') {
+      if (enemy.touchCd <= 0 && dist <= player.r + enemy.r && enemy.state === 'charge' && enemy.teleKind !== 'dive' && enemy.teleKind !== 'burrow') {
         const dirX = dist > 0.001 ? dx / dist : enemy.facingX;
         const dirZ = dist > 0.001 ? dz / dist : enemy.facingZ;
         if (applyPlayerHurt(enemy.kind === 'boss' ? 2 : 1, dirX, dirZ, enemy.kind === 'boss' ? 8 : 5.5)) {
@@ -1955,6 +2021,9 @@ export async function createGame(hud: Hud): Promise<Game> {
         }
       } else if (enemy.cue === 'firebolt') {
         audio.javelin();
+        if (enemy.kind === 'caster' || enemy.kind === 'harrier') {
+          spawn(ices, enemy.x, 0.7, enemy.z, 0.24, 0, 0x9ad7ff, 1.05);
+        }
         const spread = enemy.isElite ? [-0.22, 0, 0.22] : [0];
         const baseAng = Math.atan2(enemy.attackX, enemy.attackZ);
         for (const off of spread) {
@@ -2010,7 +2079,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         addShake(0.32);
         audio.hit();
         particles.emitBurst(enemy.x, 0.25, enemy.z, 20, 'ember', 0xff9933, 5.2);
-        if (enemy.kind === 'gargoyle') {
+        if (enemy.kind === 'gargoyle' || enemy.kind === 'swooper' || enemy.kind === 'burrower' || (enemy.kind === 'harrier' && enemy.teleKind === 'dive')) {
           const gd = Math.hypot(player.x - enemy.mineX, player.z - enemy.mineZ);
           if (player.alive && gd < 1.7) {
             const dirX = gd > 0.001 ? (player.x - enemy.mineX) / gd : 0;
@@ -2211,6 +2280,25 @@ export async function createGame(hud: Hud): Promise<Game> {
           audio.relic();
           audio.stinger('secret');
           floatAt(extra.x, 1.8, extra.z, extra.secret === 'health' ? 'HEALTH SHARD' : 'STAMINA SHARD', 'relic');
+        } else if (extra.kind === 'upgrade' && extra.upgrade && !hasGear(meta.gear, extra.upgrade)) {
+          meta.gear = grantGear(meta.gear, extra.upgrade);
+          saveMeta(meta);
+          syncBuild();
+          if (extra.upgrade === 'charm-slot') {
+            player.maxHp += 1;
+            player.hp += 1;
+            player.maxShield = buildStats.roomShields;
+            player.shield = Math.min(player.maxShield, player.shield + 1);
+          }
+          const marker = gearMarkers.find((item) => item.id === extra.upgrade);
+          marker?.mesh.removeFromParent();
+          gearMarkers = gearMarkers.filter((item) => item.id !== extra.upgrade);
+          audio.relic();
+          audio.stinger('grant');
+          particles.emitBurst(extra.x, 1.1, extra.z, 22, 'loot', extra.upgrade === 'dash-strike' ? 0x7cefff : 0xffd27a, 4.2);
+          floatAt(extra.x, 1.8, extra.z, extra.upgrade === 'dash-strike' ? 'GALE DASH' : 'HEART LOCKET', 'relic');
+          showPickup(extra.upgrade === 'dash-strike' ? 'Gale Dash' : 'Heart Locket');
+          pushTags();
         }
       }
       for (const ex of room.exits) {
@@ -2348,15 +2436,31 @@ export async function createGame(hud: Hud): Promise<Game> {
     placeRig(player.rig, player.x, player.z, pyaw, false, false);
     if (!player.alive) {
       player.rig.scaleY.value = Math.max(0.32, 1 - player.stateT * 1.7);
-      player.rig.scaleX.value = 1.06;
+      player.rig.scaleX.value = 1.06 + Math.min(0.2, player.stateT);
+      player.rig.mesh.position.y = 0;
       player.rig.mesh.visible = true;
-    } else if (player.state === 'dodge') {
-      player.rig.scaleX.value = 1.18;
-      player.rig.scaleY.value = 0.68;
+    } else if (player.hopT > 0) {
+      const arc = Math.sin((1 - player.hopT / TUNE.dodgeTime) * Math.PI);
+      player.rig.scaleY.value = 1.04 + arc * 0.28;
+      player.rig.scaleX.value = 1 - arc * 0.16;
+      player.rig.mesh.position.y = arc * 0.42;
+      player.rig.mesh.visible = true;
+    } else if (player.landT > 0) {
+      const squash = player.landT / 0.16;
+      player.rig.scaleX.value = 1 + 0.26 * squash;
+      player.rig.scaleY.value = 1 - 0.32 * squash;
+      player.rig.mesh.position.y = 0;
+      player.rig.mesh.visible = true;
+    } else if (player.state === 'attack') {
+      const pulse = Math.sin(Math.min(1, player.stateT / Math.max(0.05, player.swingDur)) * Math.PI);
+      player.rig.scaleX.value = 1 + pulse * 0.1;
+      player.rig.scaleY.value = 1 - pulse * 0.08;
+      player.rig.mesh.position.y = 0;
       player.rig.mesh.visible = true;
     } else {
       player.rig.scaleX.value = 1;
       player.rig.scaleY.value = 1;
+      player.rig.mesh.position.y = 0;
       player.rig.mesh.visible = player.iframes <= 0 || Math.floor(elapsed * 24) % 2 === 0;
     }
     decayFlash(player.rig, dt);
@@ -2380,6 +2484,14 @@ export async function createGame(hud: Hud): Promise<Game> {
         marker.mesh.position.y = 0.72 + Math.sin(elapsed * 2 + marker.phase) * 0.12;
         marker.mesh.rotation.y = elapsed * 0.65 + marker.phase;
       }
+      for (const marker of gearMarkers) {
+        marker.mesh.position.y = 0.85 + Math.sin(elapsed * 2.4 + marker.phase) * 0.14;
+        marker.mesh.rotation.y = elapsed * 1.15 + marker.phase;
+      }
+      for (const chest of [room.chestClosed, room.chestOpen]) {
+        if (!chest?.mesh.visible) continue;
+        chest.mesh.position.y = Math.sin(elapsed * 2.2) * 0.08;
+      }
       if (room.plate) {
         const mat = room.plate.material as unknown as { emissiveIntensity: number };
         mat.emissiveIntensity = plateDown() ? 1.9 : 0.55 + Math.sin(elapsed * 3.2) * 0.2;
@@ -2387,8 +2499,10 @@ export async function createGame(hud: Hud): Promise<Game> {
 
       let activeBoss: Enemy | null = null;
       for (const enemy of room.enemies) {
-        if ((enemy.kind === 'boss' || enemy.isElite) && (enemy.alive || enemy.stateT < 1.1)) {
-          activeBoss = enemy;
+        const featured = enemy.kind === 'boss' || enemy.kind === 'harrier';
+        if ((featured || enemy.isElite) && (enemy.alive || enemy.stateT < 1.1)) {
+          const currentFeatured = activeBoss?.kind === 'boss' || activeBoss?.kind === 'harrier';
+          if (!activeBoss || featured || !currentFeatured) activeBoss = enemy;
         }
         const yaw = Math.atan2(enemy.facingX, enemy.facingZ);
         if (!enemy.alive && enemy.model) {
@@ -2398,13 +2512,27 @@ export async function createGame(hud: Hud): Promise<Game> {
         enemy.model?.update(dt, enemy.state);
         if (enemy.model) enemy.model.root.rotation.y = yaw;
         placeRig(enemy.rig, enemy.x, enemy.z, yaw, true, enemy.state === 'tele');
-        const diveHeight = enemy.kind === 'gargoyle' && enemy.state === 'charge' && enemy.teleKind === 'dive'
-          ? Math.sin(Math.min(1, enemy.stateT / enemy.chargeDur) * Math.PI) * 1.15
-          : 0;
-        enemy.rig.mesh.position.y = diveHeight + (enemy.airT > 0 ? Math.sin(Math.min(1, 1 - enemy.airT / 0.75) * Math.PI) * 1.25 : 0);
+        const diving = (enemy.kind === 'gargoyle' || enemy.kind === 'swooper' || enemy.kind === 'harrier')
+          && enemy.state === 'charge' && enemy.teleKind === 'dive';
+        const diveHeight = diving ? Math.sin(Math.min(1, enemy.stateT / Math.max(0.05, enemy.chargeDur)) * Math.PI) * 1.15 : 0;
+        const flying = enemy.alive && !diving && enemy.state !== 'slam' && enemy.state !== 'hurt' && enemy.state !== 'recover'
+          && (enemy.kind === 'swooper' || (enemy.kind === 'harrier' && enemy.hp > enemy.maxHp * 0.5));
+        const flyY = flying ? 1.15 + Math.sin(elapsed * 4 + enemy.id) * 0.1 : 0;
+        const underground = enemy.kind === 'burrower' && enemy.teleKind === 'burrow'
+          && (enemy.state === 'charge' || (enemy.state === 'tele' && enemy.stateT > enemy.teleDur * 0.55));
+        enemy.rig.mesh.position.y = underground ? -1.3 : diveHeight + flyY + (enemy.airT > 0 ? Math.sin(Math.min(1, 1 - enemy.airT / 0.75) * Math.PI) * 1.25 : 0);
         if (!enemy.alive) {
-          enemy.rig.scaleY.value = Math.max(0.2, 1 - enemy.stateT * 1.5);
-          enemy.rig.mesh.visible = enemy.stateT < 0.85;
+          const fall = Math.min(1, enemy.stateT / 0.45);
+          enemy.rig.scaleY.value = Math.max(0.12, 1 - fall * 0.88);
+          enemy.rig.scaleX.value = 1 + fall * 0.48;
+          enemy.rig.flash.value = Math.max(enemy.rig.flash.value, (1 - fall) * 0.85);
+          enemy.rig.mesh.visible = enemy.stateT < 0.72;
+        } else if (underground) {
+          enemy.rig.mesh.visible = false;
+        } else if (enemy.kind === 'charger' && enemy.state === 'charge') {
+          enemy.rig.scaleX.value = 1.22;
+          enemy.rig.scaleY.value = 0.78;
+          enemy.rig.mesh.visible = true;
         } else {
           enemy.rig.scaleX.value = 1;
           enemy.rig.scaleY.value = 1;

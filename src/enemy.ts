@@ -20,7 +20,13 @@ export type EnemyKind =
   | 'hexer'
   | 'gargoyle'
   | 'mite'
-  | 'sentinel';
+  | 'sentinel'
+  | 'caster'
+  | 'charger'
+  | 'swooper'
+  | 'burrower'
+  | 'splitter'
+  | 'harrier';
 
 export type BossVariant = 'sovereign' | 'warden';
 
@@ -40,7 +46,7 @@ export type Enemy = {
   vz: number;
   state: 'sleep' | 'idle' | 'patrol' | 'tele' | 'charge' | 'slash' | 'cast' | 'slam' | 'recover' | 'hurt' | 'dead';
   stateT: number;
-  teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova' | 'blink' | 'mine' | 'bash' | 'chant' | 'thrust' | 'yank' | 'hex' | 'dive' | 'beam';
+  teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova' | 'blink' | 'mine' | 'bash' | 'chant' | 'thrust' | 'yank' | 'hex' | 'dive' | 'beam' | 'burrow';
   variant: BossVariant;
   mineX: number;
   mineZ: number;
@@ -82,7 +88,14 @@ export type Enemy = {
 let nextEnemyId = 1;
 
 function isNewKind(kind: EnemyKind): boolean {
-  return kind === 'hexer' || kind === 'gargoyle' || kind === 'mite' || kind === 'sentinel';
+  return kind === 'hexer' || kind === 'gargoyle' || kind === 'mite' || kind === 'sentinel'
+    || kind === 'caster' || kind === 'charger' || kind === 'swooper' || kind === 'burrower'
+    || kind === 'splitter' || kind === 'harrier';
+}
+
+function isGaleKind(kind: EnemyKind): boolean {
+  return kind === 'caster' || kind === 'charger' || kind === 'swooper' || kind === 'burrower'
+    || kind === 'splitter' || kind === 'harrier';
 }
 
 function poiseFor(kind: EnemyKind, elite: boolean): number {
@@ -147,6 +160,13 @@ export function createEnemy(
   } else if (kind === 'sentinel') {
     rig.tint.value.set(0.65, 1.1, 1.25);
     rig.emissive.value.set(0.18, 0.65, 0.85);
+  } else if (isGaleKind(kind)) {
+    const tint = foeSpec(kind).tint;
+    const r = ((tint >> 16) & 255) / 255;
+    const g = ((tint >> 8) & 255) / 255;
+    const b = (tint & 255) / 255;
+    rig.tint.value.set(r * 1.2, g * 1.15, b * 1.2);
+    rig.emissive.value.set(r * 0.55, g * 0.4, b * 0.7);
   } else if (kind === 'wisp') {
     rig.emissive.value.set(0.85, 0.35, 0.08);
   } else if (kind === 'shade') {
@@ -187,6 +207,12 @@ export function createEnemy(
     gargoyle: isElite ? 'Granite Gargoyle' : 'Gargoyle',
     mite: isElite ? 'Cinder Mite' : 'Ember Mite',
     sentinel: isElite ? 'Prism Castellan' : 'Prism Sentinel',
+    caster: isElite ? 'White Cantor' : 'Rime Cantor',
+    charger: isElite ? 'Aegis Vanguard' : 'Aegis Charger',
+    swooper: isElite ? 'Gale Razor' : 'Gale Swooper',
+    burrower: isElite ? 'Salt Wyrm' : 'Salt Burrower',
+    splitter: isElite ? 'Glass Brood' : 'Glass Splitter',
+    harrier: 'Gale Harrier',
   };
 
   return {
@@ -300,7 +326,12 @@ function beginTele(e: Enemy, kind: Enemy['teleKind'], px: number, pz: number, pa
   else if (kind === 'chant') e.teleDur = 1.15 * chillSlow;
   else if (kind === 'thrust') e.teleDur = 0.5 * chillSlow;
   else if (kind === 'yank') e.teleDur = 0.62 * chillSlow;
-  else e.teleDur = (enraged ? 0.38 : e.kind === 'boss' ? 0.54 : e.kind === 'mite' ? 0.35 : 0.48) * chillSlow;
+  else if (kind === 'burrow') {
+    e.teleDur = 1.05 * chillSlow;
+    e.mineX = px;
+    e.mineZ = pz;
+  } else e.teleDur = (enraged ? 0.38 : e.kind === 'boss' ? 0.54 : e.kind === 'mite' ? 0.35 : 0.48) * chillSlow;
+  if (isGaleKind(e.kind)) e.teleDur = foeSpec(e.kind).teleSeconds * chillSlow;
   e.teleDur *= Math.max(0.55, pace);
   if (kind === 'dive') e.teleDur = Math.max(0.8, e.teleDur);
   faceTarget(e, px, pz);
@@ -581,6 +612,92 @@ export function updateEnemy(
         const alignment = (e.facingX * (px - e.x) + e.facingZ * (pz - e.z)) / (dist || 1);
         if (e.stateT > 1 && dist < 10.5 && alignment > 0.985) beginTele(e, 'beam', px, pz, pace);
       }
+    } else if (e.kind === 'caster') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        const want = 6.2;
+        const radial = dist < want - 0.8 ? -1 : dist > want + 1.1 ? 1 : 0;
+        const strafe = Math.sin(e.stateT * 2.2 + e.id) >= 0 ? 1 : -1;
+        tryMove(
+          e,
+          (e.facingX * radial - e.facingZ * strafe * 0.85) * 1.7 * speedMult * dt,
+          (e.facingZ * radial + e.facingX * strafe * 0.85) * 1.7 * speedMult * dt,
+          solids,
+        );
+        if (e.stateT > 1.05 && dist < 9.5) beginTele(e, 'cast', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.35 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.35 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'charger') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        tryMove(e, e.facingX * 1.7 * speedMult * dt, e.facingZ * 1.7 * speedMult * dt, solids);
+        if (dist < 8.4 && e.stateT > 0.72) beginTele(e, 'charge', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.45 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.45 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'swooper') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        const strafe = Math.sin(e.stateT * 2.6 + e.id) >= 0 ? 1 : -1;
+        tryMove(e, -e.facingZ * strafe * 2.4 * speedMult * dt, e.facingX * strafe * 2.4 * speedMult * dt, solids);
+        if (e.stateT > 0.85 && dist < 8.6) beginTele(e, 'dive', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 2.1 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 2.1 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'burrower') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        if (dist > 2.2) tryMove(e, e.facingX * 1.5 * speedMult * dt, e.facingZ * 1.5 * speedMult * dt, solids);
+        if (e.stateT > 0.9 && dist < 7.5) beginTele(e, 'burrow', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'splitter') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        tryMove(e, e.facingX * 1.35 * speedMult * dt, e.facingZ * 1.35 * speedMult * dt, solids);
+        if (dist < 2.4 && e.stateT > 0.7) beginTele(e, 'slam', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.1 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.1 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'harrier') {
+      const phase2 = e.hp <= e.maxHp * 0.5;
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        const want = phase2 ? 3.1 : 5.6;
+        const radial = dist < want - 0.7 ? -1 : dist > want + 1 ? 1 : 0;
+        const speed = phase2 ? 2.15 : 1.7;
+        tryMove(e, e.facingX * radial * speed * speedMult * dt, e.facingZ * radial * speed * speedMult * dt, solids);
+        if (e.stateT > (phase2 ? 0.55 : 0.95) && dist < 9) {
+          const mod = e.pattern % (phase2 ? 3 : 2);
+          e.pattern += 1;
+          const next = phase2
+            ? (mod === 0 ? 'slam' : mod === 1 ? 'nova' : 'charge')
+            : (mod === 0 ? 'dive' : 'cast');
+          beginTele(e, next, px, pz, pace);
+        }
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.5 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.5 * speedMult * dt, solids);
+      }
     } else {
       // Beetle charger
       const dx = e.goalX - e.x;
@@ -627,18 +744,18 @@ export function updateEnemy(
     e.facingX = e.attackX;
     e.facingZ = e.attackZ;
     if (e.stateT >= e.teleDur) {
-      if (e.teleKind === 'dive') {
+      if (e.teleKind === 'dive' || e.teleKind === 'burrow') {
         const dx = e.mineX - e.x;
         const dz = e.mineZ - e.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.001) {
-          e.attackX = dx / dist;
-          e.attackZ = dz / dist;
+        const travel = Math.hypot(dx, dz);
+        if (travel > 0.001) {
+          e.attackX = dx / travel;
+          e.attackZ = dz / travel;
         }
         e.goalX = e.x;
         e.goalZ = e.z;
-        e.chargeDur = 0.32;
-        e.chargeSpeed = dist / e.chargeDur;
+        e.chargeDur = e.teleKind === 'burrow' ? 0.42 : 0.32;
+        e.chargeSpeed = travel / e.chargeDur;
         e.state = 'charge';
         e.stateT = 0;
         e.triggered = false;
@@ -679,6 +796,10 @@ export function updateEnemy(
         e.state = 'charge';
         e.stateT = 0;
       } else {
+        if (e.kind === 'charger') {
+          e.chargeSpeed = 11.6;
+          e.chargeDur = 0.36;
+        }
         e.state = 'charge';
         e.stateT = 0;
       }
@@ -686,8 +807,17 @@ export function updateEnemy(
   } else if (e.state === 'charge') {
     e.facingX = e.attackX;
     e.facingZ = e.attackZ;
-    if (e.kind === 'gargoyle' && e.teleKind === 'dive') {
+    if ((e.kind === 'gargoyle' || e.kind === 'swooper' || e.kind === 'harrier') && e.teleKind === 'dive') {
       const k = Math.min(1, e.stateT / e.chargeDur);
+      e.x = e.goalX + (e.mineX - e.goalX) * k;
+      e.z = e.goalZ + (e.mineZ - e.goalZ) * k;
+      if (k >= 1) {
+        e.state = 'slam';
+        e.stateT = 0;
+        e.triggered = false;
+      }
+    } else if (e.teleKind === 'burrow') {
+      const k = Math.min(1, e.stateT / Math.max(0.05, e.chargeDur));
       e.x = e.goalX + (e.mineX - e.goalX) * k;
       e.z = e.goalZ + (e.mineZ - e.goalZ) * k;
       if (k >= 1) {
@@ -726,7 +856,10 @@ export function updateEnemy(
       e.triggered = true;
       e.cue = 'impact';
     }
-    if (e.stateT >= 0.12) beginRecover(e, e.kind === 'boss' ? 0.72 : e.kind === 'gargoyle' ? 1.2 : 0.85);
+    if (e.stateT >= 0.12) {
+      const landing = e.kind === 'gargoyle' || e.kind === 'swooper' || e.kind === 'burrower';
+      beginRecover(e, e.kind === 'boss' ? 0.72 : landing ? 1.15 : e.kind === 'harrier' ? 0.78 : 0.85);
+    }
   } else if (e.state === 'recover') {
     if (e.broken) e.rig.flash.value = Math.max(e.rig.flash.value, 0.5);
     if (e.stateT >= e.recoverDur) {
@@ -780,7 +913,7 @@ export function updateEnemy(
   }
 
   const showDisc = e.alive && e.state === 'tele' && (
-    ((e.kind === 'golem' || e.kind === 'seneschal') && e.teleKind === 'slam')
+    ((e.kind === 'golem' || e.kind === 'seneschal' || e.kind === 'harrier' || e.kind === 'splitter') && e.teleKind === 'slam')
     || e.teleKind === 'cast'
     || e.teleKind === 'nova'
     || e.teleKind === 'mine'
@@ -788,6 +921,7 @@ export function updateEnemy(
     || e.teleKind === 'yank'
     || e.teleKind === 'hex'
     || e.teleKind === 'dive'
+    || e.teleKind === 'burrow'
   );
   e.disc.mesh.visible = showDisc;
   if (showDisc) {
@@ -796,11 +930,13 @@ export function updateEnemy(
       : e.teleKind === 'chant' ? 3.1
         : e.teleKind === 'yank' ? 2.2
           : e.teleKind === 'dive' ? 1.65
+            : e.teleKind === 'burrow' ? 1.55
+              : e.kind === 'harrier' && e.teleKind === 'slam' ? 2.5
             : e.teleKind === 'hex' ? 1.35
               : e.teleKind === 'mine' ? 1.25
                 : 1.15;
     e.disc.mesh.scale.setScalar(rad);
-    if (e.teleKind === 'mine' || e.teleKind === 'hex' || e.teleKind === 'dive') e.disc.mesh.position.set(e.mineX, 0.07, e.mineZ);
+    if (e.teleKind === 'mine' || e.teleKind === 'hex' || e.teleKind === 'dive' || e.teleKind === 'burrow') e.disc.mesh.position.set(e.mineX, 0.07, e.mineZ);
     else e.disc.mesh.position.set(e.x, 0.07, e.z);
     e.disc.progress.value = Math.min(1, e.stateT / Math.max(0.01, e.teleDur));
     if (e.teleKind === 'hex') {
@@ -812,7 +948,12 @@ export function updateEnemy(
     }
   }
 
-  e.rig.walking.value = (e.state === 'patrol' && e.kind !== 'sentinel') || e.state === 'charge' ? 1 : 0;
+  if (e.kind === 'harrier' && e.hp <= e.maxHp * 0.5) {
+    e.rig.tint.value.set(1.35, 0.62, 0.42);
+    e.rig.emissive.value.set(0.72, 0.18, 0.05);
+  }
+
+  e.rig.walking.value = (e.state === 'patrol' && e.kind !== 'sentinel' && e.kind !== 'swooper') || e.state === 'charge' ? 1 : 0;
   e.rig.alert.value = e.state === 'tele' ? 1 : 0;
   const wasAir = e.airT > 0;
   e.airT = Math.max(0, e.airT - dt);
@@ -840,6 +981,14 @@ export function strikeEnemy(
     }
   }
   // Bulwark faces the hit. Front swings clang off unless the hit is a spin, javelin, or riposte.
+  if (e.kind === 'charger' && !pierce && e.state !== 'recover' && (e.state === 'charge' || e.state === 'tele')) {
+    const dot = e.facingX * dirX + e.facingZ * dirZ;
+    if (dot > 0.15) {
+      e.cue = 'block';
+      e.invuln = 0.08;
+      return 'no';
+    }
+  }
   if (e.kind === 'bulwark' && !pierce && e.state !== 'recover') {
     const dot = e.facingX * dirX + e.facingZ * dirZ;
     if (dot > 0.2) {
@@ -860,6 +1009,12 @@ export function strikeEnemy(
     beginRecover(e, 0.9);
     e.cue = 'interrupt';
   }
+  if ((e.kind === 'caster' || (e.kind === 'harrier' && e.hp > e.maxHp * 0.5)) && e.state === 'tele' && e.teleKind === 'cast') {
+    beginRecover(e, 0.8);
+    e.cue = 'interrupt';
+  }
+  const enteredPhase2 = e.kind === 'harrier' && !e.didSummon && e.hp > e.maxHp * 0.5 && e.hp - damage <= e.maxHp * 0.5;
+  if (enteredPhase2) e.didSummon = true;
   const groundedRecover = e.kind === 'gargoyle' && e.state === 'recover';
   e.hp -= damage;
   e.rig.flash.value = 1;
@@ -898,5 +1053,6 @@ export function strikeEnemy(
     e.state = 'hurt';
     e.stateT = 0;
   }
+  if (enteredPhase2 && e.cue !== 'break' && e.cue !== 'interrupt') e.cue = 'roar';
   return 'hit';
 }

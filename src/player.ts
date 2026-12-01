@@ -71,6 +71,10 @@ export type Player = {
   maxStamina: number;
   /** Seconds after a grapple yank where a riposte hits harder. */
   hookT: number;
+  /** Seconds left in the dodge hop. Stretch while this is up. */
+  hopT: number;
+  /** Seconds left in the landing squash after a hop. */
+  landT: number;
   rig: SpriteRig;
 };
 
@@ -117,6 +121,8 @@ export function createPlayer(rig: SpriteRig, stats: BuildStats): Player {
     stamina: 100,
     maxStamina: 100,
     hookT: 0,
+    hopT: 0,
+    landT: 0,
     rig,
   };
 }
@@ -157,6 +163,8 @@ export function resetPlayerForRun(p: Player, stats: BuildStats, x = 0, z = 9): v
   p.maxStamina = 100;
   p.stamina = p.maxStamina;
   p.hookT = 0;
+  p.hopT = 0;
+  p.landT = 0;
   p.rig.mesh.visible = true;
   p.rig.scaleX.value = 1;
   p.rig.scaleY.value = 1;
@@ -177,6 +185,8 @@ export function refreshPlayerRoom(p: Player, stats: BuildStats, x: number, z: nu
   p.maxShield = stats.roomShields;
   p.shield = stats.roomShields;
   p.javelinMaxCd = TUNE.javelinCd * stats.javelinCdMult;
+  p.hopT = 0;
+  p.landT = 0;
 }
 
 function face(p: Player, x: number, z: number): void {
@@ -275,6 +285,8 @@ function beginDodge(p: Player, wishX: number, wishZ: number, stats: BuildStats):
   p.perfectDodgeWindow = 0.2;
   p.dodgeCd = TUNE.dodgeCd * stats.dodgeCdMult;
   p.dashStrikeT = TUNE.dodgeTime + TUNE.dashStrikeWindow;
+  p.hopT = TUNE.dodgeTime;
+  p.landT = 0;
   p.vx = 0;
   p.vz = 0;
   p.cue = 'dodge';
@@ -297,6 +309,8 @@ export function updatePlayer(
   p.iframes = Math.max(0, p.iframes - dt);
   p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
   p.dashStrikeT = Math.max(0, p.dashStrikeT - dt);
+  p.hopT = Math.max(0, p.hopT - dt);
+  p.landT = Math.max(0, p.landT - dt);
   p.hasteT = Math.max(0, p.hasteT - dt);
   p.spinCd = Math.max(0, p.spinCd - dt);
   p.dodgeCd = Math.max(0, p.dodgeCd - dt);
@@ -450,7 +464,12 @@ export function updatePlayer(
     const step = moveCircle(p.x, p.z, p.r, p.dodgeX * speed * dt, p.dodgeZ * speed * dt, dodgeSolids);
     p.x = step.x;
     p.z = step.z;
-    if (p.stateT >= TUNE.dodgeTime) p.state = 'idle';
+    if (p.stateT >= TUNE.dodgeTime) {
+      p.state = 'idle';
+      p.stateT = 0;
+      p.hopT = 0;
+      p.landT = 0.16;
+    }
   } else if (p.state === 'hurt') {
     const step = moveCircle(p.x, p.z, p.r, p.vx * dt, p.vz * dt, solids);
     p.x = step.x;

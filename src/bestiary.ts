@@ -28,6 +28,12 @@ export const BESTIARY: readonly FoeSpec[] = [
   { kind: 'gargoyle', name: 'Gargoyle', hp: 7, radius: 0.72, poise: 7, teleSeconds: 0.9, counter: 'Dodge the landing ring and heavy the grounded statue.', role: 'tank', tint: 0x9399aa },
   { kind: 'mite', name: 'Ember Mite', hp: 2, radius: 0.32, poise: 1, teleSeconds: 0.35, counter: 'Use spin or sweeping attacks to clear the pack.', role: 'fodder', tint: 0xff7138 },
   { kind: 'sentinel', name: 'Prism Sentinel', hp: 6, radius: 0.55, poise: 6, teleSeconds: 0.9, counter: 'Flank the lens or hook past its frontal guard.', role: 'striker', tint: 0x78d8ef },
+  { kind: 'caster', name: 'Rime Cantor', hp: 4, radius: 0.46, poise: 3, teleSeconds: 0.95, counter: 'Leave the frost disc or strike the cantor before the bolt leaves.', role: 'ranged', tint: 0x7ec8ff },
+  { kind: 'charger', name: 'Aegis Charger', hp: 7, radius: 0.7, poise: 6, teleSeconds: 0.55, counter: 'Sidestep the shielded rush, then hit the open flank.', role: 'tank', tint: 0x8fd0c2 },
+  { kind: 'swooper', name: 'Gale Swooper', hp: 4, radius: 0.44, poise: 3, teleSeconds: 0.82, counter: 'Dodge the landing ring and punish the grounded bird.', role: 'striker', tint: 0x9ad7ff },
+  { kind: 'burrower', name: 'Salt Burrower', hp: 5, radius: 0.5, poise: 4, teleSeconds: 1.05, counter: 'Watch the sand disc and step off before it erupts.', role: 'striker', tint: 0xc4a06a },
+  { kind: 'splitter', name: 'Glass Splitter', hp: 5, radius: 0.52, poise: 4, teleSeconds: 0.5, counter: 'Break the glass, then sweep the mites that spill out.', role: 'fodder', tint: 0xd0b0e8 },
+  { kind: 'harrier', name: 'Gale Harrier', hp: 14, radius: 0.92, poise: 9, teleSeconds: 0.72, counter: 'Phase one dives; phase two slams. Punish each recovery.', role: 'elite', tint: 0x6ec8ff },
 ];
 
 export function foeSpec(kind: string): FoeSpec {

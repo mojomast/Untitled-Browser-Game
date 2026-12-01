@@ -213,14 +213,17 @@ export type BuildStats = {
   perfectFocusMult: number;
   riposteBonus: number;
   riposteRefund: boolean;
+  /** Gale Dash: the dodge itself strikes and leaves a trail. */
+  dashStrike: boolean;
 };
 
 export function computeBuildStats(owned: readonly RelicId[], meta: MetaState): BuildStats {
   const has = (id: RelicId) => owned.includes(id);
   const up = meta.upgrades;
+  const gear = meta.gear ?? { dashStrike: false, charmSlot: false };
   return {
-    maxHpBonus: up.vitality,
-    roomShields: up.aegisWard + (has('aegis_crest') ? 1 : 0),
+    maxHpBonus: up.vitality + (gear.charmSlot ? 1 : 0),
+    roomShields: up.aegisWard + (has('aegis_crest') ? 1 : 0) + (gear.charmSlot ? 1 : 0),
     moveSpeedMult: 1 + up.swiftBoots * 0.08 + (has('greed_crown') ? 0.14 : 0),
     dodgeCdMult: Math.max(0.65, 1 - up.swiftBoots * 0.1),
     dodgeIFrameMult: has('phantom_cloak') ? 1.22 : 1,
@@ -246,5 +249,6 @@ export function computeBuildStats(owned: readonly RelicId[], meta: MetaState): B
     perfectFocusMult: has('mirror_sigil') ? 2 : 1,
     riposteBonus: has('mirror_sigil') ? 2 : 0,
     riposteRefund: has('mirror_sigil'),
+    dashStrike: gear.dashStrike,
   };
 }

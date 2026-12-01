@@ -28,6 +28,7 @@ Done on this branch:
 - Cutting-edge HD-2D graphics: derived tangent-space normal maps on lit shadow-casting billboard sprites, flickering shadow-casting torches, volumetric TSL god-ray shafts, procedural TSL water & lava, GPU compute ambient particles (`renderer.compute()`) with WebGL2 instanced fallback, HDR bloom, hero-tracked tilt-shift DoF, procedural 3D LUT color grading, optional MRT half-res GTAO (`Ultra`), and 4 picture styles + 4 quality presets.
 - Roguelite gameplay depth: seeded runs with Daily Seed and four Oaths. A started run walks a fixed 11-room region (ability gates, shortcuts, shrines, a seen/visited map) so the seed cannot softlock; the title screen still shows the courtyard. Room kinds still include courtyard, flooded cloister, magma forge, push-crate puzzle vault, sanctuary campfire, Moonwell, elite gauntlet, and boss sanctum. Foes include the original archetypes plus Bulwark, Lancer, Chanter, and the Chain Seneschal. 2 swappable weapon stances (Knight Broadsword & Storm Halberd) + Runic Javelin alt, light/heavy strings with finishers, a poise break, Riposte, Phase Step, Rook Climb, Grappling Hook, 12 verb-socket synergy relics, `localStorage` Sanctuary meta (including health and stamina shards), combo/score, end-of-run recap, standard-gamepad play through the menus, and accessibility options (Assist Mode, Soft Shake, High-Contrast Telegraphs, Mute, dead zone, rumble).
 - Expanded MIT `pixel_32` sprites/icons from `mojomast/assetrizz` under `public/px/` (see CREDITS.md).
+- Gale wing (proposal, `cloud/pk-content`): Gale Aerie, Windrelight Loft, and Saltglass Cache behind the Hook. New foes are the Rime Cantor, Aegis Charger, Gale Swooper, Salt Burrower, Glass Splitter, and the two-phase Gale Harrier. Gale Dash and the Heart Locket are meta-save pickups.
 
 Still true for the repo:
 - **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
@@ -35,7 +36,7 @@ Still true for the repo:
 
 ## Next up
 
-A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser with a standard gamepad (to exercise native compute particles, `Ultra` GTAO, haptics, and the 11-room region) and decide whether HD-2D sprites-in-3D, the oaths, and the ability map are worth carrying into Phase 1. Do not grow this branch into Phase 1 until reviewed. The HUD still needs a physical pad and a phone-sized playtest. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
+A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser with a standard gamepad (to exercise native compute particles, `Ultra` GTAO, haptics, the 11-room region, and the Gale wing) and decide whether HD-2D sprites-in-3D, the oaths, and the ability map are worth carrying into Phase 1. Phase Step opens the wing from the Sunken Cache; the Hook opens Saltglass Cache. Do not grow this branch into Phase 1 until reviewed. The HUD still needs a physical pad and a phone-sized playtest. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
 
 1. One character, one room, attack, one enemy, death and restart.
 2. Human playtest before any more systems.
@@ -49,6 +50,7 @@ npm install
 npm run dev        # dev server
 npm run build      # tsc --noEmit + vite build into dist/
 npm run typecheck
+npm test           # node:test suites under tests/
 ```
 
 Requires Node 20+.

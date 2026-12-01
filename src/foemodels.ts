@@ -235,12 +235,86 @@ function sentinelModel(): FoeModel {
   });
 }
 
+function galeModel(kind: string): FoeModel {
+  const root = new Group();
+  const colors: Record<string, [number, number]> = {
+    caster: [0x7ec8ff, 0x1c6ea8],
+    charger: [0x8fd0c2, 0x1d4a44],
+    swooper: [0x9ad7ff, 0x24557a],
+    burrower: [0xc4a06a, 0x5a3d22],
+    splitter: [0xd0b0e8, 0x6a3d88],
+    harrier: [0x6ec8ff, 0x163e66],
+  };
+  const pair = colors[kind] ?? [0xffffff, 0x334455];
+  const material = new MeshStandardNodeMaterial({
+    color: pair[0],
+    emissive: new Color(pair[1]),
+    emissiveIntensity: 0.55,
+    roughness: 0.42,
+    metalness: 0.22,
+    flatShading: true,
+  });
+  const body = part(new IcosahedronGeometry(kind === 'harrier' ? 0.46 : 0.3, 0), material);
+  body.position.y = kind === 'burrower' ? 0.32 : 0.95;
+  body.scale.y = kind === 'burrower' ? 0.55 : 1;
+  root.add(body);
+
+  if (kind === 'caster' || kind === 'harrier') {
+    const ring = part(new TorusGeometry(kind === 'harrier' ? 0.62 : 0.48, 0.05, 5, 16), material);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = kind === 'harrier' ? 1.7 : 1.45;
+    root.add(ring);
+  }
+  if (kind === 'charger') {
+    const shield = part(new BoxGeometry(0.62, 0.78, 0.08), material);
+    shield.position.set(0, 0.9, 0.42);
+    root.add(shield);
+  }
+  if (kind === 'swooper' || kind === 'harrier') {
+    const left = part(new BoxGeometry(0.7, 0.08, 0.28), material);
+    const right = part(new BoxGeometry(0.7, 0.08, 0.28), material);
+    left.position.set(-0.55, kind === 'harrier' ? 1.15 : 1.05, 0);
+    right.position.set(0.55, kind === 'harrier' ? 1.15 : 1.05, 0);
+    left.rotation.z = 0.35;
+    right.rotation.z = -0.35;
+    root.add(left, right);
+  }
+  if (kind === 'burrower') {
+    const mound = part(new CylinderGeometry(0.46, 0.55, 0.16, 7), material);
+    mound.position.y = 0.08;
+    root.add(mound);
+  }
+  if (kind === 'splitter') {
+    const twin = part(new IcosahedronGeometry(0.18, 0), material);
+    twin.position.set(0.28, 0.7, 0.1);
+    root.add(twin);
+  }
+  if (kind === 'harrier') {
+    const crown = part(new ConeGeometry(0.18, 0.42, 5), material);
+    crown.position.y = 1.55;
+    root.add(crown);
+  }
+
+  let clock = 0;
+  return finishModel(root, [material], (dt, state) => {
+    clock += dt;
+    const active = state === 'tele' || state === 'cast' || state === 'charge';
+    material.emissiveIntensity = active ? 1.15 : 0.45;
+    body.rotation.y += dt * (active ? 2.4 : 0.8);
+    if (kind === 'swooper' || (kind === 'harrier' && state !== 'slam' && state !== 'hurt')) {
+      root.position.y = Math.sin(clock * 6) * 0.06;
+    }
+  });
+}
+
 export function attachFoeModel(kind: string, parent: Object3D): FoeModel | null {
   const model = kind === 'hexer' ? hexerModel()
     : kind === 'gargoyle' ? gargoyleModel()
       : kind === 'mite' ? miteModel()
         : kind === 'sentinel' ? sentinelModel()
-          : null;
+          : kind === 'caster' || kind === 'charger' || kind === 'swooper' || kind === 'burrower' || kind === 'splitter' || kind === 'harrier'
+            ? galeModel(kind)
+            : null;
   if (model) parent.add(model.root);
   return model;
 }

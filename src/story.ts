@@ -271,6 +271,9 @@ export const AREA_CARDS: Record<string, { title: string; subtitle: string }> = {
   'ossuary-garden': { title: 'Ossuary Garden', subtitle: 'Boneflowers bloom in the quiet conservatory' },
   'ossuary-memorial': { title: 'White Root Memorial', subtitle: 'White roots cradle the names of the lost' },
   'ossuary-cache': { title: 'Marrow Glass Cache', subtitle: 'Marrow glass glimmers around a hidden cache' },
+  'gale-aerie': { title: 'Gale Aerie', subtitle: 'A stormglass nest hangs in the open wind' },
+  'gale-loft': { title: 'Windrelight Loft', subtitle: 'A quiet desk keeps the gale dash ready' },
+  'saltglass-cache': { title: 'Saltglass Cache', subtitle: 'Saltglass hides a locket behind the hook' },
 };
 
 export const BARKS: Record<string, readonly string[]> = {
