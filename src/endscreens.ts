@@ -1,11 +1,21 @@
 import { ACHIEVEMENTS, CREDITS, rank, statsRows } from './achievements.ts';
 import type { Achievement, RunStats } from './achievements.ts';
+import { HoldSkip } from './qol.ts';
+import { HoldRing } from './qolui.ts';
 
 export type Screen = {
   /** The host routes its confirm/gamepad action here; this module never polls a pad. */
   press(): void;
+  /** Optional hold-to-skip stream for cutscenes. `held` is the confirm input. */
+  hold?(dt: number, held: boolean): void;
   /** Resolves after the screen is dismissed and all of its DOM is removed. */
   done: Promise<void>;
+};
+
+export type CutsceneOptions = {
+  /** When false (or omitted) a single press skips as before. */
+  holdToSkip?: boolean;
+  reducedMotion?: boolean;
 };
 
 export type StatsChoice = 'ngplus' | 'title';
@@ -292,7 +302,131 @@ function createScreen(label: string, extraClass = '', backgroundPress = true): S
   };
 }
 
-function showSlides(lines: readonly string[], warm: boolean): Screen {
+function skipKey(event: KeyboardEvent): boolean {
+  return event.key === 'Enter' || event.key === ' ' || event.code === 'Space';
+}
+
+/**
+ * One-second hold-to-skip for a cutscene. It watches the keyboard and pointer
+ * itself and also exposes `screen.hold(dt, held)` for the host's gamepad edge
+ * stream. The ring only exists while the cutscene is open.
+ */
+function attachHoldSkip(session: ScreenSession, opts: CutsceneOptions): void {
+  if (!opts.holdToSkip) return;
+  const skip = new HoldSkip(1);
+  const ring = new HoldRing();
+  let held = false;
+  let finished = false;
+  let raf = 0;
+  let last = 0;
+
+  const stop = (): void => {
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    held = false;
+    ring.hide();
+  };
+
+  const update = (dt: number, nextHeld: boolean): void => {
+    if (finished) return;
+    if (nextHeld) {
+      held = true;
+      if (skip.update(dt, true)) {
+        finished = true;
+        stop();
+        session.finish();
+        return;
+      }
+      ring.set(skip.progress);
+      return;
+    }
+    if (!held) return;
+    const progress = skip.progress;
+    held = false;
+    skip.update(0, false);
+    ring.hide();
+    if (progress < 1) session.screen.press();
+  };
+
+  const tick = (now: number): void => {
+    raf = 0;
+    if (!held || finished) {
+      last = 0;
+      return;
+    }
+    const dt = last > 0 ? (now - last) / 1000 : 1 / 60;
+    last = now;
+    update(dt, true);
+    if (held && !finished) raf = requestAnimationFrame(tick);
+  };
+
+  const start = (): void => {
+    if (finished || held) return;
+    held = true;
+    last = 0;
+    if (!raf) raf = requestAnimationFrame(tick);
+  };
+
+  const release = (): void => {
+    if (!held || finished) return;
+    update(0, false);
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!skipKey(event) || isButton(event.target) || event.repeat) return;
+    event.preventDefault();
+    event.stopPropagation();
+    start();
+  };
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (!skipKey(event) || isButton(event.target)) return;
+    event.stopPropagation();
+    release();
+  };
+  const onPointerDown = (event: PointerEvent): void => {
+    if (isButton(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    start();
+  };
+  const onPointerUp = (event: PointerEvent): void => {
+    if (isButton(event.target)) return;
+    event.stopPropagation();
+    release();
+  };
+  const onClick = (event: MouseEvent): void => {
+    if (isButton(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onKeyUp, true);
+  session.root.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('pointerup', onPointerUp, true);
+  session.root.addEventListener('click', onClick, true);
+  session.screen.hold = (_dt: number, isHeld: boolean): void => {
+    if (isHeld) start();
+    else release();
+  };
+  session.addCleanup(() => {
+    stop();
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keyup', onKeyUp, true);
+    session.root.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    session.root.removeEventListener('click', onClick, true);
+    ring.dispose();
+  });
+}
+
+function showSlides(lines: readonly string[], warm: boolean, opts: CutsceneOptions = {}): Screen {
   const session = createScreen(
     warm ? 'Ending' : 'Introduction',
     `pk-ends-letterbox${warm ? ' pk-ends-warm' : ''}`,
@@ -304,6 +438,7 @@ function showSlides(lines: readonly string[], warm: boolean): Screen {
   panel.append(host);
   panel.append(element('p', 'pk-ends-hint', 'Enter / Space / click to continue · Esc to skip all'));
   session.root.append(panel);
+  attachHoldSkip(session, opts);
 
   let index = 0;
   const render = (): void => {
@@ -322,17 +457,20 @@ function showSlides(lines: readonly string[], warm: boolean): Screen {
 }
 
 /** Play one supplied line per slide. Esc resolves the whole introduction immediately. */
-export function showIntro(lines: readonly string[]): Screen {
-  return showSlides(lines, false);
+export function showIntro(lines: readonly string[], opts: CutsceneOptions = {}): Screen {
+  return showSlides(lines, false, opts);
 }
 
 /** The ending uses the same controls as the intro with a warmer dawn palette. */
-export function showEnding(lines: readonly string[]): Screen {
-  return showSlides(lines, true);
+export function showEnding(lines: readonly string[], opts: CutsceneOptions = {}): Screen {
+  return showSlides(lines, true, opts);
 }
 
 /** Slow DOM-only credits. Confirm/click doubles the speed; Esc ends immediately. */
-export function showCredits(rows: readonly { role: string; name: string }[] = CREDITS): Screen {
+export function showCredits(
+  rows: readonly { role: string; name: string }[] = CREDITS,
+  opts: CutsceneOptions = {},
+): Screen {
   const session = createScreen('Credits', 'pk-ends-credits-screen');
   const shell = element('section', 'pk-ends-credits-shell');
   const top = element('div', 'pk-ends-credits-top');
@@ -358,8 +496,10 @@ export function showCredits(rows: readonly { role: string; name: string }[] = CR
   shell.append(hint);
   session.root.append(shell);
   session.setEscape(session.finish);
+  attachHoldSkip(session, opts);
 
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = opts.reducedMotion
+    || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reducedMotion) {
     viewport.classList.add('pk-ends-static');
     track.classList.add('pk-ends-static');

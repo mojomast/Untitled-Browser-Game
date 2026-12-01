@@ -488,6 +488,48 @@
         #stick { width: 112px; height: 112px; }
         #knob { left: 36px; top: 36px; }
       }
+
+      :root {
+        --pk-danger: #ff5a4a;
+        --pk-ally: #7ce8ff;
+        --pk-pickup: #ffd966;
+        --pk-telegraph: #ffb15a;
+        --pk-quest: #7cffd6;
+        --pk-text-scale: 1;
+      }
+      #hud { font-size: calc(16px * var(--pk-text-scale, 1)); }
+      #minimap { display: none !important; }
+      body.quest-off #quest, body.quest-off #side-quest-lines { display: none !important; }
+      .float-txt.hurt { color: var(--pk-danger, #ff5a52); }
+      .float-txt.crit { color: var(--pk-telegraph, #ffe04a); }
+      .float-txt.heal { color: var(--pk-quest, #6affb0); }
+      #quest-kicker { color: var(--pk-ally, #7ce8ff); }
+      #quest-next { color: var(--pk-quest, #bfffea); }
+      #quest-arrow { color: var(--pk-quest, #7cffd6); }
+      #map-travel {
+        position: fixed; z-index: 12; left: max(18px, env(safe-area-inset-left));
+        bottom: max(166px, calc(140px + env(safe-area-inset-bottom)));
+        width: min(300px, 78vw); padding: 12px 14px; color: #f4e6c8;
+        background: #101622f2; border: 1.5px solid #e2b15a; box-shadow: 0 8px 24px #000000aa;
+        pointer-events: auto; font-size: 13px;
+      }
+      #map-travel[hidden] { display: none; }
+      #map-travel h3 { margin: 0 0 8px; color: #ffe4a0; font-size: 14px; letter-spacing: 0.1em; }
+      #map-travel-list { display: flex; flex-direction: column; gap: 6px; }
+      .map-travel-btn {
+        min-height: 40px; padding: 7px 10px; text-align: left; color: #e7f7ff;
+        background: #1a2132; border: 1px solid #556a8c; cursor: pointer; font: inherit;
+      }
+      .map-travel-btn.selected, .map-travel-btn:focus-visible { border-color: #7ce8ff; outline: 2px solid #7ce8ff; outline-offset: 1px; }
+      #map-status { margin: 8px 0 0; min-height: 16px; color: #ffc9b8; font-size: 12px; }
+      #travel-fade {
+        position: fixed; inset: 0; z-index: 80; background: #05070c; opacity: 0;
+        pointer-events: none; transition: opacity 0.24s ease;
+      }
+      #travel-fade.on { opacity: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        #travel-fade { transition: none !important; }
+      }
     </style>
   </head>
   <body>
@@ -527,6 +569,7 @@
         <div class="btn-row">
           <button id="pause-btn" class="hud-btn" type="button">Pause</button>
           <button id="journal-btn" class="hud-btn" type="button" title="Open journal [B / R3]">Journal [B]</button>
+          <button id="settings-btn" class="hud-btn" type="button" title="Open settings">Settings</button>
           <button id="post-toggle" class="hud-btn" type="button">Style: HD-2D</button>
           <button id="quality-toggle" class="hud-btn" type="button">Quality: High</button>
           <button id="opts-toggle" class="hud-btn" type="button" aria-expanded="false">Options</button>
@@ -612,6 +655,13 @@
         </div>
       </div>
 
+      <div id="map-travel" hidden aria-label="Fast travel">
+        <h3>Fast travel</h3>
+        <div id="map-travel-list"></div>
+        <p id="map-status" role="status"></p>
+      </div>
+      <div id="travel-fade" hidden aria-hidden="true"></div>
+
       <div id="recap-modal" hidden>
         <div id="recap-body"></div>
       </div>
@@ -623,7 +673,10 @@
           <p class="fine">Nothing moves until you resume. Esc or the gamepad Start button also resumes.</p>
           <div class="pause-actions">
             <button id="resume-btn" class="primary pad-target" type="button">Resume</button>
-            <button id="abandon-btn" class="secondary pad-target" type="button">Abandon run</button>
+            <button id="pause-settings-btn" class="secondary pad-target" type="button">Settings</button>
+            <button id="pause-journal-btn" class="secondary pad-target" type="button">Journal</button>
+            <button id="pause-map-btn" class="secondary pad-target" type="button">Map</button>
+            <button id="abandon-btn" class="secondary pad-target" type="button">Quit to title</button>
           </div>
           <div class="settings-grid">
             <label class="slider-row">Volume <input id="pause-volume" type="range" min="0" max="100" value="85" aria-label="Volume" /></label>

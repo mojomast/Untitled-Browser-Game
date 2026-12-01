@@ -1,6 +1,49 @@
 /** Keyboard + mouse + HTML5 Gamepad API (twin-stick aiming & menu navigation). */
 
-import { actionGlyph, loadBinds, pulseRumble, radial, type Action, type Binds } from './pad';
+import { loadBinds, pulseRumble, radial, type Action, type Binds } from './pad';
+import { detectScheme, glyphFor } from './qol';
+
+type GlyphScheme = 'keyboard' | 'xbox' | 'playstation';
+type GlyphPref = 'auto' | GlyphScheme;
+
+const DEFAULT_KEY_BINDS: Record<string, string[]> = {
+  attack: ['KeyJ'],
+  heavy: ['KeyK'],
+  dodge: ['Space', 'ShiftLeft', 'ShiftRight'],
+  spin: ['KeyC'],
+  javelin: ['KeyE', 'KeyL'],
+  swap: ['Tab', 'KeyC'],
+  riposte: ['KeyQ'],
+  grapple: ['KeyF'],
+  interact: ['KeyE', 'Enter'],
+  map: ['KeyM'],
+  journal: ['KeyB'],
+  confirm: ['Enter', 'Space'],
+  moveUp: ['KeyW', 'ArrowUp'],
+  moveDown: ['KeyS', 'ArrowDown'],
+  moveLeft: ['KeyA', 'ArrowLeft'],
+  moveRight: ['KeyD', 'ArrowRight'],
+  restart: ['KeyR'],
+  grade: ['KeyP'],
+  quality: ['KeyV'],
+  shake: ['KeyG'],
+  mute: ['KeyN'],
+  pick1: ['Digit1'],
+  pick2: ['Digit2'],
+  pick3: ['Digit3'],
+  pick4: ['Digit4'],
+  menuUp: ['ArrowUp'],
+  menuDown: ['ArrowDown'],
+  menuLeft: ['ArrowLeft'],
+  menuRight: ['ArrowRight'],
+  pause: ['Escape'],
+};
+
+function isBinds(value: Binds | Record<string, string[]>): value is Binds {
+  const maybe = value as Partial<Binds>;
+  return typeof maybe.keys === 'object' && maybe.keys !== null
+    && typeof maybe.pads === 'object' && maybe.pads !== null;
+}
 
 export type PadInject = { buttons: boolean[]; axes: number[] };
 export type CaptureEvent = { kind: 'key'; code: string } | { kind: 'pad'; index: number };
@@ -47,7 +90,10 @@ export class Input {
   private prevAxisX = 0;
   private prevAxisY = 0;
   private binds: Binds = loadBinds();
+  private keyBinds: Record<string, string[]> = { ...DEFAULT_KEY_BINDS };
   private deadzone = 0.18;
+  private glyphPref: GlyphPref = 'auto';
+  private padScheme: GlyphScheme = 'keyboard';
   private injected: PadInject | null = null;
   private capture: ((event: CaptureEvent) => void) | null = null;
   device: 'key' | 'pad' = 'key';
@@ -84,8 +130,66 @@ export class Input {
     this.virt.wishZ = z;
   }
 
-  setBinds(binds: Binds): void {
-    this.binds = binds;
+  setBinds(binds: Record<string, string[]>): void;
+  setBinds(binds: Binds): void;
+  setBinds(binds: Binds | Record<string, string[]>): void {
+    if (isBinds(binds)) {
+      this.binds = binds;
+      const merged: Record<string, string[]> = { ...this.keyBinds };
+      for (const action of Object.keys(binds.keys) as Action[]) {
+        const code = binds.keys[action];
+        if (code) merged[action] = [code];
+      }
+      this.keyBinds = merged;
+      return;
+    }
+    const merged: Record<string, string[]> = { ...DEFAULT_KEY_BINDS };
+    for (const [action, codes] of Object.entries(binds)) {
+      if (!Array.isArray(codes)) continue;
+      const valid = codes.filter((code) => typeof code === 'string' && code.length > 0);
+      if (valid.length > 0) merged[action] = valid;
+    }
+    this.keyBinds = merged;
+    const keys = { ...this.binds.keys };
+    for (const action of Object.keys(keys) as Action[]) {
+      const code = this.keyBinds[action]?.[0];
+      if (code) keys[action] = code;
+    }
+    this.binds = { ...this.binds, keys };
+  }
+
+  setGlyphScheme(pref: GlyphPref): void {
+    this.glyphPref = pref;
+  }
+
+  /** Concrete prompt scheme: explicit preference, else last device's family. */
+  glyphScheme(): GlyphScheme {
+    if (this.glyphPref !== 'auto') return this.glyphPref;
+    return this.device === 'pad' ? this.padScheme : 'keyboard';
+  }
+
+  glyph(action: string): string {
+    return glyphFor(action, this.glyphScheme());
+  }
+
+  gamepadId(): string {
+    return this.livePad?.id ?? '';
+  }
+
+  private keyDown(action: string, fallback?: string): boolean {
+    const codes = this.keyBinds[action];
+    if (codes) {
+      for (const code of codes) if (this.held.has(code)) return true;
+    }
+    return fallback !== undefined && this.held.has(fallback);
+  }
+
+  private keyEdge(action: string, fallback?: string): boolean {
+    const codes = this.keyBinds[action];
+    if (codes) {
+      for (const code of codes) if (this.pressed.has(code)) return true;
+    }
+    return fallback !== undefined && this.pressed.has(fallback);
   }
 
   setDeadzone(value: number): void {
@@ -102,16 +206,16 @@ export class Input {
   }
 
   promptLine(): string {
-    const g = (action: Action) => actionGlyph(action, this.device, this.mappingStandard, this.binds);
+    const g = (action: string) => this.glyph(action);
     if (this.device === 'pad') {
-      return `Stick move · Right stick aim · ${g('attack')} light · ${g('heavy')} heavy (hold) · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · R3 journal · ${g('pause')} pause`;
+      return `Stick move · Right stick aim · ${g('attack')} light · ${g('heavy')} heavy (hold) · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · ${g('journal')} journal · ${g('pause')} pause`;
     }
-    return `WASD move · Mouse aim · Click / ${g('attack')} light · Right click / ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · B journal · Esc pause`;
+    return `${g('moveUp')}${g('moveLeft')}${g('moveDown')}${g('moveRight')} move · Mouse aim · Click / ${g('attack')} light · Right click / ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · ${g('journal')} journal · ${g('pause')} pause`;
   }
 
   /** True while the bound key or pad button is held. Used for the charged heavy. */
   actionDown(action: Action): boolean {
-    if (this.held.has(this.binds.keys[action])) return true;
+    if (this.keyDown(action)) return true;
     if (action === 'heavy' && (this.rightHeld || this.rightEdge)) return true;
     const pad = this.activePad();
     const idx = this.binds.pads[action];
@@ -193,6 +297,7 @@ export class Input {
       if (p && p.connected) {
         this.gamepadConnected = true;
         this.mappingStandard = p.mapping === 'standard';
+        this.padScheme = detectScheme(p.id);
         this.livePad = p;
         return p;
       }
@@ -200,6 +305,7 @@ export class Input {
     if (this.injected) {
       this.gamepadConnected = true;
       this.mappingStandard = true;
+      this.padScheme = detectScheme('virtual-standard');
       const fake = {
         id: 'virtual-standard',
         index: 0,
@@ -223,10 +329,8 @@ export class Input {
 
   /** Wish direction on the ground. +x east, +z south (toward camera). */
   wish(): { x: number; z: number } {
-    const keyX = (this.isDown('KeyD') || this.isDown('ArrowRight') ? 1 : 0)
-      - (this.isDown('KeyA') || this.isDown('ArrowLeft') ? 1 : 0);
-    const keyZ = (this.isDown('KeyS') || this.isDown('ArrowDown') ? 1 : 0)
-      - (this.isDown('KeyW') || this.isDown('ArrowUp') ? 1 : 0);
+    const keyX = (this.keyDown('moveRight') ? 1 : 0) - (this.keyDown('moveLeft') ? 1 : 0);
+    const keyZ = (this.keyDown('moveDown') ? 1 : 0) - (this.keyDown('moveUp') ? 1 : 0);
     if (keyX !== 0 || keyZ !== 0) this.device = 'key';
 
     let x = 0;
@@ -273,7 +377,6 @@ export class Input {
 
   /** Edges since previous endFrame, combining keyboard, mouse, and gamepad. */
   edges(): Buttons {
-    const key = (code: string) => this.pressed.has(code);
     const pad = this.activePad();
     const prevButtons = this.prevGpButtons;
     const gpEdge = (idx: number): boolean => {
@@ -320,16 +423,16 @@ export class Input {
       this.prevAxisY = 0;
     }
 
-    const boundKey = (action: Action) => key(this.binds.keys[action]);
+    const boundKey = (action: string) => this.keyEdge(action);
     const boundPad = (action: Action) => gpEdge(this.binds.pads[action]);
 
     const attack = this.leftEdge || boundKey('attack') || boundPad('attack') || this.virt.attack;
     const heavy = this.rightEdge || boundKey('heavy') || boundPad('heavy') || this.virt.heavy;
     const spin = boundKey('spin') || boundPad('spin') || this.virt.spin;
-    const dodge = boundKey('dodge') || key('ShiftLeft') || key('ShiftRight') || boundPad('dodge') || this.virt.dodge;
-    const javelin = this.midEdge || boundKey('javelin') || key('KeyL') || boundPad('javelin') || this.virt.javelin;
-    const swapWeapon = boundKey('swap') || key('KeyC') || boundPad('swap');
-    const interact = key('KeyE') || key('Enter') || gpEdge(0);
+    const dodge = boundKey('dodge') || boundPad('dodge') || this.virt.dodge;
+    const javelin = this.midEdge || boundKey('javelin') || boundPad('javelin') || this.virt.javelin;
+    const swapWeapon = boundKey('swap') || boundPad('swap');
+    const interact = boundKey('interact') || gpEdge(0);
     const gpAnyStart = gpEdge(0) || gpEdge(2) || gpEdge(9);
 
     if (pad) {
@@ -347,27 +450,27 @@ export class Input {
       javelin,
       swapWeapon,
       interact,
-      restart: key('KeyR'),
-      grade: key('KeyP'),
-      quality: key('KeyV'),
-      shake: key('KeyG'),
-      mute: key('KeyN'),
+      restart: boundKey('restart'),
+      grade: boundKey('grade'),
+      quality: boundKey('quality'),
+      shake: boundKey('shake'),
+      mute: boundKey('mute'),
       start,
-      pick1: key('Digit1'),
-      pick2: key('Digit2'),
-      pick3: key('Digit3'),
-      pick4: key('Digit4'),
-      menuLeft: key('ArrowLeft') || gpEdge(14) || gpAxisLeft,
-      menuRight: key('ArrowRight') || gpEdge(15) || gpAxisRight,
-      menuUp: key('ArrowUp') || gpEdge(12) || gpAxisUp,
-      menuDown: key('ArrowDown') || gpEdge(13) || gpAxisDown,
-      menuConfirm: boundKey('confirm') || key('Space') || boundPad('confirm'),
+      pick1: boundKey('pick1'),
+      pick2: boundKey('pick2'),
+      pick3: boundKey('pick3'),
+      pick4: boundKey('pick4'),
+      menuLeft: boundKey('menuLeft') || gpEdge(14) || gpAxisLeft,
+      menuRight: boundKey('menuRight') || gpEdge(15) || gpAxisRight,
+      menuUp: boundKey('menuUp') || gpEdge(12) || gpAxisUp,
+      menuDown: boundKey('menuDown') || gpEdge(13) || gpAxisDown,
+      menuConfirm: boundKey('confirm') || boundPad('confirm'),
       riposte: boundKey('riposte') || boundPad('riposte') || this.virt.riposte,
       grapple: boundKey('grapple') || boundPad('grapple'),
       map: boundKey('map') || boundPad('map'),
-      pause: key('Escape') || boundKey('pause') || boundPad('pause') || this.virt.pause,
+      pause: boundKey('pause') || boundPad('pause') || this.virt.pause,
       startBtn: gpEdge(9),
-      journal: key('KeyB') || gpEdge(11),
+      journal: boundKey('journal') || gpEdge(11),
     };
   }
 

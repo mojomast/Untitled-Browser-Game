@@ -460,6 +460,23 @@ export class AudioBus {
     this.tone(1320, 0.22, 0.035, 'sine', 0, 0.13, 'sfx', 0.008);
   }
 
+  /** Tiny menu tick for moving focus. Routed through the UI bus, no files. */
+  uiMove(): void {
+    this.tone(540, 0.045, 0.032, 'square', 70, 0, 'ui', 0.018);
+  }
+
+  /** Short rising pair for accepting a menu choice. */
+  uiConfirm(): void {
+    this.tone(620, 0.06, 0.038, 'triangle', 140, 0, 'ui', 0.018);
+    this.tone(930, 0.09, 0.03, 'sine', 60, 0.045, 'ui', 0.016);
+  }
+
+  /** Falling pair for backing out of a menu. */
+  uiBack(): void {
+    this.tone(430, 0.075, 0.036, 'triangle', -150, 0, 'ui', 0.018);
+    this.tone(260, 0.1, 0.026, 'sine', -60, 0.045, 'ui', 0.016);
+  }
+
   relic(): void {
     this.tone(523, 0.15, 0.055, 'triangle', 0, 0, 'sfx', 0.01);
     this.tone(659, 0.17, 0.05, 'triangle', 0, 0.065, 'sfx', 0.01);

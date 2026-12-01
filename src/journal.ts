@@ -562,7 +562,7 @@ const STYLE = `
   gap: 2px;
   text-align: left;
   padding: 8px 10px;
-  min-height: 44px;
+  min-height: 56px;
   color: #f4e6c8;
   background: #1a2132;
   border: 1px solid #556a8c;
@@ -574,13 +574,26 @@ const STYLE = `
   background: #1d2740;
   box-shadow: 0 0 0 1px #7ce8ff inset;
 }
+.journal-entry-title,
+.journal-entry-meta {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .journal-entry-title {
+  min-height: 18px;
   font-size: 14px;
   font-weight: 800;
+  line-height: 18px;
   color: #ffe4a0;
 }
 .journal-entry-meta {
+  min-height: 16px;
   font-size: 12px;
+  line-height: 16px;
   color: #c5d5e6;
 }
 .journal-detail {

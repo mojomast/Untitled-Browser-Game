@@ -97,7 +97,7 @@ import {
   type Dir,
   type Verb,
 } from './region';
-import { actionGlyph, defaultBinds, loadBinds, saveBinds, type Action, type Binds } from './pad';
+import { defaultBinds, loadBinds, saveBinds, type Action, type Binds } from './pad';
 import { QUESTS, nextExit, questHint, questIndex } from './quest';
 import { createDangerDisc, createPool, createRing, spawn, updateFlipbooks, type TelegraphRing } from './vfx';
 import { AREA_CARDS, BARK_SPOTS, BARKS, BarkScheduler, SCRIPTS, SPEAKERS, type Line } from './story';
@@ -141,6 +141,20 @@ import {
 } from './sidequests.ts';
 import { ArenaRun, SET_PIECES, type SetPiece, type Wave } from './setpieces.ts';
 import { effectPlan, EXTRA_KEY, parseExtra, serializeExtra, type EffectPlan, type ExtraSave } from './extrasave.ts';
+import {
+  PALETTES,
+  TEXT_SCALE,
+  defaultSettings,
+  parseSettings,
+  serializeSettings,
+  type Settings,
+} from './settings.ts';
+import { SettingsMenu } from './settingsui.ts';
+import { FogGrid, MARKER_ICONS, MarkerSet, layoutMap, type Rect } from './mapfog.ts';
+import { TRAVEL_NODES, canTravel, unlockedNodes, type TravelNode } from './travel.ts';
+import { Minimap, type MapCellView, type MinimapState } from './minimap.ts';
+import { AutoSave, DamageNumbers, detectScheme, glyphFor, type DamageItem } from './qol.ts';
+import { DamageLayer, SaveIndicator, type DamagePalette } from './qolui.ts';
 
 const GRADES: Grade[] = ['hd2d', 'pixel', 'crt', 'clean'];
 const QUALITIES: QualityTier[] = ['low', 'medium', 'high', 'ultra'];
@@ -149,6 +163,14 @@ const FOE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
   BESTIARY.map((entry) => [entry.kind, entry.name]),
 );
 const ALL_AREA_IDS: ReadonlySet<AreaId> = new Set(AREAS.map((area) => area.id));
+const SETTINGS_KEY = 'pixel-knight-neon-settings-v1';
+const FOG_KEY = 'pixel-knight-neon-map-fog-v1';
+const MARKER_KEY = 'pixel-knight-neon-map-markers-v1';
+const MAP_MIN_X = Math.min(...AREAS.map((area) => area.col)) - 0.5;
+const MAP_MAX_X = Math.max(...AREAS.map((area) => area.col)) + 1;
+const MAP_MIN_Z = Math.min(...AREAS.map((area) => area.row)) - 0.5;
+const MAP_MAX_Z = Math.max(...AREAS.map((area) => area.row)) + 1;
+const NO_DAMAGE: readonly DamageItem[] = [];
 
 type GameOpts = AccessibilityOpts & {
   musicVolume: number;
@@ -231,6 +253,20 @@ export async function createGame(hud: Hud): Promise<Game> {
     ...storedOpts,
     musicVolume: Math.max(0, Math.min(1, storedOpts.musicVolume ?? 0.8)),
     sfxVolume: Math.max(0, Math.min(1, storedOpts.sfxVolume ?? 0.8)),
+  };
+  let settings: Settings = defaultSettings();
+  try {
+    const rawSettings = localStorage.getItem(SETTINGS_KEY);
+    if (rawSettings) settings = parseSettings(rawSettings);
+  } catch {
+    // Unreadable settings fall back to the defaults.
+  }
+  const saveSettings = (): void => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, serializeSettings(settings));
+    } catch {
+      // Ignore private-mode quota failures.
+    }
   };
   const setup = loadSetup();
   let oathId: OathId = setup.oath;
@@ -331,6 +367,8 @@ export async function createGame(hud: Hud): Promise<Game> {
   input.setDeadzone(opts.deadzone);
   let binds: Binds = loadBinds();
   input.setBinds(binds);
+  input.setBinds({ ...settings.binds });
+  input.setGlyphScheme(settings.glyphs);
   const audio = new AudioBus();
   audio.setVolume(opts.volume);
   audio.setMusicVolume(opts.musicVolume);
@@ -429,6 +467,113 @@ export async function createGame(hud: Hud): Promise<Game> {
   const post = createPost(renderer, scene, camera);
   let grade: Grade = 'hd2d';
   let quality: QualityTier = opts.quality;
+
+  // Wave 4: settings, map, travel and QOL state.
+  const damageNumbers = new DamageNumbers();
+  const damageLayer = new DamageLayer();
+  const damagePalette: DamagePalette = {
+    hit: '#fff4da',
+    crit: '#ffe04a',
+    heal: '#6affb0',
+    player: '#ff5a52',
+  };
+  const autoSave = new AutoSave();
+  const saveIndicator = new SaveIndicator();
+  const minimap = new Minimap({ size: 160, corner: 'br' });
+  let fog: FogGrid;
+  try {
+    const rawFog = localStorage.getItem(FOG_KEY);
+    fog = rawFog
+      ? FogGrid.parse(rawFog, MAP_MIN_X, MAP_MAX_X, MAP_MIN_Z, MAP_MAX_Z, 1)
+      : new FogGrid(MAP_MIN_X, MAP_MAX_X, MAP_MIN_Z, MAP_MAX_Z, 1);
+  } catch {
+    fog = new FogGrid(MAP_MIN_X, MAP_MAX_X, MAP_MIN_Z, MAP_MAX_Z, 1);
+  }
+  let markers: MarkerSet;
+  try {
+    markers = MarkerSet.parse(localStorage.getItem(MARKER_KEY) ?? '');
+  } catch {
+    markers = new MarkerSet();
+  }
+  let mapCellViews: MapCellView[] = [];
+  const minimapState: MinimapState = {
+    cells: mapCellViews,
+    bounds: { minX: MAP_MIN_X, maxX: MAP_MAX_X, minZ: MAP_MIN_Z, maxZ: MAP_MAX_Z },
+    player: { x: 0, z: 0, heading: 0 },
+    quest: null,
+  };
+  let lastFogArea: AreaId | null = null;
+  let lastFogCX = 0;
+  let lastFogCZ = 0;
+  let lastFogSave = 0;
+  let fogDirty = false;
+  let lastMapDraw = 0;
+  let chartDirty = true;
+  let lastChartArea: AreaId | null = null;
+  let lastChartCount = -1;
+  let lastChartTarget: AreaId | null = null;
+  let lastChartHop: AreaId | null = null;
+  let travelOptions: TravelNode[] = [];
+  let travelSelected = 0;
+
+  const saveFog = (): void => {
+    try {
+      localStorage.setItem(FOG_KEY, fog.serialize());
+    } catch {
+      // Ignore private-mode quota failures.
+    }
+  };
+  const saveMarkers = (): void => {
+    try {
+      localStorage.setItem(MARKER_KEY, markers.serialize());
+    } catch {
+      // Ignore private-mode quota failures.
+    }
+  };
+
+  /** Push every live preference into audio, input, CSS and HUD toggles. */
+  const applySettingsLive = (): void => {
+    damageNumbers.enabled = settings.damageNumbers;
+    audio.setVolume(settings.master);
+    audio.setMusicVolume(settings.music);
+    audio.setSfxVolume(settings.sfx);
+    input.setBinds({ ...settings.binds });
+    input.setGlyphScheme(settings.glyphs);
+    const palette = PALETTES[settings.palette];
+    const root = document.documentElement;
+    root.style.setProperty('--pk-danger', palette.danger);
+    root.style.setProperty('--pk-ally', palette.ally);
+    root.style.setProperty('--pk-pickup', palette.pickup);
+    root.style.setProperty('--pk-telegraph', palette.telegraph);
+    root.style.setProperty('--pk-quest', palette.quest);
+    root.style.setProperty('--pk-text-scale', String(TEXT_SCALE[settings.textSize]));
+    document.body.classList.toggle('quest-off', !settings.questTracker);
+    damagePalette.crit = palette.telegraph;
+    damagePalette.heal = palette.quest;
+    damagePalette.player = palette.danger;
+    opts.reducedMotion = settings.reducedMotion;
+  };
+
+  const settingsMenu = new SettingsMenu({
+    onChange: (next) => {
+      settings = next;
+      saveSettings();
+      applySettingsLive();
+    },
+    onClose: () => {
+      audio.uiBack();
+      if (started && !runOver && paused) {
+        hud.paused(true);
+        audio.setPaused(true);
+      }
+    },
+  });
+  window.addEventListener('keydown', (event) => {
+    if (!settingsMenu.isOpen()) return;
+    if (event.code === 'Escape') audio.uiBack();
+    else if (event.code === 'Enter' || event.code === 'Space') audio.uiConfirm();
+    else if (event.code.startsWith('Arrow')) audio.uiMove();
+  }, true);
 
   // Run state
   let currentSeed = getDailySeed();
@@ -643,9 +788,29 @@ export async function createGame(hud: Hud): Promise<Game> {
     };
   };
 
+  const promptGlyph = (action: string): string => {
+    const scheme = settings.glyphs === 'auto'
+      ? (input.device === 'pad' ? detectScheme(input.gamepadId()) : 'keyboard')
+      : settings.glyphs;
+    return glyphFor(action, scheme);
+  };
+
   const floatAt = (x: number, y: number, z: number, text: string, cls = 'dmg') => {
     const p = projectToScreen(x, y, z);
     if (p.visible) hud.spawnFloatText(p.x, p.y, text, cls);
+    const numeric = /^[+-]?(\d+)/.exec(text);
+    if (!numeric) return;
+    const value = Math.abs(Number(numeric[1]));
+    if (!Number.isFinite(value) || value <= 0) return;
+    const kind = cls === 'hurt' ? 'player' : cls === 'heal' ? 'heal' : cls === 'crit' ? 'crit' : 'hit';
+    damageNumbers.spawn(
+      value,
+      x,
+      y + 0.25,
+      z,
+      kind,
+      `${Math.round(x * 10)}:${Math.round(z * 10)}`,
+    );
   };
 
   const comboMult = (): number => Math.min(TUNE.maxComboMult, 1 + Math.floor(combo / 3) * 0.5);
@@ -821,18 +986,281 @@ export async function createGame(hud: Hud): Promise<Game> {
     quest.giver === npc.speaker && quest.area === areaId && sideStatus(quest, extra.side) !== 'done'
   ));
 
-  const paintChart = () => {
+  const paintChart = (): void => {
     const target = questTarget();
     const hop = target && areaId ? nextExit(areaId, target, verbs, shortcuts) : null;
+    const hopId = hop?.to ?? null;
     const chartVisited = extra.items.includes('chart-of-halls') ? ALL_AREA_IDS : visited;
-    hud.chart(mapCells(chartVisited, areaId, target, hop?.to ?? null));
+    if (!chartDirty && areaId === lastChartArea && chartVisited.size === lastChartCount
+      && target === lastChartTarget && hopId === lastChartHop) return;
+    chartDirty = false;
+    lastChartArea = areaId;
+    lastChartCount = chartVisited.size;
+    lastChartTarget = target;
+    lastChartHop = hopId;
+    const cells = mapCells(chartVisited, areaId, target, hopId);
+    hud.chart(cells);
+    refreshMinimapCells(cells);
   };
 
   const DIR_NAME: Record<Dir, string> = { n: 'North', e: 'East', s: 'South', w: 'West' };
 
+  const mapTravelEl = document.getElementById('map-travel');
+  const mapTravelList = document.getElementById('map-travel-list');
+  const mapStatusEl = document.getElementById('map-status');
+
+  const refreshMinimapMarkers = (): void => {
+    const views = markers.list().map((pin) => ({
+      id: pin.id,
+      kind: pin.kind,
+      x: pin.x,
+      z: pin.z,
+      label: pin.label,
+    }));
+    minimap.setMarkers(views, MARKER_ICONS);
+  };
+
+  const rebuildMarkers = (): void => {
+    for (const pin of markers.list()) {
+      if (pin.kind !== 'custom') markers.remove(pin.id);
+    }
+    const target = questTarget();
+    if (target) {
+      const area = areaById(target);
+      markers.add('quest', area.col + 0.5, area.row + 0.5, 'Objective');
+    }
+    for (const id of visited) {
+      const area = areaById(id);
+      if (id === MERCHANT.area) markers.add('shop', area.col + 0.5, area.row + 0.5, 'Merchant');
+      if (area.shrine || REST_AREAS.includes(id)) {
+        markers.add('rest', area.col + 0.5, area.row + 0.5, area.title.slice(0, 16));
+      }
+    }
+    for (const node of unlockedNodes([...visited])) {
+      const area = areaById(node.area as AreaId);
+      markers.add('travel', area.col + 0.5, area.row + 0.5, node.name);
+    }
+    const loreAreas = new Set<string>();
+    for (const page of LORE) {
+      if (save.lore.includes(page.id)) loreAreas.add(page.area);
+    }
+    for (const id of loreAreas) {
+      if (!ALL_AREA_IDS.has(id as AreaId)) continue;
+      const area = areaById(id as AreaId);
+      markers.add('lore', area.col + 0.5, area.row + 0.5, 'Lore');
+    }
+    saveMarkers();
+    refreshMinimapMarkers();
+  };
+
+  const refreshMinimapCells = (cells: readonly { col: number; row: number; name: string; state: string; mark: string; quest?: boolean; route?: boolean }[]): void => {
+    mapCellViews = cells.map((cell) => ({
+      col: cell.col,
+      row: cell.row,
+      revealed: cell.state !== 'seen' || fog.isRevealed(cell.col + 0.5, cell.row + 0.5),
+      visited: cell.state === 'visited' || cell.state === 'here',
+      here: cell.state === 'here',
+      title: cell.name,
+      mark: cell.quest ? '◆' : cell.route ? '·' : cell.mark,
+    }));
+    minimapState.cells = mapCellViews;
+    const target = questTarget();
+    if (target) {
+      const area = areaById(target);
+      minimapState.quest = { col: area.col, row: area.row };
+    } else {
+      minimapState.quest = null;
+    }
+  };
+
+  const collectHudRects = (): Rect[] => {
+    const ids = ['top-left', 'top-center', 'top-right', 'weapon-box', 'objective', 'help', 'coach', 'quest', 'map-travel'];
+    const rects: Rect[] = [];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el || el.hidden) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) {
+        rects.push({ x: box.left, y: box.top, w: box.width, h: box.height });
+      }
+    }
+    return rects;
+  };
+
+  const placeMapTravel = (rect: Rect): void => {
+    if (!mapTravelEl) return;
+    const width = Math.max(220, Math.min(300, rect.w * 0.38));
+    mapTravelEl.style.left = `${Math.round(rect.x + 14)}px`;
+    mapTravelEl.style.top = `${Math.round(rect.y + rect.h - 196)}px`;
+    mapTravelEl.style.bottom = 'auto';
+    mapTravelEl.style.width = `${Math.round(width)}px`;
+  };
+
+  const currentTravelNode = (): TravelNode | undefined => (
+    areaId ? TRAVEL_NODES.find((node) => node.area === areaId) : undefined
+  );
+
+  const showMapStatus = (text: string): void => {
+    if (mapStatusEl) mapStatusEl.textContent = text;
+  };
+
+  const paintTravelSelection = (): void => {
+    if (!mapTravelList) return;
+    const buttons = mapTravelList.querySelectorAll<HTMLButtonElement>('.map-travel-btn');
+    buttons.forEach((button, index) => {
+      button.classList.toggle('selected', index === travelSelected);
+    });
+  };
+
+  const renderTravelPanel = (): void => {
+    if (!mapTravelEl || !mapTravelList) return;
+    const node = currentTravelNode();
+    if (!mapOpen || !node) {
+      mapTravelEl.hidden = true;
+      return;
+    }
+    travelOptions = unlockedNodes([...visited]).filter((entry) => entry.id !== node.id);
+    travelSelected = Math.max(0, Math.min(travelSelected, travelOptions.length - 1));
+    mapTravelList.replaceChildren();
+    travelOptions.forEach((entry, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'map-travel-btn';
+      button.textContent = entry.name;
+      button.addEventListener('click', () => travelTo(entry));
+      if (index === travelSelected) button.classList.add('selected');
+      mapTravelList.append(button);
+    });
+    mapTravelEl.hidden = false;
+    showMapStatus(travelOptions.length > 0
+      ? 'Up / Down choose · Enter travels · E pins this room'
+      : 'Visit another shrine to unlock travel. E pins this room.');
+  };
+
+  const travelTo = (node: TravelNode): void => {
+    const from = currentTravelNode();
+    if (!from) {
+      showMapStatus('Stand at a shrine or rest area to travel.');
+      return;
+    }
+    const inCombat = Boolean(room && room.enemies.some((foe) => (
+      foe.alive && (foe.kind !== 'gargoyle' || foe.awake)
+    ))) || Boolean(arena?.run.sealed);
+    const check = canTravel(from.id, node.id, [...visited], inCombat);
+    if (!check.ok) {
+      const reason = check.reason === 'combat'
+        ? 'Foes still stir; travel is sealed in combat.'
+        : check.reason === 'locked'
+          ? 'Visit that shrine before you can return to it.'
+          : check.reason === 'same'
+            ? 'You are already here.'
+            : 'That waypoint is unknown.';
+      showMapStatus(reason);
+      audio.uiBack();
+      return;
+    }
+    audio.uiConfirm();
+    setMapOpen(false);
+    paused = true;
+    hud.paused(false);
+    audio.setPaused(true);
+    const fade = document.getElementById('travel-fade');
+    if (fade) {
+      fade.hidden = false;
+      fade.classList.add('on');
+    }
+    window.setTimeout(() => {
+      enterArea(node.area as AreaId, null);
+      paused = false;
+      audio.setPaused(false);
+      if (fade) {
+        fade.classList.remove('on');
+        window.setTimeout(() => {
+          fade.hidden = true;
+        }, 260);
+      }
+    }, opts.reducedMotion ? 0 : 240);
+  };
+
+  const toggleCustomMarker = (): void => {
+    if (!areaId) return;
+    const area = areaById(areaId);
+    const x = area.col + 0.5;
+    const z = area.row + 0.5;
+    const existing = markers.list().find((pin) => (
+      pin.kind === 'custom' && Math.abs(pin.x - x) < 0.01 && Math.abs(pin.z - z) < 0.01
+    ));
+    if (existing) {
+      markers.remove(existing.id);
+      saveMarkers();
+      refreshMinimapMarkers();
+      showMapStatus('Pin removed.');
+      audio.uiBack();
+      return;
+    }
+    if (markers.list().filter((pin) => pin.kind === 'custom').length >= 8) {
+      showMapStatus('Eight pins is the limit.');
+      audio.uiBack();
+      return;
+    }
+    markers.add('custom', x, z, 'Pin');
+    saveMarkers();
+    refreshMinimapMarkers();
+    showMapStatus('Pin dropped here.');
+    audio.uiConfirm();
+  };
+
+  const setMapOpen = (open: boolean): void => {
+    mapOpen = open;
+    hud.mapOpen(false);
+    minimap.setMode(open ? 'full' : 'mini');
+    if (open) {
+      const view = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+      const hudRects = collectHudRects();
+      placeMapTravel(layoutMap(view, hudRects, 0.8));
+      minimap.resize(view, hudRects);
+      rebuildMarkers();
+      renderTravelPanel();
+    } else if (mapTravelEl) {
+      mapTravelEl.hidden = true;
+      showMapStatus('');
+    }
+  };
+
+  const revealFog = (): void => {
+    if (!started || !areaId) return;
+    const area = areaById(areaId);
+    const cx = Math.floor(player.x / 4);
+    const cz = Math.floor(player.z / 4);
+    if (areaId === lastFogArea && cx === lastFogCX && cz === lastFogCZ) return;
+    lastFogArea = areaId;
+    lastFogCX = cx;
+    lastFogCZ = cz;
+    fog.reveal(area.col + 0.5, area.row + 0.5, 1.6);
+    fogDirty = true;
+    chartDirty = true;
+    paintChart();
+  };
+
+  const drawMinimap = (): void => {
+    if (elapsed - lastMapDraw < 0.1) return;
+    lastMapDraw = elapsed;
+    const mp = minimapState.player;
+    const area = areaId ? areaById(areaId) : null;
+    if (mp && area) {
+      const ext = roomExtent(area.size, area.kind);
+      const fx = Math.max(-0.42, Math.min(0.42, player.x / Math.max(1, ext.halfW * 2)));
+      const fz = Math.max(-0.42, Math.min(0.42, player.z / Math.max(1, ext.halfD * 2)));
+      mp.x = area.col + 0.5 + fx;
+      mp.z = area.row + 0.5 + fz;
+      mp.heading = Math.atan2(player.facingX, player.facingZ);
+    }
+    minimap.draw(minimapState);
+  };
+
   const questGlyphs = () => ({
-    dodge: actionGlyph('dodge', input.device, input.mappingStandard, binds),
-    grapple: actionGlyph('grapple', input.device, input.mappingStandard, binds),
+    dodge: promptGlyph('dodge'),
+    grapple: promptGlyph('grapple'),
   });
 
   /** Announce step changes, save progress, and steer the tracker, map and marker. */
@@ -861,6 +1289,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (idx !== questShown) {
       const prev = questShown;
       questShown = idx;
+      if (prev >= 0) autoSave.mark('quest');
       for (const key of questBeats(prev, idx, QUEST_IDS)) queueScript(key);
       if (idx > (meta.questBest ?? 0)) {
         meta.questBest = idx;
@@ -938,15 +1367,19 @@ export async function createGame(hud: Hud): Promise<Game> {
     } else {
       hud.questMarker(null);
     }
-    hud.quest({
-      step: idx + 1,
-      total: QUESTS.length,
-      best: meta.questBest ?? 0,
-      title: step ? step.title : 'The Sovereign falls',
-      hint: step ? questHint(step, questGlyphs()) : 'Every quest in the region is done.',
-      next,
-      angle,
-    });
+    if (settings.questTracker) {
+      hud.quest({
+        step: idx + 1,
+        total: QUESTS.length,
+        best: meta.questBest ?? 0,
+        title: step ? step.title : 'The Sovereign falls',
+        hint: step ? questHint(step, questGlyphs()) : 'Every quest in the region is done.',
+        next,
+        angle,
+      });
+    } else {
+      hud.quest(null);
+    }
     if (endingRequested && idx === QUESTS.length && !presentingEnding) {
       endingRequested = false;
       void presentEnding();
@@ -1142,6 +1575,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
     applyShopEffect(effectPlan(item.effect));
     saveExtra();
+    autoSave.mark('shop');
     shop.update(shopData());
     audio.key();
     merchantBark(MERCHANT.thanks);
@@ -1295,6 +1729,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           gainShards(event.reward.shards);
           grantRewardItem(event.reward.item);
           saveExtra();
+          autoSave.mark('arena');
           advanceSide({ type: 'arena', id: `arena:${active.piece.area}` });
         }
         showAreaCard(active.piece.title, event.text, 3200);
@@ -1409,6 +1844,12 @@ export async function createGame(hud: Hud): Promise<Game> {
     areaId = id;
     entryDir = from;
     visited.add(id);
+    chartDirty = true;
+    autoSave.mark('travel');
+    lastFogArea = null;
+    fog.reveal(def.col + 0.5, def.row + 0.5, 1.6);
+    fogDirty = true;
+    rebuildMarkers();
     advanceSide({ type: 'enter', area: id });
     if (!save.areas.includes(id)) {
       save = addArea(save, id);
@@ -1689,14 +2130,14 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const coachGlyphs = () => ({
     move: input.device === 'pad' ? 'the left stick' : 'WASD or arrows',
-    dodge: actionGlyph('dodge', input.device, input.mappingStandard, binds),
-    attack: actionGlyph('attack', input.device, input.mappingStandard, binds),
-    heavy: actionGlyph('heavy', input.device, input.mappingStandard, binds),
-    spin: actionGlyph('spin', input.device, input.mappingStandard, binds),
-    javelin: actionGlyph('javelin', input.device, input.mappingStandard, binds),
-    swap: actionGlyph('swap', input.device, input.mappingStandard, binds),
-    riposte: actionGlyph('riposte', input.device, input.mappingStandard, binds),
-    grapple: actionGlyph('grapple', input.device, input.mappingStandard, binds),
+    dodge: promptGlyph('dodge'),
+    attack: promptGlyph('attack'),
+    heavy: promptGlyph('heavy'),
+    spin: promptGlyph('spin'),
+    javelin: promptGlyph('javelin'),
+    swap: promptGlyph('swap'),
+    riposte: promptGlyph('riposte'),
+    grapple: promptGlyph('grapple'),
   });
 
   const startRun = (customSeed?: string) => {
@@ -1802,6 +2243,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     questShown = -1;
     revives = 2;
     mapOpen = false;
+    minimap.setMode('mini');
+    if (mapTravelEl) mapTravelEl.hidden = true;
     silenceT = 0;
     areaId = null;
     entryDir = null;
@@ -1812,7 +2255,10 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (!save.seenIntro) {
       save = { ...save, seenIntro: true };
       saveCodex();
-      trackScreen(showIntro(SCRIPTS.intro.map((line) => line.text)));
+      trackScreen(showIntro(SCRIPTS.intro.map((line) => line.text), {
+        holdToSkip: settings.holdToSkip,
+        reducedMotion: settings.reducedMotion,
+      }));
     }
     enterArea('courtyard', null);
   };
@@ -2845,7 +3291,9 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const sync = (dt: number) => {
-    const shakeScale = opts.reducedMotion ? 0 : opts.softShake ? 0.15 : 1;
+    const shakeScale = settings.reducedMotion || !settings.shake
+      ? 0
+      : opts.softShake ? 0.15 : 1;
     trauma = Math.max(0, trauma - dt * 1.7);
     const aimX = MathUtils.clamp(player.x + player.facingX * TUNE.lookAhead, -6.5, 6.5);
     const aimZ = MathUtils.clamp(player.z + player.facingZ * TUNE.lookAhead, -6.5, 7.5);
@@ -3050,8 +3498,29 @@ export async function createGame(hud: Hud): Promise<Game> {
       else if (room.blueprint.kind === 'boss' && bossName === 'Ash Warden') obj = 'Ash Warden: leave the slam ring. At half health it calls a moth.';
       else if (room.blueprint.kind === 'boss') obj = 'Dodge the lunge. The slam ring is safe up close. Spin deflects fire.';
       else if (compassActive && roomCleared) obj = `Lore Compass: ${loreMarkers.length} unfound page${loreMarkers.length === 1 ? '' : 's'} glowing in this area.`;
-      else obj = `${aliveFoes} foes left. ${actionGlyph('riposte', input.device, input.mappingStandard, binds)} ripostes when the meter is full.`;
+      else obj = `${aliveFoes} foes left. ${promptGlyph('riposte')} ripostes when the meter is full.`;
       hud.objective(obj);
+    }
+
+    damageNumbers.update(dt);
+    damageLayer.render(
+      settings.damageNumbers ? damageNumbers.items() : NO_DAMAGE,
+      projectToScreen,
+      damagePalette,
+    );
+    revealFog();
+    drawMinimap();
+    if (fogDirty && elapsed - lastFogSave > 6) {
+      lastFogSave = elapsed;
+      fogDirty = false;
+      saveFog();
+    }
+    if (autoSave.tick(elapsed)) {
+      saveMeta(meta);
+      saveCodex();
+      saveExtra();
+      saveOpts(opts);
+      saveIndicator.show();
     }
 
     particles.update(dt, elapsed);
@@ -3066,6 +3535,27 @@ export async function createGame(hud: Hud): Promise<Game> {
   const openAchievements = (): void => {
     if (activeScreen || shop.isOpen() || dialogue.isOpen() || journal.isOpen()) return;
     trackScreen(showAchievementsList(save.achievements));
+  };
+  const openSettingsMenu = (): void => {
+    if (settingsMenu.isOpen()) return;
+    if (mapOpen) setMapOpen(false);
+    if (started && !runOver) {
+      paused = true;
+      hud.paused(false);
+      audio.setPaused(true);
+    }
+    audio.uiConfirm();
+    settingsMenu.open(settings);
+  };
+  const openMapFromPause = (): void => {
+    if (mapOpen) return;
+    if (paused) {
+      paused = false;
+      hud.paused(false);
+    }
+    setMapOpen(true);
+    audio.setPaused(true);
+    audio.uiConfirm();
   };
 
   let lastMs = performance.now();
@@ -3097,6 +3587,25 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (edges.shake) toggleOption('softShake');
     if (edges.mute) toggleOption('muted');
 
+    if (settingsMenu.isOpen()) {
+      if (edges.menuLeft) { settingsMenu.nav(-1, 0); audio.uiMove(); }
+      if (edges.menuRight) { settingsMenu.nav(1, 0); audio.uiMove(); }
+      if (edges.menuUp) { settingsMenu.nav(0, -1); audio.uiMove(); }
+      if (edges.menuDown) { settingsMenu.nav(0, 1); audio.uiMove(); }
+      if (edges.menuConfirm || edges.interact || edges.attack) {
+        settingsMenu.press();
+        audio.uiConfirm();
+      }
+      if (edges.pause) {
+        settingsMenu.back();
+        audio.uiBack();
+      }
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
     if (activeScreen) {
       if (input.device === 'pad' || edges.startBtn) {
         const results = document.querySelector<HTMLElement>('.pk-ends-results-screen');
@@ -3112,7 +3621,9 @@ export async function createGame(hud: Hud): Promise<Game> {
             buttons[next]!.focus({ preventScroll: true });
           }
         }
-        if (edges.menuConfirm || edges.interact || edges.attack || edges.startBtn) activeScreen.press();
+        const confirmHeld = edges.menuConfirm || edges.interact || edges.attack || edges.startBtn;
+        if (activeScreen.hold) activeScreen.hold(rawDt, confirmHeld);
+        else if (confirmHeld) activeScreen.press();
       }
       sync(0);
       post.pipeline.render();
@@ -3121,12 +3632,15 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
 
     if (journal.isOpen()) {
-      if (edges.menuLeft) journal.nav(-1, 0);
-      if (edges.menuRight) journal.nav(1, 0);
-      if (edges.menuUp) journal.nav(0, -1);
-      if (edges.menuDown) journal.nav(0, 1);
-      if (edges.menuConfirm) journal.press();
-      if (edges.pause || edges.journal || (edges.spin && input.device === 'pad')) journal.back();
+      if (edges.menuLeft) { journal.nav(-1, 0); audio.uiMove(); }
+      if (edges.menuRight) { journal.nav(1, 0); audio.uiMove(); }
+      if (edges.menuUp) { journal.nav(0, -1); audio.uiMove(); }
+      if (edges.menuDown) { journal.nav(0, 1); audio.uiMove(); }
+      if (edges.menuConfirm) { journal.press(); audio.uiConfirm(); }
+      if (edges.pause || edges.journal || (edges.spin && input.device === 'pad')) {
+        journal.back();
+        audio.uiBack();
+      }
       sync(0);
       post.pipeline.render();
       input.endFrame();
@@ -3134,12 +3648,15 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
 
     if (shop.isOpen()) {
-      if (edges.menuLeft) shop.nav(-1, 0);
-      if (edges.menuRight) shop.nav(1, 0);
-      if (edges.menuUp) shop.nav(0, -1);
-      if (edges.menuDown) shop.nav(0, 1);
-      if (edges.menuConfirm || edges.interact || edges.attack) shop.press();
-      if (edges.pause || edges.startBtn || (edges.spin && input.device === 'pad')) shop.close();
+      if (edges.menuLeft) { shop.nav(-1, 0); audio.uiMove(); }
+      if (edges.menuRight) { shop.nav(1, 0); audio.uiMove(); }
+      if (edges.menuUp) { shop.nav(0, -1); audio.uiMove(); }
+      if (edges.menuDown) { shop.nav(0, 1); audio.uiMove(); }
+      if (edges.menuConfirm || edges.interact || edges.attack) { shop.press(); audio.uiConfirm(); }
+      if (edges.pause || edges.startBtn || (edges.spin && input.device === 'pad')) {
+        shop.close();
+        audio.uiBack();
+      }
       sync(0);
       post.pipeline.render();
       input.endFrame();
@@ -3178,13 +3695,13 @@ export async function createGame(hud: Hud): Promise<Game> {
       return;
     }
 
-    const uiOpen = !started || paused || mapOpen || runOver;
+    const uiOpen = !started || paused || runOver;
     if (uiOpen && modalMode === 'none') {
-      if (edges.menuLeft) hud.padMove(-1, 0);
-      if (edges.menuRight) hud.padMove(1, 0);
-      if (edges.menuUp) hud.padMove(0, -1);
-      if (edges.menuDown) hud.padMove(0, 1);
-      if (edges.menuConfirm) hud.padConfirm();
+      if (edges.menuLeft) { hud.padMove(-1, 0); audio.uiMove(); }
+      if (edges.menuRight) { hud.padMove(1, 0); audio.uiMove(); }
+      if (edges.menuUp) { hud.padMove(0, -1); audio.uiMove(); }
+      if (edges.menuDown) { hud.padMove(0, 1); audio.uiMove(); }
+      if (edges.menuConfirm) { hud.padConfirm(); audio.uiConfirm(); }
     }
 
     if (!started) {
@@ -3200,25 +3717,57 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
 
     if (edges.map && modalMode === 'none' && !runOver) {
-      mapOpen = !mapOpen;
-      if (mapOpen) setPaused(false);
-      hud.mapOpen(mapOpen);
-      hud.paused(paused);
+      if (!mapOpen) {
+        if (paused) setPaused(false);
+        setMapOpen(true);
+        audio.setPaused(true);
+        audio.uiConfirm();
+      } else {
+        setMapOpen(false);
+        audio.setPaused(paused);
+        audio.uiBack();
+      }
     }
 
     if ((edges.pause || edges.startBtn) && !skipPauseEdge) {
       if (mapOpen) {
-        mapOpen = false;
-        hud.mapOpen(false);
+        setMapOpen(false);
+        audio.setPaused(paused);
+        audio.uiBack();
       } else if (runOver) {
         hud.hideRecap();
         hud.playing(false);
         hud.title(true, currentSeed, meta, opts);
       } else if (modalMode === 'none') {
         setPaused(!paused);
+        if (paused) audio.uiConfirm();
+        else audio.uiBack();
       }
     }
-    if (paused || mapOpen) {
+    if (mapOpen) {
+      if (travelOptions.length > 0) {
+        if (edges.menuUp) {
+          travelSelected = (travelSelected - 1 + travelOptions.length) % travelOptions.length;
+          paintTravelSelection();
+          audio.uiMove();
+        }
+        if (edges.menuDown) {
+          travelSelected = (travelSelected + 1) % travelOptions.length;
+          paintTravelSelection();
+          audio.uiMove();
+        }
+        if (edges.menuConfirm) {
+          const node = travelOptions[travelSelected];
+          if (node) travelTo(node);
+        }
+      }
+      if (edges.interact) toggleCustomMarker();
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+    if (paused) {
       sync(0);
       post.pipeline.render();
       input.endFrame();
@@ -3480,8 +4029,8 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const closeMap = () => {
-    mapOpen = false;
-    hud.mapOpen(false);
+    setMapOpen(false);
+    audio.setPaused(paused);
   };
 
   const setVolume = (volume: number) => {
@@ -3509,6 +4058,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (shop.isOpen()) shop.close();
     paused = false;
     audio.setPaused(false);
+    if (settingsMenu.isOpen()) settingsMenu.close();
+    if (mapOpen) setMapOpen(false);
     started = false;
     runOver = false;
     modalMode = 'none';
@@ -3528,10 +4079,16 @@ export async function createGame(hud: Hud): Promise<Game> {
     const generation = storyGeneration;
     await waitForDialogue();
     if (generation !== storyGeneration) return;
-    const ending = trackScreen(showEnding(SCRIPTS.ending.map((line) => line.text)));
+    const ending = trackScreen(showEnding(SCRIPTS.ending.map((line) => line.text), {
+      holdToSkip: settings.holdToSkip,
+      reducedMotion: settings.reducedMotion,
+    }));
     await ending.done;
     if (generation !== storyGeneration) return;
-    const credits = trackScreen(showCredits());
+    const credits = trackScreen(showCredits(undefined, {
+      holdToSkip: settings.holdToSkip,
+      reducedMotion: settings.reducedMotion,
+    }));
     await credits.done;
     if (generation !== storyGeneration) return;
     syncRunStats();
@@ -3569,11 +4126,43 @@ export async function createGame(hud: Hud): Promise<Game> {
   hud.bindAudioSettings(setMusicVolume, setSfxVolume);
   hud.bindStorySettings(setDifficulty, setTextSpeed, openJournal, openAchievements);
   hud.story(save.difficulty, save.textSpeed, save.cycle);
+  applySettingsLive();
+
+  document.getElementById('settings-btn')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openSettingsMenu();
+  });
+  document.getElementById('pause-settings-btn')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openSettingsMenu();
+  });
+  document.getElementById('pause-journal-btn')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!started || runOver) return;
+    paused = false;
+    hud.paused(false);
+    openJournal();
+  });
+  document.getElementById('pause-map-btn')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!started || runOver) return;
+    openMapFromPause();
+  });
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    if (mapOpen) {
+      const view = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+      const hudRects = collectHudRects();
+      placeMapTravel(layoutMap(view, hudRects, 0.8));
+      minimap.resize(view, hudRects);
+    }
   });
   renderer.setAnimationLoop(frame);
 
