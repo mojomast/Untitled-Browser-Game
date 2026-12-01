@@ -15,8 +15,8 @@ export type RunStats = {
 };
 
 export const LORE_TOTAL = 16;
-export const SECRET_TOTAL = 6;
-export const AREA_TOTAL = 23;
+export const SECRET_TOTAL = 7;
+export const AREA_TOTAL = 26;
 
 /** A fresh run has no unlockable progress. */
 export function emptyStats(): RunStats {

@@ -43,6 +43,9 @@
  * ossuary-garden  courtyard    0.40       optional garden
  * ossuary-memorial courtyard   0.01       rest: White Root Memorial
  * ossuary-cache   crypt        0.52       secret cache
+ * gale-aerie      elite        0.68       miniboss: Gale Harrier
+ * gale-loft       puzzle       0.07       rest: Windrelight Loft
+ * saltglass-cache crypt        0.44       secret cache behind the Hook
  */
 export const INTENSITY: Readonly<Record<string, number>> = {
   courtyard: 0.15,
@@ -68,6 +71,9 @@ export const INTENSITY: Readonly<Record<string, number>> = {
   'ossuary-garden': 0.4,
   'ossuary-memorial': 0.01,
   'ossuary-cache': 0.52,
+  'gale-aerie': 0.68,
+  'gale-loft': 0.07,
+  'saltglass-cache': 0.44,
 };
 
 /**
@@ -82,6 +88,7 @@ export const REST_AREAS: readonly string[] = [
   'cinder-cooling',
   'sunken-mosaic',
   'ossuary-memorial',
+  'gale-loft',
 ];
 
 /**
@@ -112,6 +119,8 @@ export const REWARDS: Readonly<Record<string, string>> = {
   'ossuary-garden': 'Ossuary lore cache',
   'ossuary-memorial': 'Memorial shrine',
   'ossuary-cache': 'Marrow health secret',
+  'gale-loft': 'Gale Dash upgrade',
+  'saltglass-cache': 'Heart Locket upgrade',
 };
 
 /**

@@ -319,6 +319,48 @@ export const JOURNAL: Record<string, { notes: readonly [string, string, string] 
       'Flank the lens or hook past the guard. Its front is a sun; its back is only a cabinet of mirrors.',
     ],
   },
+  caster: {
+    notes: [
+      'Rime cantor. A choir leftover that learned to throw winter instead of finishing the hymn.',
+      'Frost gathers in a bright disc at its feet, and that disc leans toward you before the bolt leaves.',
+      'Step off the disc or strike while it is still singing. The bolt is slow, and the cantor is not.',
+    ],
+  },
+  charger: {
+    notes: [
+      'Aegis charger. A bulwark that got bored of standing still and decided the shield was a ram.',
+      'It squares the shield, stamps once, and the lane in front of it fills before the rush.',
+      'Sidestep the lane. The shield only faces forward, and the flank is ordinary plate.',
+    ],
+  },
+  swooper: {
+    notes: [
+      'Gale swooper. A rook that left the perch and now hunts by falling out of the wind.',
+      'It circles overhead, then a ring marks the stones where it means to land.',
+      'Leave the ring and heavy the bird while it is still finding its feet.',
+    ],
+  },
+  burrower: {
+    notes: [
+      'Salt burrower. A thing that lives under the cache floor and treats the surface as a door.',
+      'The ground dims, a sand disc opens under you, and the body is simply gone until the pop.',
+      'Walk off the disc. It erupts where it aimed, not where you decided to stand.',
+    ],
+  },
+  splitter: {
+    notes: [
+      'Glass splitter. A jar of mites that learned to walk, badly, and resents being opened.',
+      'It leans in and the glass brightens before a short, clumsy slam.',
+      'Break it, then sweep the mites. Killing the jar is the start of the fight, not the end.',
+    ],
+  },
+  harrier: {
+    notes: [
+      'Gale harrier. The rookery’s older sister, nesting in stormglass above the pearl airlock.',
+      'While it is proud it dives and throws rime. Past half its health the nest-crown flares and it stays low.',
+      'Punish the landing, then the slam. The second phase is slower to leave the floor and angrier about it.',
+    ],
+  },
 };
 
 /** Kill counts at which journal tiers 1, 2 and 3 unlock. */

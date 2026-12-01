@@ -26,6 +26,9 @@ export const THEMES: Record<string, Theme> = {
   vault: { id: 'vault', bpm: 96, root: 43, scale: [0, 2, 3, 5, 7, 8, 10], mood: 'clockwork minor puzzle' },
   well: { id: 'well', bpm: 84, root: 46, scale: [0, 2, 3, 5, 7, 9, 11], mood: 'weightless melodic minor' },
   gauntlet: { id: 'gauntlet', bpm: 132, root: 45, scale: [0, 2, 3, 5, 7, 8, 10], mood: 'unyielding aeolian assault' },
+  'gale-aerie': { id: 'gale-aerie', bpm: 118, root: 54, scale: [0, 2, 4, 7, 9], mood: 'windborne major gusts' },
+  'gale-loft': { id: 'gale-loft', bpm: 78, root: 49, scale: [0, 2, 4, 7, 9], mood: 'quiet loft pentatonic' },
+  'saltglass-cache': { id: 'saltglass-cache', bpm: 88, root: 42, scale: [0, 2, 3, 5, 7, 8, 10], mood: 'glassy minor cache' },
 };
 
 export function themeFor(areaId: string): Theme {

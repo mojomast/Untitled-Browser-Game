@@ -1,3 +1,4 @@
+import { EMPTY_GEAR, readGear, type WorldGear } from './gear';
 import type { QualityTier } from './particles';
 
 const META_KEY = 'pixel_knight_neon_meta_v1';
@@ -40,6 +41,8 @@ export type MetaState = {
   questBest: number;
   /** Quest step ids whose intro line has been heard. */
   questHeard: string[];
+  /** World pickups: Gale Dash and the Heart Locket. */
+  gear: WorldGear;
 };
 
 export type AccessibilityOpts = {
@@ -81,6 +84,7 @@ function defaultMeta(): MetaState {
     foundSecrets: [],
     questBest: 0,
     questHeard: [],
+    gear: { ...EMPTY_GEAR },
   };
 }
 
@@ -116,6 +120,7 @@ export function loadMeta(): MetaState {
       foundSecrets: parsed.foundSecrets ?? [],
       questBest: typeof parsed.questBest === 'number' ? parsed.questBest : 0,
       questHeard: Array.isArray(parsed.questHeard) ? parsed.questHeard : [],
+      gear: readGear(parsed.gear),
     };
   } catch {
     return defaultMeta();

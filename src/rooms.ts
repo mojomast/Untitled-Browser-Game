@@ -12,6 +12,7 @@ import {
   type BufferGeometry,
   type Scene,
 } from 'three/webgpu';
+import { AREA_DRESS, AREA_KITS, AREA_SQUADS } from './areadress';
 import type { Bank } from './assets';
 import { createBillboard, type SpriteRig } from './billboard';
 import type { AABB } from './collision';
@@ -111,7 +112,7 @@ export type BuiltRoom = {
   altar: SpriteRig | null;
   campfire: SpriteRig | null;
   interactPos: { x: number; z: number; kind: 'altar' | 'campfire' | 'well' } | null;
-  extras: { x: number; z: number; kind: 'grant' | 'shrine' | 'secret'; verb?: string; secret?: 'health' | 'stamina'; id: string }[];
+  extras: { x: number; z: number; kind: 'grant' | 'shrine' | 'secret' | 'upgrade'; verb?: string; secret?: 'health' | 'stamina'; upgrade?: 'dash-strike' | 'charm-slot'; id: string }[];
   wave: number;
   ambush: boolean;
   props: SpriteRig[];
@@ -334,11 +335,20 @@ export function spawnFoe(
 ): Enemy {
   const variant = opts?.variant ?? 'sovereign';
   const tex =
-    kind === 'skeleton' || kind === 'shade' || kind === 'lancer' || kind === 'hexer' ? bank.skeleton
-      : kind === 'wisp' || kind === 'moth' || kind === 'chanter' || kind === 'sentinel' ? bank.wisp
-        : kind === 'golem' || kind === 'seneschal' || kind === 'gargoyle' || (kind === 'boss' && variant === 'warden') ? bank.golem
-          : bank.beetle;
-  const w = kind === 'boss' ? (variant === 'warden' ? 2.2 : 2.35)
+    kind === 'caster' || kind === 'swooper' || kind === 'harrier' ? bank.wisp
+      : kind === 'burrower' ? bank.golem
+        : kind === 'charger' || kind === 'splitter' ? bank.beetle
+          : kind === 'skeleton' || kind === 'shade' || kind === 'lancer' || kind === 'hexer' ? bank.skeleton
+            : kind === 'wisp' || kind === 'moth' || kind === 'chanter' || kind === 'sentinel' ? bank.wisp
+              : kind === 'golem' || kind === 'seneschal' || kind === 'gargoyle' || (kind === 'boss' && variant === 'warden') ? bank.golem
+                : bank.beetle;
+  const w = kind === 'harrier' ? 1.9
+    : kind === 'charger' ? 1.55
+      : kind === 'swooper' ? 1.2
+        : kind === 'burrower' ? 1.35
+          : kind === 'splitter' ? 1.22
+            : kind === 'caster' ? 1.08
+              : kind === 'boss' ? (variant === 'warden' ? 2.2 : 2.35)
     : kind === 'seneschal' ? 2.05
       : kind === 'gargoyle' ? 1.62
         : kind === 'golem' || kind === 'bulwark' ? 1.72
@@ -349,7 +359,13 @@ export function spawnFoe(
                   : kind === 'wisp' || kind === 'chanter' ? 1.05
                     : kind === 'mite' ? 0.68
                       : 1.24;
-  const h = kind === 'boss' ? (variant === 'warden' ? 2.55 : 2.4)
+  const h = kind === 'harrier' ? 2.15
+    : kind === 'charger' ? 1.7
+      : kind === 'swooper' ? 1.05
+        : kind === 'burrower' ? 1.15
+          : kind === 'splitter' ? 1.35
+            : kind === 'caster' ? 1.4
+              : kind === 'boss' ? (variant === 'warden' ? 2.55 : 2.4)
     : kind === 'seneschal' ? 2.35
       : kind === 'gargoyle' ? 1.82
         : kind === 'golem' || kind === 'bulwark' ? 1.92
@@ -429,11 +445,23 @@ export function buildRoom(
     boss: { bg: 0x1c0d12, fog: 0x261218, sun: 0xffc288, sunInt: 2.4, hemiSky: 0xb87a82, hemiGround: 0x2c1414, ember: 0xff5a22, shaftHex: 0xffcc7a },
     well: { bg: 0x101628, fog: 0x141a30, sun: 0xc9d6ff, sunInt: 2.15, hemiSky: 0x7ea0e8, hemiGround: 0x1a2030, ember: 0x8eb6ff, shaftHex: 0xc4d4ff },
   };
-  const theme = themes[kind];
+  const dressed = area ? AREA_DRESS[area.id] : undefined;
+  const theme = dressed
+    ? {
+      bg: dressed.bg,
+      fog: dressed.fog,
+      sun: dressed.sun,
+      sunInt: dressed.sunInt,
+      hemiSky: dressed.hemiSky,
+      hemiGround: dressed.hemiGround,
+      ember: dressed.ember,
+      shaftHex: dressed.shaftHex,
+    }
+    : themes[kind];
 
   // Outer surround floor (only clean seamless tiles: grass & moss)
   const outerTex = kind === 'courtyard' || kind === 'sanctuary' ? bank.grass : bank.moss;
-  const outerTint = kind === 'courtyard' || kind === 'sanctuary' ? 0x5c7d42 : kind === 'well' ? 0x243044 : 0x2c323e;
+  const outerTint = dressed?.outer ?? (kind === 'courtyard' || kind === 'sanctuary' ? 0x5c7d42 : kind === 'well' ? 0x243044 : 0x2c323e);
   const surround = new Mesh(new PlaneGeometry(90, 90), tiledStandard(outerTex, 18, 18, outerTint, 0.94));
   surround.rotation.x = -Math.PI / 2;
   surround.position.y = -0.02;
@@ -445,14 +473,14 @@ export function buildRoom(
     kind === 'forge' || kind === 'boss' ? bank.brick
       : kind === 'sanctuary' ? bank.moss
         : bank.dungeon;
-  const floorTint =
+  const floorTint = dressed?.floor ?? (
     kind === 'forge' ? 0xd0a898
       : kind === 'boss' ? 0xc49a96
         : kind === 'crypt' ? 0xbad0e6
           : kind === 'elite' ? 0xd2bce8
             : kind === 'courtyard' ? 0xeee5d4
               : kind === 'well' ? 0xc5d0ea
-                : 0xe6dfd2;
+                : 0xe6dfd2);
 
   const mainFloor = new Mesh(
     new PlaneGeometry(halfW * 2, halfD * 2),
@@ -950,6 +978,22 @@ export function buildRoom(
     interactPos = { x: 0, z: -1.6, kind: 'well' };
   }
 
+  if (area?.id === 'gale-aerie') {
+    addProp(bank.lanternTree, -11.2, 3.6, 2.4, 3.0, { sway: 0.14, emissive: [0.15, 0.55, 0.85] });
+    addProp(bank.lanternTree, 11.2, 3.2, 2.4, 3.0, { sway: 0.12, emissive: [0.2, 0.45, 0.9] });
+    addProp(bank.crystalProp, 0, 4.2, 1.3, 1.7, { emissive: [0.25, 0.7, 1] });
+    addShaft(0, -1.2, 1.2, 3.2, 12, 0x9af6ff, 0.22);
+  } else if (area?.id === 'gale-loft') {
+    addProp(bank.lanternTree, -8.2, 3.4, 2.1, 2.6, { sway: 0.08, emissive: [0.55, 0.4, 0.12] });
+    addProp(bank.altar, 2.2, 2.4, 1.2, 1.35, { emissive: [0.45, 0.35, 0.1] });
+    addShaft(1.2, -1.5, 0.9, 2.6, 11, 0xfff1c4, 0.2);
+  } else if (area?.id === 'saltglass-cache') {
+    addProp(bank.crystalProp, -6.4, -2.2, 1.35, 1.7, { solid: 0.45, emissive: [0.55, 0.2, 0.85] });
+    addProp(bank.crystalProp, 6.2, -2.6, 1.2, 1.55, { solid: 0.45, emissive: [0.7, 0.35, 0.9] });
+    addProp(bank.rock, 0, 3.4, 1.2, 0.9, { solid: 0.5 });
+    addShaft(0, 0.4, 0.8, 2.4, 10, 0xf0c0ff, 0.18);
+  }
+
   if (area?.size === 'grand' && (kind === 'courtyard' || kind === 'forge')) {
     spawnMitePack(5.4, 2.6);
   }
@@ -989,6 +1033,22 @@ export function buildRoom(
       const row = Math.floor(i / 2);
       spawnEnemy(fodder[i % fodder.length]!, side * (2.4 + (row % 3) * 1.2), -1.8 - (row % 2) * 2.2);
     }
+  }
+
+  const squad = area ? AREA_SQUADS[area.id] : undefined;
+  if (squad) {
+    for (const foe of enemies.splice(0, enemies.length)) {
+      foe.model?.dispose();
+      foe.model = null;
+      scene.remove(foe.rig.mesh);
+      scene.remove(foe.lane.mesh);
+      scene.remove(foe.disc.mesh);
+    }
+    const spots: readonly (readonly [number, number])[] = [[0, -2.2], [-3.4, -5.4], [3.4, -5.2], [0.2, -6.8]];
+    squad.forEach((ek, index) => {
+      const spot = spots[index] ?? spots[0]!;
+      spawnEnemy(ek as EnemyKind, spot[0], spot[1]);
+    });
   }
 
   if (area) {
@@ -1037,7 +1097,7 @@ export function buildRoom(
   const placements = scatter({
     bounds: { minX: -halfW + 1.2, maxX: halfW - 1.2, minZ: -halfD + 1.2, maxZ: halfD - 1.2 },
     keepOut: [...reserved, ...solids],
-    kinds: kitFor(kind),
+    kinds: (area && AREA_KITS[area.id] ? [...AREA_KITS[area.id]] : kitFor(kind)),
     seed: dressingSeed,
     edgeBias: 0.58,
   });

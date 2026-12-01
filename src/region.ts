@@ -12,6 +12,8 @@ import type { RoomKind } from './rooms';
  * Spire (Grapple off Belfry, shortcut to Gauntlet), and Ossuary Garden
  * (Grapple off Crypt, shortcut to Vault). Each has a landmark, a quiet room,
  * a secret and a far-side shortcut; the Spire hosts a second Seneschal.
+ * Gale wing (Phase, off the Pearl Airlock): Gale Aerie, Windrelight Loft,
+ * and Saltglass Cache behind an optional Hook gate.
  */
 
 export type AreaId =
@@ -37,7 +39,10 @@ export type AreaId =
   | 'bell-cache'
   | 'ossuary-garden'
   | 'ossuary-memorial'
-  | 'ossuary-cache';
+  | 'ossuary-cache'
+  | 'gale-aerie'
+  | 'gale-loft'
+  | 'saltglass-cache';
 
 export type Dir = 'n' | 'e' | 's' | 'w';
 export type Verb = 'phase' | 'climb' | 'grapple';
@@ -218,6 +223,7 @@ export const AREAS: readonly AreaDef[] = [
     links: [
       { dir: 'e', to: 'sunken-mosaic', gate: 'open' },
       { dir: 'n', to: 'sanctuary', gate: 'shortcut', shortcut: 'undercroft-sanctuary', opens: true },
+      { dir: 's', to: 'gale-aerie', gate: 'open' },
     ],
   },
   {
@@ -266,6 +272,29 @@ export const AREAS: readonly AreaDef[] = [
     links: [
       { dir: 'w', to: 'ossuary-memorial', gate: 'open' },
       { dir: 'n', to: 'vault', gate: 'shortcut', shortcut: 'ossuary-vault', opens: true },
+    ],
+  },
+  {
+    id: 'gale-aerie', kind: 'elite', col: 2, row: 5, size: 'large', title: 'Gale Aerie', squad: 'default',
+    landmark: 'Stormglass rook nest', miniboss: true, fogNear: 16, fogFar: 50, fill: 0x8ee7ff,
+    links: [
+      { dir: 'n', to: 'sunken-cache', gate: 'open' },
+      { dir: 'e', to: 'gale-loft', gate: 'open' },
+      { dir: 'w', to: 'saltglass-cache', gate: 'grapple' },
+    ],
+  },
+  {
+    id: 'gale-loft', kind: 'puzzle', col: 3, row: 5, size: 'normal', title: 'Windrelight Loft', squad: 'empty',
+    landmark: 'Windrelight reading desk', shrine: true, fogNear: 18, fogFar: 52, fill: 0xffe3a4,
+    links: [
+      { dir: 'w', to: 'gale-aerie', gate: 'open' },
+    ],
+  },
+  {
+    id: 'saltglass-cache', kind: 'crypt', col: 1, row: 5, size: 'normal', title: 'Saltglass Cache', squad: 'default',
+    landmark: 'Saltglass heart casket', secret: 'stamina', fogNear: 10, fogFar: 32, fill: 0xe7b6ff,
+    links: [
+      { dir: 'e', to: 'gale-aerie', gate: 'open' },
     ],
   },
 ];

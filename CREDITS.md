@@ -14,6 +14,8 @@ The PNGs under `public/px/` are from Kyle Durepos's [mojomast/assetrizz](https:/
 
 Tangent-space normal maps for sprites and tiles are derived procedurally at load time in `src/assets.ts` (silhouette pillow distance field + Sobel shading relief).
 
+The Gale Aerie, Windrelight Loft, and Saltglass Cache reuse this same MIT `pixel_32` set (wisp, beetle, golem, lantern trees, crystals, and rocks), recolored in-game. The new foes add procedural meshes on those billboards; no extra assetrizz files were copied for this wing.
+
 ## Audio
 
 Procedural synthesized Web Audio cues in `src/audio.ts` (swings, crits, deflects, javelin, elemental shatters, door, boss roar, room fanfare, ambient dungeon drone).
