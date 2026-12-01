@@ -128,3 +128,31 @@ Research for Kyle's t106u wave. Each rule below became a field or a test in the 
 | Ending, credits (assetrizz credited), stats screen, non-trivial achievements | `achievements.ts`, end screens, tested |
 
 Portraits come from Kyle's [mojomast/assetrizz](https://github.com/mojomast/assetrizz) library (MIT, Kyle's own work): `pixel_32/portraits` for Pixel Knight, `storybook_gouache/portraits` (downscaled to 160 px) for Little Fox.
+
+---
+
+# Wave 3 (2026-12-01): side content, a shop, set-piece arenas
+
+**Gap check (headless playtest of the wave-2 build):** the story, journal and ending now work, but between quest steps there is little to do. Shards only feed the title-screen upgrades, nobody in the world asks for anything, and elite rooms play like ordinary rooms with more foes.
+
+## 9. Economy and shop
+
+- Sources and sinks: many small sources (foes, room clears, side quests) should flow into a few sinks that force choices. Be generous early and let the sinks outgrow income late, so buying everything takes more than one playthrough. Source: [GDKeys, keys to economic systems](https://gdkeys.com/keys-to-economic-systems/).
+- Hollow Knight pays fixed amounts per enemy, keeps needed items cheap and expensive extras serialised, and spreads stock over a few merchants. Source: [Game Design Lab, geo economy](https://teemo.dev/game-design/hollow-knight/systems/geo-economy-and-spending-sinks/).
+- Shops should sell choices (consumables, temporary boons, permanent trinkets), not the critical path. Currency earned through basic actions works as a soft timer that eventually helps a stuck player. Source: [Kyrieru, stores and currency](http://www.kyrieru.com/2015/03/stores-and-currency-in-games-gating.html).
+
+## 10. Side quests and NPCs
+
+- The best side quests barely feel like side quests: an NPC you meet asks for something tied to the places and foes you already know (slay, visit, collect), then pays out with currency, a lore page, or a unique item. Source: [Hollow Knight critique](https://www.youtube.com/watch?v=Jm9Q4YLaWLk).
+
+## 11. Set-piece arenas
+
+- Write an encounter as a combat story with a beginning, a middle and an end. Show the layout before it starts, run 3-5 waves that escalate, make the end obvious, then pay a reward. Sources: [Level Design Book, encounter](https://book.leveldesignbook.com/process/combat/encounter); [Level Design Book, pacing / set pieces](https://book.leveldesignbook.com/process/preproduction/pacing).
+- Seal the exits until the fight is done (DmC-style barrier), and put arenas on the rising part of the curve with a rest room nearby. Sources: [Game Developer, level design for melee combat](https://www.gamedeveloper.com/design/level-design-for-melee-combat-systems); [Game Developer, Gears of War combat bowls](https://www.gamedeveloper.com/design/the-art-of-war-gears-of-war-knock-knock).
+
+| Rule | Where |
+| --- | --- |
+| Early generosity, a sink larger than one playthrough of income, repeat buys cost more, NG+ never cheaper | `shop.ts`, tested |
+| Merchant stands in a rest area | `shop.ts` MERCHANT, tested |
+| Side quests from story speakers: slay / visit / collect, with a payoff, no double rewards | `sidequests.ts`, tested |
+| Arenas: 3-5 escalating waves, sealed until clear, reset on death, never in rest rooms | `setpieces.ts` ArenaRun, tested |
