@@ -1,4 +1,4 @@
-import type { RoomKind } from './rooms';
+import type { RoomKind } from './core/types.ts';
 
 /**
  * Fixed lock-and-key graph for one run. The seed changes foes and offers,

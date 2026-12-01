@@ -6,15 +6,15 @@ import {
   type MetaState,
   type MetaUpgradeKey,
 } from './meta';
-import type { QualityTier } from './particles';
+import type { QualityTier } from './core/types.ts';
 import { DIFFICULTIES, type DifficultyId } from './pacing';
-import type { Grade } from './post';
+import type { Grade } from './core/types.ts';
 import type { TextSpeed } from './story';
 import { getRelicDef, hasSynergy, type RelicDef, type RelicId } from './relics';
 import { MODIFIERS, OATHS, type ModifierId, type OathId } from './runmods';
 import type { MapCell } from './region';
-import { ACTION_LABEL, ACTIONS, actionGlyph, type Action, type Binds } from './pad';
-import type { TouchAction } from './input';
+import { ACTION_LABEL, ACTIONS, actionGlyph, type Action, type Binds } from './core/actions.ts';
+import type { TouchAction } from './core/types.ts';
 import { WEAPONS, type WeaponId } from './tune';
 
 export type RecapData = {

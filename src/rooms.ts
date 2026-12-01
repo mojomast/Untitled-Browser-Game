@@ -19,7 +19,7 @@ import type { AABB } from './collision';
 import { createEnemy, type BossVariant, type Enemy, type EnemyKind } from './enemy';
 import { attachFoeModel } from './foemodels';
 import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
-import type { QualityTier } from './particles';
+import type { QualityTier, RoomKind } from './core/types.ts';
 import { REST_AREAS } from './pacing';
 import { buildPropLayer, type PropLayer } from './propkit';
 import { areaById, type AreaId } from './region';
@@ -28,7 +28,7 @@ import { roomExtent } from './roomsize';
 import { kitFor, scatter } from './scatter';
 import { createFlipbook, createPortalPad, type Flipbook } from './vfx';
 
-export type RoomKind = 'courtyard' | 'crypt' | 'forge' | 'puzzle' | 'sanctuary' | 'elite' | 'boss' | 'well';
+export type { RoomKind } from './core/types.ts';
 
 export type RoomRules = {
   swarm: boolean;

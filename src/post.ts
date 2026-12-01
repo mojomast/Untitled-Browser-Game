@@ -32,9 +32,9 @@ import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { pixelationPass } from 'three/addons/tsl/display/PixelationPassNode.js';
 import { barrelMask, barrelUV, scanlines, vignette } from 'three/addons/tsl/display/CRT.js';
-import type { QualityTier } from './particles';
+import type { Grade, QualityTier } from './core/types.ts';
 
-export type Grade = 'hd2d' | 'pixel' | 'crt' | 'clean';
+export type { Grade } from './core/types.ts';
 
 export const GRADE_LABEL: Record<Grade, string> = {
   hd2d: 'HD-2D',

@@ -1,5 +1,5 @@
 import { EMPTY_GEAR, readGear, type WorldGear } from './gear';
-import type { QualityTier } from './particles';
+import type { QualityTier } from './core/types.ts';
 
 const META_KEY = 'pixel_knight_neon_meta_v1';
 const OPTS_KEY = 'pixel_knight_neon_opts_v1';

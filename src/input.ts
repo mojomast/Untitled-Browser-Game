@@ -1,6 +1,7 @@
 /** Keyboard + mouse + HTML5 Gamepad API (twin-stick aiming & menu navigation). */
 
 import { loadBinds, pulseRumble, radial, type Action, type Binds } from './pad';
+import type { TouchAction } from './core/types.ts';
 import { detectScheme, glyphFor } from './qol';
 
 type GlyphScheme = 'keyboard' | 'xbox' | 'playstation';
@@ -80,7 +81,7 @@ export type Buttons = {
   journal: boolean;
 };
 
-export type TouchAction = 'attack' | 'heavy' | 'dodge' | 'spin' | 'javelin' | 'riposte' | 'pause';
+export type { TouchAction } from './core/types.ts';
 
 export class Input {
   private held = new Set<string>();

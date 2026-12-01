@@ -28,9 +28,10 @@ import {
   uv,
   vec4,
 } from 'three/tsl';
+import type { QualityTier } from './core/types.ts';
 
 export type ParticleKind = 'ember' | 'dust' | 'spark' | 'loot' | 'ice' | 'heal';
-export type QualityTier = 'low' | 'medium' | 'high' | 'ultra';
+export type { QualityTier } from './core/types.ts';
 
 const TIER_AMBIENT: Record<QualityTier, number> = {
   low: 140,
