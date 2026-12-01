@@ -829,8 +829,11 @@ export class Hud {
   }
 
   hudRects(includeMapPanel = false): Rect[] {
-    const selectors = ['#hud', '#zone-pill', '#objective', '#quest-tracker', '#top-controls', '#hint', '#badge', '#manual', '#coach'];
-    if (includeMapPanel) selectors.push('#map-screen .card');
+    // The full map is modal: it only has to clear the top bars, the key hint and its own panel.
+    // Side panels (objective, tracker, coach) are hidden behind it, so they must not squeeze it into a strip.
+    const selectors = includeMapPanel
+      ? ['#hud', '#zone-pill', '#top-controls', '#hint', '#map-screen .card']
+      : ['#hud', '#zone-pill', '#objective', '#quest-tracker', '#top-controls', '#hint', '#badge', '#manual', '#coach'];
     const rects: Rect[] = [];
     for (const selector of selectors) {
       const element = document.querySelector(selector);

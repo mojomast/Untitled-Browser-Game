@@ -842,6 +842,12 @@
         background: rgba(214, 255, 232, 0.96);
         border-color: rgba(40, 140, 90, 0.4);
       }
+      body.map-open #objective,
+      body.map-open #quest-tracker,
+      body.map-open #coach,
+      body.map-open #badge {
+        visibility: hidden;
+      }
       body:not(.map-open) .lfmap-canvas {
         top: calc(58px + env(safe-area-inset-top)) !important;
       }
