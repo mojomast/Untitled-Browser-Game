@@ -1,15 +1,16 @@
 /**
  * Map cells, shrine ids, and prompt copy for the metroidvania layer.
+ * The 80x84-unit grid covers the original garden and every outer zone rect in zones.ts.
  * Layout numbers are pilot placeholders, not SPEC locks.
  * Ability order is fixed so a missed optional toy cannot soft-lock the run:
  * Pounce (fen water) → Burrow (soil) → Sight (north door, veiled dew, Keeper) → Glide (gale gap).
  */
 
-export const MAP_ORIGIN_X = -18;
-export const MAP_ORIGIN_Z = -28;
+export const MAP_ORIGIN_X = -36;
+export const MAP_ORIGIN_Z = -46;
 export const MAP_CELL = 2;
-export const MAP_COLS = 20;
-export const MAP_ROWS = 28;
+export const MAP_COLS = 40;
+export const MAP_ROWS = 42;
 
 export interface ShrineDef {
   id: string;
@@ -24,6 +25,11 @@ export const SHRINES: readonly ShrineDef[] = [
   { id: 'root', name: 'Root shrine', x: -12.35, z: 18.55 },
   { id: 'gale', name: 'Gale shrine', x: 16.7, z: 21.15 },
   { id: 'gloam', name: 'Gloam shrine', x: -5.15, z: -24.55 },
+  { id: 'orchard', name: 'Orchard shrine', x: -28, z: 10 },
+  { id: 'burrows', name: 'Warrens shrine', x: -28, z: 28 },
+  { id: 'mire', name: 'Mire shrine', x: 32, z: 14 },
+  { id: 'cliffs', name: 'Cliffs shrine', x: 33, z: -11 },
+  { id: 'hollow', name: 'Hollow shrine', x: 0, z: -38 },
 ];
 
 export const SOIL_GATE = { x: -7.25, z: 20.15, r: 0.82 };
