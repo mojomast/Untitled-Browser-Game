@@ -52,6 +52,7 @@ export interface Actor {
   statusTintU: UniformNode<'color', THREE.Color>;
   statusMixU: UniformNode<'float', number>;
   age: number;
+  elite?: boolean;
 }
 
 export interface Projectile {
@@ -80,11 +81,34 @@ export interface EnemyHooks {
   onLightning: (fromX: number, fromZ: number, toX: number, toZ: number) => void;
   onStun: (actor: Actor) => void;
   onBreak: (actor: Actor) => void;
+  onPlayerDamage?: (damage: number) => void;
   sparks: (x: number, y: number, z: number, n?: number, hex?: string) => void;
   ring: (x: number, z: number, r: number, hex?: string, dur?: number) => void;
 }
 
 let nextId = 1;
+let currentTeleScale = 1;
+let currentDamageScale = 1;
+let damageFraction = 0;
+
+export function setTeleScale(scale: number): void {
+  currentTeleScale = Number.isFinite(scale) ? Math.min(4, Math.max(0.25, scale)) : 1;
+}
+
+export function setFoeDamageScale(scale: number): void {
+  currentDamageScale = Number.isFinite(scale) ? Math.min(3, Math.max(0.01, scale)) : 1;
+}
+
+function teleSeconds(base: number): number {
+  return base * currentTeleScale;
+}
+
+function scaledPlayerDamage(base: number): number {
+  damageFraction += Math.max(0, base) * currentDamageScale;
+  const damage = Math.floor(damageFraction + 1e-9);
+  damageFraction = Math.max(0, damageFraction - damage);
+  return damage;
+}
 
 export function living(actors: readonly Actor[]): Actor[] {
   return actors.filter((a) => a.alive);
@@ -1000,11 +1024,18 @@ export function updateEnemies(
           remove = true;
         } else {
           const len = d || 1;
-          const landed = hurtPlayer(player, p.damage, -dx / len, -dz / len, false, iFrameMul);
-          if (landed) {
-            playerHit = true;
-            hooks.sparks(player.x, 0.6, player.z, 7, '#ff72c4');
+          if (player.iframes > 0) continue;
+          const damage = scaledPlayerDamage(p.damage);
+          if (damage <= 0) {
             remove = true;
+          } else {
+            const landed = hurtPlayer(player, damage, -dx / len, -dz / len, false, iFrameMul);
+            if (landed) {
+              playerHit = true;
+              hooks.onPlayerDamage?.(damage);
+              hooks.sparks(player.x, 0.6, player.z, 7, '#ff72c4');
+              remove = true;
+            }
           }
         }
       }
@@ -1081,6 +1112,9 @@ export function updateEnemies(
     } else if (actor.chillTimer > 0) {
       actor.statusTintU.value.set('#7be2ff');
       actor.statusMixU.value = 0.45;
+    } else if (actor.elite) {
+      actor.statusTintU.value.set('#ffd76a');
+      actor.statusMixU.value = 0.34;
     } else {
       actor.statusMixU.value = 0;
     }
@@ -1251,8 +1285,8 @@ function updateMoth(
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    placeRing(actor, 0.9, actor.stateT / TUNE.moth.telegraph);
-    if (actor.stateT >= TUNE.moth.telegraph) {
+    placeRing(actor, 0.9, actor.stateT / teleSeconds(TUNE.moth.telegraph));
+    if (actor.stateT >= teleSeconds(TUNE.moth.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       hooks.sparks(actor.x, 0.8, actor.z, 6, '#ffe7a0');
@@ -1309,8 +1343,8 @@ function updateSnapper(
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    placeRing(actor, TUNE.snapper.burst, actor.stateT / TUNE.snapper.telegraph);
-    if (actor.stateT >= TUNE.snapper.telegraph) {
+    placeRing(actor, TUNE.snapper.burst, actor.stateT / teleSeconds(TUNE.snapper.telegraph));
+    if (actor.stateT >= teleSeconds(TUNE.snapper.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       hooks.sparks(actor.lane.position.x, 0.3, actor.lane.position.z, 8, '#e7a15a');
@@ -1366,12 +1400,12 @@ function updateWisp(
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    const grow = 0.4 + (actor.stateT / TUNE.wisp.telegraph) * TUNE.wisp.reach;
+    const grow = 0.4 + (actor.stateT / teleSeconds(TUNE.wisp.telegraph)) * TUNE.wisp.reach;
     actor.lane.visible = true;
     actor.lane.scale.set(1, grow, 1);
     actor.lane.position.set(actor.x + Math.sin(actor.yaw) * grow * 0.5, 0.07, actor.z + Math.cos(actor.yaw) * grow * 0.5);
     actor.lane.rotation.z = -actor.yaw;
-    if (actor.stateT >= TUNE.wisp.telegraph) {
+    if (actor.stateT >= teleSeconds(TUNE.wisp.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.lane.visible = false;
@@ -1421,7 +1455,7 @@ function updateKeeper(
     actor.phase2 = true;
     hooks.onRoar(actor.x, actor.z);
   }
-  const tell = TUNE.keeper.telegraph * (fast ? 0.8 : 1);
+  const tell = teleSeconds(TUNE.keeper.telegraph) * (fast ? 0.8 : 1);
   if (actor.state === 'idle' || actor.state === 'chase') {
     actor.ring.visible = false;
     actor.stateT += dt;
@@ -1514,9 +1548,9 @@ function updateLurker(
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
     actor.yaw = Math.atan2(dx, dz);
-    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.lurker.telegraph);
+    actor.ringFill.value = Math.min(1, actor.stateT / teleSeconds(TUNE.lurker.telegraph));
     actor.ring.scale.setScalar(actor.r + 1.15);
-    if (actor.stateT >= TUNE.lurker.telegraph) {
+    if (actor.stateT >= teleSeconds(TUNE.lurker.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.struck = false;
@@ -1590,9 +1624,9 @@ function updateSlime(
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
     actor.yaw = Math.atan2(dx, dz);
-    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.slime.telegraph);
+    actor.ringFill.value = Math.min(1, actor.stateT / teleSeconds(TUNE.slime.telegraph));
     actor.ring.scale.setScalar(actor.r + 0.85);
-    if (actor.stateT >= TUNE.slime.telegraph) {
+    if (actor.stateT >= teleSeconds(TUNE.slime.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.struck = false;
@@ -1660,14 +1694,14 @@ function updateBeetle(
 
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    if (actor.stateT < TUNE.beetle.telegraph * 0.72) {
+    if (actor.stateT < teleSeconds(TUNE.beetle.telegraph) * 0.72) {
       actor.yaw = Math.atan2(dx, dz);
     }
-    const grow = Math.max(0.1, Math.min(1, actor.stateT / TUNE.beetle.telegraph));
+    const grow = Math.max(0.1, Math.min(1, actor.stateT / teleSeconds(TUNE.beetle.telegraph)));
     actor.lane.scale.set(1, 1, grow);
     actor.lane.position.set(actor.x, 0, actor.z);
     actor.lane.rotation.y = actor.yaw;
-    if (actor.stateT >= TUNE.beetle.telegraph) {
+    if (actor.stateT >= teleSeconds(TUNE.beetle.telegraph)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.struck = false;
@@ -1755,9 +1789,9 @@ function updateSprite(
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
     actor.yaw = Math.atan2(dx, dz);
-    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.sprite.telegraph);
+    actor.ringFill.value = Math.min(1, actor.stateT / teleSeconds(TUNE.sprite.telegraph));
     actor.ring.scale.setScalar(0.95);
-    if (actor.stateT >= TUNE.sprite.telegraph) {
+    if (actor.stateT >= teleSeconds(TUNE.sprite.telegraph)) {
       spawnProjectile(scene, projectiles, {
         x: actor.x + Math.sin(actor.yaw) * 0.5,
         z: actor.z + Math.cos(actor.yaw) * 0.5,
@@ -1848,7 +1882,7 @@ function updateBoss(
     actor.stateT += dt;
     actor.yaw = Math.atan2(player.x - actor.x, player.z - actor.z);
     if (actor.pattern === 'slam') {
-      const tell = TUNE.boss.slamTell * fast;
+      const tell = teleSeconds(TUNE.boss.slamTell) * fast;
       actor.ring.visible = true;
       actor.ringFill.value = Math.min(1, actor.stateT / tell);
       const radius = actor.phase2 ? TUNE.boss.slamRadius + 0.35 : TUNE.boss.slamRadius;
@@ -1863,7 +1897,7 @@ function updateBoss(
         }
       }
     } else if (actor.pattern === 'charge') {
-      const tell = TUNE.boss.chargeTell * fast;
+      const tell = teleSeconds(TUNE.boss.chargeTell) * fast;
       actor.lane.visible = true;
       const grow = Math.max(0.08, Math.min(1, actor.stateT / tell));
       actor.lane.scale.set(1, 1, grow);
@@ -1877,7 +1911,7 @@ function updateBoss(
       }
     } else {
       // Phase 2 Spore Volley (3 deflectable orbs)
-      const tell = TUNE.boss.volleyTell * fast;
+      const tell = teleSeconds(TUNE.boss.volleyTell) * fast;
       actor.ring.visible = true;
       actor.ringFill.value = Math.min(1, actor.stateT / tell);
       actor.ring.scale.setScalar(1.9);
@@ -1969,8 +2003,14 @@ function strike(
     hooks.sparks(player.x, 0.6, player.z, 5, '#b6eeff');
     return false;
   }
-  const landed = hurtPlayer(player, damage, dx / len, dz / len, false, iFrameMul);
-  if (landed) hooks.sparks(player.x, 0.7, player.z, 8, '#ff7d6b');
+  if (player.state === 'dead' || player.iframes > 0) return false;
+  const scaled = scaledPlayerDamage(damage);
+  if (scaled <= 0) return false;
+  const landed = hurtPlayer(player, scaled, dx / len, dz / len, false, iFrameMul);
+  if (landed) {
+    hooks.onPlayerDamage?.(scaled);
+    hooks.sparks(player.x, 0.7, player.z, 8, '#ff7d6b');
+  }
   return landed;
 }
 
@@ -2053,7 +2093,7 @@ function poseActor(actor: Actor): void {
     actor.body.scale.setScalar(actor.state === 'telegraph' ? 1.06 : 1);
   } else if (actor.kind === 'lurker') {
     const buried = actor.state === 'idle' || actor.state === 'chase';
-    const rise = buried ? 0.16 : actor.state === 'telegraph' ? 0.42 + Math.min(1, actor.stateT / TUNE.lurker.telegraph) * 0.7 : 1.05;
+    const rise = buried ? 0.16 : actor.state === 'telegraph' ? 0.42 + Math.min(1, actor.stateT / teleSeconds(TUNE.lurker.telegraph)) * 0.7 : 1.05;
     actor.body.position.y = (rise - 0.55) * 0.85;
     actor.body.rotation.z = actor.state === 'stunned' ? Math.sin(actor.age * 18) * 0.35 : 0;
   } else {

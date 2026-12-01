@@ -96,6 +96,15 @@ const stagArrowGeometry = new THREE.ShapeGeometry(arrowShape);
 stagArrowGeometry.rotateX(Math.PI / 2);
 const states = new WeakMap<Actor, FoeData>();
 let nextNewFoeId = 100000;
+let currentTeleScale = 1;
+
+export function setTeleScale(scale: number): void {
+  currentTeleScale = Number.isFinite(scale) ? Math.min(4, Math.max(0.25, scale)) : 1;
+}
+
+function teleSeconds(base: number): number {
+  return base * currentTeleScale;
+}
 
 function tintHex(spec: FoeSpec): string {
   return `#${spec.tint.toString(16).padStart(6, '0')}`;
@@ -409,11 +418,11 @@ function updateThornling(actor: Actor, dt: number, ctx: NewFoeContext): boolean 
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    const progress = Math.min(1, actor.stateT / THORNLING_SPEC.teleSeconds);
+    const progress = Math.min(1, actor.stateT / teleSeconds(THORNLING_SPEC.teleSeconds));
     actor.ring.visible = true;
     actor.ring.scale.setScalar(0.72 + progress * 0.25);
     actor.ringFill.value = progress;
-    if (actor.stateT >= THORNLING_SPEC.teleSeconds) {
+    if (actor.stateT >= teleSeconds(THORNLING_SPEC.teleSeconds)) {
       for (const spread of THORN_FAN) {
         const angle = actor.yaw + spread;
         ctx.spawnProjectile(ctx.scene, ctx.projectiles, {
@@ -478,11 +487,11 @@ function updateMole(actor: Actor, dt: number, ctx: NewFoeContext): boolean {
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    const progress = Math.min(1, actor.stateT / MOLE_SPEC.teleSeconds);
+    const progress = Math.min(1, actor.stateT / teleSeconds(MOLE_SPEC.teleSeconds));
     actor.ring.visible = true;
     actor.ring.scale.setScalar(0.2 + progress * 0.9);
     actor.ringFill.value = progress;
-    if (actor.stateT >= MOLE_SPEC.teleSeconds) {
+    if (actor.stateT >= teleSeconds(MOLE_SPEC.teleSeconds)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.struck = false;
@@ -535,13 +544,13 @@ function updateStag(actor: Actor, dt: number, ctx: NewFoeContext): boolean {
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    if (actor.stateT < STAG_SPEC.teleSeconds * 0.65) actor.yaw = Math.atan2(dx, dz);
-    const progress = Math.min(1, actor.stateT / STAG_SPEC.teleSeconds);
+    if (actor.stateT < teleSeconds(STAG_SPEC.teleSeconds) * 0.65) actor.yaw = Math.atan2(dx, dz);
+    const progress = Math.min(1, actor.stateT / teleSeconds(STAG_SPEC.teleSeconds));
     actor.lane.visible = true;
     actor.lane.position.set(actor.x, 0.07, actor.z);
     actor.lane.rotation.y = actor.yaw;
     actor.lane.scale.set(1, 1, Math.max(0.08, progress));
-    if (actor.stateT >= STAG_SPEC.teleSeconds) {
+    if (actor.stateT >= teleSeconds(STAG_SPEC.teleSeconds)) {
       actor.state = 'attack';
       actor.stateT = 0;
       actor.struck = false;
@@ -600,11 +609,11 @@ function updateGlowcap(actor: Actor, dt: number, ctx: NewFoeContext): boolean {
   }
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
-    const progress = Math.min(1, actor.stateT / GLOWCAP_SPEC.teleSeconds);
+    const progress = Math.min(1, actor.stateT / teleSeconds(GLOWCAP_SPEC.teleSeconds));
     actor.ring.visible = true;
     actor.ring.scale.setScalar(0.6 + progress * 3.4);
     actor.ringFill.value = progress;
-    if (actor.stateT >= GLOWCAP_SPEC.teleSeconds) {
+    if (actor.stateT >= teleSeconds(GLOWCAP_SPEC.teleSeconds)) {
       for (const target of ctx.actors) {
         if (!target.alive || target.id === actor.id) continue;
         if (Math.hypot(target.x - actor.x, target.z - actor.z) <= 4) shieldFoe(target);
@@ -639,7 +648,7 @@ export function animateNewFoe(actor: Actor, t: number): void {
   actor.body.rotation.set(0, 0, 0);
   actor.body.scale.set(1, 1, 1);
   if (actor.kind === 'thornling') {
-    const swell = actor.state === 'telegraph' ? Math.min(1, actor.stateT / THORNLING_SPEC.teleSeconds) : 0;
+    const swell = actor.state === 'telegraph' ? Math.min(1, actor.stateT / teleSeconds(THORNLING_SPEC.teleSeconds)) : 0;
     actor.body.scale.set(1 + swell * 0.18, 1 + swell * 0.28, 1 + swell * 0.18);
     actor.body.position.y = Math.sin(t * 2.6) * 0.025;
     if (data.visual) {
@@ -663,7 +672,7 @@ export function animateNewFoe(actor: Actor, t: number): void {
       data.visual.rotation.x = actor.state === 'telegraph' ? -0.55 + Math.sin(actor.stateT * 20) * 0.45 : actor.state === 'attack' ? 0.25 : 0;
     }
   } else if (actor.kind === 'glowcap') {
-    const charge = actor.state === 'telegraph' ? Math.min(1, actor.stateT / GLOWCAP_SPEC.teleSeconds) : 0;
+    const charge = actor.state === 'telegraph' ? Math.min(1, actor.stateT / teleSeconds(GLOWCAP_SPEC.teleSeconds)) : 0;
     const pulse = actor.state === 'recover' ? Math.max(0, 1 - actor.stateT / 0.25) : 0;
     actor.body.scale.setScalar(1 + charge * 0.15 + pulse * 0.22 + Math.sin(t * 2.4) * 0.025);
     if (data.visual) data.visual.rotation.y = t * 0.45;

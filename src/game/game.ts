@@ -34,11 +34,13 @@ import {
   spawnWisp,
   triggerChainLightning,
   updateEnemies,
+  setTeleScale as setEnemyTeleScale,
+  setFoeDamageScale,
   type Actor,
   type EnemyHooks,
   type Projectile,
 } from './enemies';
-import { spawnGlowcap, spawnMole, spawnStag, spawnThornling } from './foes2';
+import { spawnGlowcap, spawnMole, spawnStag, spawnThornling, setTeleScale as setNewFoeTeleScale } from './foes2';
 import { createPlayer, resetPlayer, updatePlayer } from './player';
 import {
   computeRank,
@@ -71,6 +73,42 @@ import { applyMoodToWorld, applyShortcuts, buildWorld, createRng, resetWorld, ty
 import { ZONES, zoneAt, type Ability } from './zones';
 import { gridFromWalls, nextWaypoint, zoneRoute, type NavGrid } from './nav';
 import { currentStep, QUESTS, validateQuests, type QuestStep } from './quests';
+import { AREA_CARDS, BARKS, BarkScheduler, SCRIPTS, SPEAKERS, type Line } from './story';
+import { DialoguePanel, showAreaCard, showBark } from './dialogue';
+import { completion, LORE, type CodexState } from './codex';
+import { JournalPanel, showPickup } from './journal';
+import { difficulty, foeBudget, INTENSITY, ngPlus, REST_AREAS, restDuration } from './pacing';
+import {
+  ACHIEVEMENTS,
+  AREA_TOTAL,
+  emptyStats,
+  evaluate,
+  LORE_TOTAL,
+  SECRET_TOTAL,
+  statsRows,
+  type RunStats,
+} from './achievements';
+import {
+  showAchievementsList,
+  showAchievementToast,
+  showCredits,
+  showEnding,
+  showIntro,
+  showStats,
+  type Screen,
+} from './endscreens';
+import {
+  addAchievements,
+  addArea,
+  addKill,
+  addLore,
+  parseSave,
+  questBeats,
+  SAVE_KEY,
+  serialize,
+  type CodexSave,
+} from './storyflow';
+import { BESTIARY } from './bestiary';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -81,6 +119,7 @@ function audioVolume(value: number | undefined): number {
 
 const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow']);
 const QUEST_NAV_CELL = 1;
+const QUEST_IDS = QUESTS.map((quest) => quest.id);
 const QUEST_ENTRANCES: Record<string, { x: number; z: number }> = {
   'court>fen': { x: 0, z: 14.9 },
   'fen>court': { x: 0, z: 17 },
@@ -185,6 +224,14 @@ function zoneNameAt(x: number, z: number): string {
   return 'Sunlit Courtyard';
 }
 
+function readCodexSave(): CodexSave {
+  try {
+    return parseSave(window.localStorage.getItem(SAVE_KEY));
+  } catch {
+    return parseSave(null);
+  }
+}
+
 export function createPilot(
   renderer: THREE.WebGPURenderer,
   input: Input,
@@ -193,6 +240,8 @@ export function createPilot(
   isWebGPU: boolean,
 ): Pilot {
   const store = new ProgressionStore();
+  let codexSave = readCodexSave();
+  let runMods = ngPlus(difficulty(codexSave.difficulty), codexSave.cycle);
   const questErrors = validateQuests(ZONES);
   if (questErrors.length > 0) throw new Error(questErrors.join(' '));
   const audioSettings = store.data.settings as AudioSettings;
@@ -217,6 +266,39 @@ export function createPilot(
   const sparks = new Sparks(scene, 56);
   const feel = new Feel();
   const audio = new AudioBus();
+  const dialogue = new DialoguePanel({
+    speed: codexSave.textSpeed,
+    onSound: (kind) => {
+      if (kind === 'open') audio.page();
+    },
+  });
+  const barks = new BarkScheduler(6);
+  const journal = new JournalPanel({
+    onClose: () => audio.setPaused(mode === 'pause'),
+  });
+  const dialogueQueue: (readonly Line[])[] = [];
+  const newAchievements: string[] = [];
+  const savedStats = store.data.stats;
+  let runStats: RunStats = {
+    ...emptyStats(),
+    ...savedStats,
+    killsByKind: { ...(savedStats?.killsByKind ?? {}) },
+    difficulty: codexSave.difficulty,
+    cycle: codexSave.cycle,
+    lore: codexSave.lore.length,
+    areas: codexSave.areas.length,
+    secrets: Math.min(SECRET_TOTAL, store.data.secrets.length),
+  };
+  let activeScreen: Screen | null = null;
+  let endingQueued = false;
+  let endingRunning = false;
+  let flowEpoch = 0;
+  let victoryRecorded = false;
+  let initialQuestAnnounced = false;
+  let finalBossStarted = false;
+  let calmLeft = 0;
+  let statsSaveLeft = 5;
+  let healFraction = 0;
   const combatInput: CombatInput = { awakeFoes: 0, bossActive: false, nearestFoe: Infinity, playerHpFrac: 1 };
   let audioZone = '';
   let bossFightHeard = false;
@@ -267,10 +349,335 @@ export function createPilot(
   let questNavSignature = '';
   let questWaypoint: { x: number; z: number } | null = null;
   const questProjection = new THREE.Vector3();
+  const storyProjection = new THREE.Vector3();
+  const actorBaseHp = new WeakMap<Actor, number>();
+  const actorScaledHp = new WeakMap<Actor, number>();
+  const pacingActors = new Set<Actor>();
+  const pacingZones = new WeakMap<Actor, string>();
   const questArrowPoint = { x: 0, y: 0, angle: 0, distance: 0 };
 
   function motionScale(): number {
     return store.data.settings.reducedMotion ? 0.15 : 1;
+  }
+
+  function saveCodex(): void {
+    try {
+      window.localStorage.setItem(SAVE_KEY, serialize(codexSave));
+    } catch {
+      return;
+    }
+  }
+
+  function syncRunStats(): void {
+    runStats.difficulty = codexSave.difficulty;
+    runStats.cycle = codexSave.cycle;
+    runStats.lore = Math.min(LORE_TOTAL, codexSave.lore.length);
+    runStats.areas = Math.min(AREA_TOTAL, codexSave.areas.length);
+    runStats.secrets = Math.min(SECRET_TOTAL, store.data.secrets.length);
+    runStats.maxCombo = Math.max(runStats.maxCombo, maxCombo);
+  }
+
+  function persistStats(): void {
+    syncRunStats();
+    store.data.stats = { ...runStats, killsByKind: { ...runStats.killsByKind } };
+    store.save();
+  }
+
+  function codexState(): CodexState {
+    return {
+      lore: codexSave.lore,
+      kills: codexSave.kills,
+      areas: codexSave.areas,
+      secrets: store.data.secrets,
+      upgrades: unlockedAbilities(),
+    };
+  }
+
+  function journalTotals(): { areas: number; secrets: number; upgrades: number } {
+    return { areas: AREA_TOTAL, secrets: SECRET_TOTAL, upgrades: 4 };
+  }
+
+  function evaluateAchievements(): void {
+    syncRunStats();
+    const earned = evaluate(runStats, codexSave.achievements);
+    if (earned.length === 0) return;
+    for (const id of earned) {
+      const achievement = ACHIEVEMENTS.find((entry) => entry.id === id);
+      if (achievement) showAchievementToast(achievement);
+      if (!newAchievements.includes(id)) newAchievements.push(id);
+    }
+    codexSave = addAchievements(codexSave, earned);
+    saveCodex();
+    persistStats();
+  }
+
+  function playLines(lines: readonly Line[], onDone?: () => void): void {
+    audio.setPaused(true);
+    dialogue.play(lines, () => {
+      audio.setPaused(mode === 'pause' || journal.isOpen());
+      onDone?.();
+    });
+  }
+
+  function queueScript(key: string): void {
+    const lines = SCRIPTS[key];
+    if (lines) dialogueQueue.push(lines);
+  }
+
+  function presentScreen(screen: Screen): void {
+    activeScreen = screen;
+    void screen.done.then(() => {
+      if (activeScreen === screen) activeScreen = null;
+    });
+  }
+
+  function pumpDialogue(): void {
+    if (activeScreen || dialogue.isOpen() || journal.isOpen()) return;
+    const next = dialogueQueue.shift();
+    if (next) {
+      playLines(next);
+      return;
+    }
+    if (endingQueued && !endingRunning) {
+      endingQueued = false;
+      void runEnding();
+    }
+  }
+
+  function openJournal(): void {
+    if (activeScreen || dialogue.isOpen()) return;
+    if (journal.isOpen()) {
+      journal.close();
+      return;
+    }
+    if (mode !== 'play' && mode !== 'title') return;
+    syncRunStats();
+    const names: Record<string, string> = {};
+    for (const entry of BESTIARY) names[entry.kind] = entry.name;
+    journal.open({ state: codexState(), totals: journalTotals(), stats: statsRows(runStats), names });
+    audio.setPaused(true);
+  }
+
+  function openAchievements(): void {
+    if (activeScreen || mode !== 'title') return;
+    presentScreen(showAchievementsList(codexSave.achievements));
+  }
+
+  function scaleActor(actor: Actor): void {
+    if (actor.elite === undefined) actor.elite = actor.kind !== 'boss' && runMods.remix && runRng() < runMods.eliteChance;
+    const base = actorBaseHp.get(actor) ?? actor.maxHp;
+    const previous = actorScaledHp.get(actor);
+    const maximum = Math.max(1, Math.round(base * runMods.foeHp * (actor.elite ? 1.5 : 1)));
+    actorBaseHp.set(actor, base);
+    actor.maxHp = maximum;
+    actor.hp = previous === undefined ? maximum : Math.max(0, Math.min(maximum, actor.hp * (maximum / Math.max(1, previous))));
+    actorScaledHp.set(actor, maximum);
+  }
+
+  function syncPacingExtras(): void {
+    const counts = new Map<string, number>();
+    for (const actor of pacingActors) {
+      if (!actor.alive) {
+        pacingActors.delete(actor);
+        continue;
+      }
+      const zone = pacingZones.get(actor) ?? 'wild';
+      counts.set(zone, (counts.get(zone) ?? 0) + 1);
+    }
+    for (const zone of ZONES) {
+      const desired = REST_AREAS.includes(zone.id)
+        ? 0
+        : Math.max(0, foeBudget(zone.id, codexSave.difficulty, codexSave.cycle) - foeBudget(zone.id, 'normal', 0));
+      let count = counts.get(zone.id) ?? 0;
+      if (count > desired) {
+        for (const actor of pacingActors) {
+          if (count <= desired) break;
+          if (pacingZones.get(actor) !== zone.id) continue;
+          removeActor(actor, scene, selected);
+          pacingActors.delete(actor);
+          const index = actors.indexOf(actor);
+          if (index >= 0) actors.splice(index, 1);
+          count--;
+        }
+      }
+      const anchors = world.enemySpawns.filter((spot) => zoneAt(spot.x, spot.z) === zone.id);
+      while (count < desired) {
+        const index = count;
+        const fallback = { x: (zone.rect.minX + zone.rect.maxX) * 0.5, z: (zone.rect.minZ + zone.rect.maxZ) * 0.5 };
+        const anchor = anchors[index % Math.max(1, anchors.length)] ?? fallback;
+        const angle = index * 2.39996 + zone.id.length;
+        const radius = 1.1 + (index % 3) * 0.35;
+        const x = Math.min(zone.rect.maxX - 0.7, Math.max(zone.rect.minX + 0.7, anchor.x + Math.cos(angle) * radius));
+        const z = Math.min(zone.rect.maxZ - 0.7, Math.max(zone.rect.minZ + 0.7, anchor.z + Math.sin(angle) * radius));
+        const actor = spawnSlime(scene, selected, x, z, 0, atmo);
+        pacingActors.add(actor);
+        pacingZones.set(actor, zone.id);
+        actors.push(actor);
+        scaleActor(actor);
+        count++;
+      }
+    }
+  }
+
+  function applyDifficulty(): void {
+    runMods = ngPlus(difficulty(codexSave.difficulty), codexSave.cycle);
+    setEnemyTeleScale(runMods.teleScale);
+    setNewFoeTeleScale(runMods.teleScale);
+    setFoeDamageScale(runMods.foeDamage);
+    for (const actor of actors) scaleActor(actor);
+    syncPacingExtras();
+    hud.syncCodex(codexSave.difficulty, codexSave.textSpeed, codexSave.cycle);
+  }
+
+  function setDifficulty(id: CodexSave['difficulty']): void {
+    codexSave = { ...codexSave, difficulty: id };
+    saveCodex();
+    applyDifficulty();
+    persistStats();
+  }
+
+  function setTextSpeed(speed: CodexSave['textSpeed']): void {
+    codexSave = { ...codexSave, textSpeed: speed };
+    dialogue.setSpeed(speed);
+    saveCodex();
+    hud.syncCodex(codexSave.difficulty, codexSave.textSpeed, codexSave.cycle);
+  }
+
+  function healPlayer(amount: number): number {
+    healFraction += Math.max(0, amount) * runMods.heal;
+    const whole = Math.floor(healFraction + 1e-9);
+    if (whole <= 0) return 0;
+    healFraction = Math.max(0, healFraction - whole);
+    const healed = Math.min(whole, Math.max(0, player.maxHp - player.hp));
+    player.hp += healed;
+    return healed;
+  }
+
+  function syncLoreVisibility(): void {
+    for (const marker of world.lorePages) {
+      if (marker.taken || !codexSave.lore.includes(marker.id)) continue;
+      marker.taken = true;
+      marker.mesh.removeFromParent();
+      const index = selected.indexOf(marker.mesh);
+      if (index >= 0) selected.splice(index, 1);
+    }
+  }
+
+  function updateLore(): void {
+    for (const marker of world.lorePages) {
+      if (marker.taken || Math.hypot(player.x - marker.x, player.z - marker.z) >= 1.1) continue;
+      marker.taken = true;
+      marker.mesh.removeFromParent();
+      const selectedIndex = selected.indexOf(marker.mesh);
+      if (selectedIndex >= 0) selected.splice(selectedIndex, 1);
+      codexSave = addLore(codexSave, marker.id);
+      saveCodex();
+      const page = LORE.find((entry) => entry.id === marker.id);
+      showPickup(page?.title ?? marker.id);
+      audio.page();
+      audio.stinger('secret');
+      evaluateAchievements();
+      persistStats();
+      break;
+    }
+  }
+
+  function updateAreaCard(): void {
+    const id = zoneAt(player.x, player.z);
+    if (id === 'wild' || codexSave.areas.includes(id)) return;
+    const card = AREA_CARDS[id];
+    if (!card) return;
+    showAreaCard(card.title, card.subtitle);
+    codexSave = addArea(codexSave, id);
+    saveCodex();
+    evaluateAchievements();
+    persistStats();
+  }
+
+  function updateStoryNpcs(): void {
+    const area = zoneAt(player.x, player.z);
+    for (const npc of world.storyNpcs) {
+      if (npc.area !== area) {
+        npc.near = false;
+        continue;
+      }
+      const distance = Math.hypot(player.x - npc.x, player.z - npc.z);
+      if (distance > 4.8) npc.near = false;
+      if (distance > 4 || npc.near) continue;
+      npc.near = true;
+      const line = barks.pick(npc.speaker, runStats.time);
+      if (!line) continue;
+      storyProjection.set(npc.x, 1.55, npc.z).project(rig.camera);
+      showBark(
+        line,
+        SPEAKERS[npc.speaker]?.name ?? npc.speaker,
+        (storyProjection.x * 0.5 + 0.5) * window.innerWidth,
+        (-storyProjection.y * 0.5 + 0.5) * window.innerHeight,
+      );
+    }
+  }
+
+  function tryStoryTalk(): boolean {
+    for (const npc of world.storyNpcs) {
+      if (Math.hypot(player.x - npc.x, player.z - npc.z) >= 1.65) continue;
+      const lines = (BARKS[npc.speaker] ?? []).map((text): Line => ({ speaker: npc.speaker, text, mood: 'calm' }));
+      if (lines.length === 0) return false;
+      playLines(lines, () => barks.quiet(npc.speaker));
+      return true;
+    }
+    return false;
+  }
+
+  function startNewGamePlus(): void {
+    codexSave = { ...codexSave, cycle: codexSave.cycle + 1 };
+    saveCodex();
+    store.resetProgress();
+    store.data.settings = audioSettings;
+    store.save();
+    modifier = store.data.lastModifier;
+    explored.clear();
+    runStats = { ...emptyStats(), difficulty: codexSave.difficulty, cycle: codexSave.cycle, lore: codexSave.lore.length, areas: codexSave.areas.length };
+    finalBossStarted = false;
+    applyDifficulty();
+    restart(true);
+    for (const beat of questBeats(-1, 0, QUEST_IDS)) queueScript(beat);
+  }
+
+  async function runEnding(): Promise<void> {
+    if (endingRunning) return;
+    endingRunning = true;
+    const epoch = flowEpoch;
+    mode = 'recap';
+    audio.setPaused(false);
+    const ending = showEnding(SCRIPTS.ending.map((line) => line.text));
+    activeScreen = ending;
+    await ending.done;
+    if (epoch !== flowEpoch) return;
+    if (activeScreen === ending) activeScreen = null;
+    const credits = showCredits();
+    activeScreen = credits;
+    await credits.done;
+    if (epoch !== flowEpoch) return;
+    if (activeScreen === credits) activeScreen = null;
+    syncRunStats();
+    runStats.bossDown = true;
+    evaluateAchievements();
+    const clearTime = Math.max(0.001, runStats.time);
+    codexSave = {
+      ...codexSave,
+      bestTime: codexSave.bestTime === null ? clearTime : Math.min(codexSave.bestTime, clearTime),
+      finished: codexSave.finished + 1,
+    };
+    saveCodex();
+    persistStats();
+    const r = showStats(runStats, { completion: completion(codexState(), journalTotals()), newAchievements });
+    activeScreen = r;
+    const choice = await r.choice;
+    if (epoch !== flowEpoch) return;
+    if (activeScreen === r) activeScreen = null;
+    endingRunning = false;
+    if (choice === 'ngplus') startNewGamePlus();
+    else abandonToTitle();
   }
 
   function wantsTouch(modeSetting: TouchMode): boolean {
@@ -337,7 +744,10 @@ export function createPilot(
   function addScore(basePoints: number, bumpCombo = true): void {
     if (bumpCombo) {
       combo = Math.min(8, combo + 1);
-      if (combo > maxCombo) maxCombo = combo;
+      if (combo > maxCombo) {
+        maxCombo = combo;
+        runStats.maxCombo = Math.max(runStats.maxCombo, maxCombo);
+      }
       comboTimer = TUNE.comboDecaySec;
     }
     const mult = Math.max(1, combo) * (build.has('compass') ? 1.5 : 1) * scoreMul();
@@ -395,6 +805,7 @@ export function createPilot(
   }
 
   function syncQuestProgress(announce: boolean): void {
+    const previous = store.data.questStep;
     const completed: { step: QuestStep; next: QuestStep | null }[] = [];
     let step = currentStep(store.data.questStep);
     while (step && questSatisfied(step)) {
@@ -410,6 +821,10 @@ export function createPilot(
     audio.stinger(completed.some((entry) => entry.step.grants) ? 'ability' : 'clear');
     for (const entry of completed) {
       hud.questToast(`Complete: ${entry.step.title}`, entry.next ? `Next: ${entry.next.title}` : 'The garden quest chain is complete.');
+    }
+    for (const beat of questBeats(previous, store.data.questStep, QUEST_IDS)) {
+      if (beat === 'ending') endingQueued = true;
+      else queueScript(beat);
     }
   }
 
@@ -445,9 +860,15 @@ export function createPilot(
   }
 
   function finishRun(victory: boolean): void {
+    if (victory && victoryRecorded) return;
     if (victory) {
+      victoryRecorded = true;
       won = true;
       questEvent('boss');
+      if (store.data.questStep >= QUESTS.length) endingQueued = true;
+    } else {
+      runStats.deaths += 1;
+      persistStats();
     }
     mode = 'recap';
     const bonusShards = victory ? 18 : 4;
@@ -466,6 +887,11 @@ export function createPilot(
       motesFound,
       questCleared: questDone,
     });
+    if (victory) {
+      mode = store.data.questStep >= QUESTS.length ? 'recap' : 'play';
+      persistStats();
+      return;
+    }
     const paceNote =
       modifier === 'rush'
         ? runTime <= RUSH_PACE_SEC
@@ -523,6 +949,16 @@ export function createPilot(
     },
     onDie: (actor) => {
       killsCount++;
+      pacingActors.delete(actor);
+      runStats.kills += 1;
+      runStats.killsByKind[actor.kind] = (runStats.killsByKind[actor.kind] ?? 0) + 1;
+      codexSave = addKill(codexSave, actor.kind);
+      saveCodex();
+      if (actor.kind === 'boss') runStats.bossDown = true;
+      const intensity = INTENSITY[zoneAt(actor.x, actor.z)] ?? 0;
+      if (intensity >= 0.7) calmLeft = Math.max(calmLeft, restDuration(intensity));
+      evaluateAchievements();
+      persistStats();
       const foeScore: Record<string, number> = {
         boss: 400,
         keeper: 280,
@@ -555,14 +991,22 @@ export function createPilot(
         questEvent('glide');
       }
       if (build.has('thornbloom') && player.hp < player.maxHp && runRng() < 0.28) {
-        player.hp = Math.min(player.maxHp, player.hp + 1);
+        healPlayer(1);
         audio.heal();
         sparks.burst(player.x, 0.6, player.z, 8, '#ff94b8');
       }
     },
     onBossHit: () => {},
+    onPlayerDamage: (amount) => {
+      damageTaken += amount;
+      runStats.damageTaken += amount;
+      if (finalBossStarted && actors.some((actor) => actor.kind === 'boss' && actor.alive)) runStats.perfectBoss = false;
+      persistStats();
+    },
     onRoar: (bx, bz) => {
       if (!world.bossAnnounced) {
+        finalBossStarted = true;
+        runStats.perfectBoss = true;
         world.bossAnnounced = true;
         audio.roar();
         triggerFocusPull(rig, bx, bz, 1.25, 0.75);
@@ -692,13 +1136,17 @@ export function createPilot(
       store.save();
       applySettings();
     },
+    onDifficultyChange: (id) => setDifficulty(id),
+    onTextSpeedChange: (speed) => setTextSpeed(speed),
+    onJournal: () => openJournal(),
+    onAchievements: () => openAchievements(),
     onCharmPick: (id) => {
       if (mode !== 'charm') return;
       const syn = build.add(id);
       store.noteCharm(id);
       if (id === 'thornbloom') {
         player.maxHp += 2;
-        player.hp = Math.min(player.maxHp, player.hp + 2);
+        healPlayer(2);
         audio.heal();
       } else {
         audio.charm();
@@ -786,6 +1234,7 @@ export function createPilot(
 
   function spawnInitial(): void {
     for (const spot of world.enemySpawns) {
+      if (REST_AREAS.includes(zoneAt(spot.x, spot.z))) continue;
       if (spot.kind === 'slime') actors.push(spawnSlime(scene, selected, spot.x, spot.z, 0, atmo));
       else if (spot.kind === 'beetle') actors.push(spawnBeetle(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'lurker') actors.push(spawnLurker(scene, selected, spot.x, spot.z, atmo));
@@ -805,7 +1254,15 @@ export function createPilot(
       actors.push(spawnLurker(scene, selected, 1.7, 23.48, atmo));
       actors.push(spawnMoth(scene, selected, -2.2, 18.6, atmo));
     }
+    syncPacingExtras();
     actors.push(spawnBoss(scene, selected, world.bossSpawn.x, world.bossSpawn.z, atmo));
+    for (let index = actors.length - 1; index >= 0; index--) {
+      const actor = actors[index];
+      if (!REST_AREAS.includes(zoneAt(actor.x, actor.z))) continue;
+      removeActor(actor, scene, selected);
+      actors.splice(index, 1);
+    }
+    for (const actor of actors) scaleActor(actor);
   }
 
   function resume(): void {
@@ -822,6 +1279,7 @@ export function createPilot(
     needsFresh = true;
     hud.clearOverlays();
     hud.showTitle(true, store);
+    hud.syncCodex(codexSave.difficulty, codexSave.textSpeed, codexSave.cycle);
   }
 
   function openPause(): void {
@@ -845,16 +1303,46 @@ export function createPilot(
     player.maxHp = startingMaxHp();
     player.hp = player.maxHp;
     syncAbilities();
+    syncLoreVisibility();
     hud.showTitle(false);
+    if (!initialQuestAnnounced) {
+      initialQuestAnnounced = true;
+      if (store.data.questStep === 0) {
+        for (const beat of questBeats(-1, 0, QUEST_IDS)) queueScript(beat);
+      }
+    }
+    if (!codexSave.seenIntro) {
+      const intro = showIntro(SCRIPTS.intro.map((line) => line.text));
+      activeScreen = intro;
+      void intro.done.then(() => {
+        codexSave = { ...codexSave, seenIntro: true };
+        saveCodex();
+        if (activeScreen === intro) activeScreen = null;
+      });
+    }
     const modName = MODIFIERS.find((m) => m.id === modifier)?.name ?? 'Standard';
     hud.say(`${mood.name} · ${modName}. South arch leads to the fen.`, 3.2);
   }
 
   function restart(newSeed = true): void {
+    flowEpoch++;
+    const interrupted = activeScreen;
+    activeScreen = null;
+    interrupted?.dispose();
     audio.unlock();
     audio.setPaused(false);
     bossFightHeard = false;
     keeperFightHeard = false;
+    victoryRecorded = false;
+    endingQueued = false;
+    endingRunning = false;
+    finalBossStarted = false;
+    calmLeft = 0;
+    dialogueQueue.length = 0;
+    if (dialogue.isOpen()) dialogue.skip();
+    newAchievements.length = 0;
+    runStats.bossDown = false;
+    runStats.perfectBoss = false;
     if (newSeed) {
       seed = Math.floor(1000 + Math.random() * 8999);
       applyMood(moodForSeed(seed).id, false);
@@ -862,8 +1350,10 @@ export function createPilot(
     runRng = createRng(seed);
     for (const actor of actors) removeActor(actor, scene, selected);
     actors.length = 0;
+    pacingActors.clear();
     clearProjectiles(scene, projectiles);
     resetWorld(world);
+    syncLoreVisibility();
     applyShortcuts(world, shortcutFlags());
     build.reset();
     resetPlayer(player, world.spawn.x, world.spawn.z, startingMaxHp());
@@ -902,6 +1392,8 @@ export function createPilot(
     hud.showTitle(false);
     hud.setBuild(build, charmById);
     mode = 'play';
+    persistStats();
+    hud.syncCodex(codexSave.difficulty, codexSave.textSpeed, codexSave.cycle);
     hud.say(`Seed #${seed} · ${mood.name}`, 2.4);
   }
 
@@ -947,11 +1439,11 @@ export function createPilot(
     const near = (x: number, z: number, r: number) => Math.hypot(player.x - x, player.z - z) < r;
     for (const shrine of world.shrines) {
       if (!near(shrine.x, shrine.z, 1.35)) continue;
-      player.hp = player.maxHp;
+      const healed = healPlayer(player.maxHp);
       lightShrine(shrine.id);
       audio.heal();
       sparks.burst(shrine.x, 0.9, shrine.z, 10, '#fff1c4');
-      hud.say(`${shrine.name} remembers you. Hearts restored.`, 2.2);
+      hud.say(healed > 0 ? `${shrine.name} remembers you. ${healed} hearts restored.` : `${shrine.name} gathers its light.`, 2.2);
       return true;
     }
     if (near(SOIL_GATE.x, SOIL_GATE.z, 1.35) && !store.data.burrowUnlocked) {
@@ -998,6 +1490,7 @@ export function createPilot(
       hud.say('The wind lays a bridge across the gale span.', 2.8);
       return true;
     }
+    if (tryStoryTalk()) return true;
     return false;
   }
 
@@ -1269,6 +1762,12 @@ export function createPilot(
 
   function step(dt: number): void {
     runTime += dt;
+    runStats.time += dt;
+    statsSaveLeft -= dt;
+    if (statsSaveLeft <= 0) {
+      statsSaveLeft = 5;
+      persistStats();
+    }
     movedDist += player.moveSpeed * dt;
     if (combo > 0) {
       comboTimer -= dt;
@@ -1466,7 +1965,7 @@ export function createPilot(
               addShards(2);
               audio.shard();
               if (player.hp < player.maxHp && runRng() < 0.25) {
-                player.hp = Math.min(player.maxHp, player.hp + 1);
+                healPlayer(1);
                 audio.heal();
                 hud.say('Found a healing dewdrop!', 1.6);
               }
@@ -1498,7 +1997,14 @@ export function createPilot(
       mods.iFrameMul,
       stepped.swingActive,
     );
-    for (const extra of result.spawned) actors.push(extra);
+    for (const extra of result.spawned) {
+      if (REST_AREAS.includes(zoneAt(extra.x, extra.z))) {
+        removeActor(extra, scene, selected);
+        continue;
+      }
+      scaleActor(extra);
+      actors.push(extra);
+    }
 
     if (stepped.hits.length > 0) {
       const finisher = stepped.hits.some((h) => h.finisher);
@@ -1526,7 +2032,6 @@ export function createPilot(
           actor.state === 'attack' &&
           (actor.pattern === 'slam' || actor.pattern === 'charge'),
       );
-      damageTaken++;
       combo = 0;
       audio.hurt();
       if (bossBigHit) audio.duck();
@@ -1593,7 +2098,7 @@ export function createPilot(
 
       if (!world.blossom.taken && Math.hypot(player.x - world.blossom.x, player.z - world.blossom.z) < 0.88) {
         if (player.hp < player.maxHp) {
-          player.hp = Math.min(player.maxHp, player.hp + 2);
+          healPlayer(2);
           world.blossom.taken = true;
           world.blossom.mesh.visible = false;
           audio.heal();
@@ -1627,6 +2132,11 @@ export function createPilot(
           relic.taken = true;
           relic.mesh.visible = false;
           relicsFound++;
+          const secretId = `relic-${relic.id}`;
+          if (!store.data.secrets.includes(secretId)) store.data.secrets.push(secretId);
+          store.save();
+          evaluateAchievements();
+          persistStats();
           addScore(250);
           addShards(10);
           audio.relic();
@@ -1651,6 +2161,9 @@ export function createPilot(
         atmo.rippleTime.value = 0;
       }
 
+      updateLore();
+      updateAreaCard();
+      updateStoryNpcs();
       updateMetro(dt);
       if (updateFen()) return;
     }
@@ -1797,6 +2310,28 @@ export function createPilot(
     input.deadzone = store.data.settings.deadzone;
     input.padLayout = store.data.settings.padLayout;
     input.beginFrame(realDt);
+    dialogue.update(realDt);
+    pumpDialogue();
+    const screen = activeScreen;
+    if (screen) {
+      if (input.menuEdge || input.cancelEdge) screen.dispose();
+      else if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) screen.press();
+      if (input.navEdge && screen.move) screen.move(input.navEdge === 'left' || input.navEdge === 'up' ? -1 : 1);
+      input.endFrame();
+    } else if (dialogue.isOpen()) {
+      if (input.menuEdge || input.cancelEdge) dialogue.skip();
+      else if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) dialogue.press();
+      input.endFrame();
+    } else if (journal.isOpen()) {
+      if (input.menuEdge || input.cancelEdge || (input.journalEdge && input.device !== 'pad')) journal.close();
+      else if (input.device === 'pad' && input.navEdge) {
+        journal.nav(input.navEdge === 'left' ? -1 : input.navEdge === 'right' ? 1 : 0, input.navEdge === 'up' ? -1 : input.navEdge === 'down' ? 1 : 0);
+      }
+      input.endFrame();
+    } else if (input.journalEdge && (mode === 'play' || mode === 'title')) {
+      openJournal();
+      input.endFrame();
+    }
     if (input.attackEdge) feel.noteAttack();
     if (input.heavyEdge) feel.noteHeavy();
     if (input.dodgeEdge) feel.noteDodge();
@@ -1857,15 +2392,17 @@ export function createPilot(
     else if (mode === 'charm' && input.choiceEdge !== null) hud.pickOfferIndex(input.choiceEdge);
     else if (mode === 'play' && input.restartEdge) restart(true);
 
-    const simTime = mode === 'play' ? feel.consume(realDt) : 0;
+    const worldFrozen = dialogue.isOpen() || journal.isOpen() || activeScreen !== null;
+    const simTime = mode === 'play' && !worldFrozen ? feel.consume(realDt) : 0;
     acc += simTime;
     let steps = 0;
-    while (acc >= TUNE.step && steps < 5 && mode === 'play') {
+    while (acc >= TUNE.step && steps < 5 && mode === 'play' && !dialogue.isOpen() && !journal.isOpen() && !activeScreen) {
       step(TUNE.step);
       acc -= TUNE.step;
       steps++;
     }
 
+    calmLeft = Math.max(0, calmLeft - realDt);
     const nextAudioZone = zoneAt(player.x, player.z);
     if (nextAudioZone !== audioZone) {
       audioZone = nextAudioZone;
@@ -1899,7 +2436,7 @@ export function createPilot(
       keeperFightHeard = true;
       audio.stinger('boss');
     }
-    audio.setIntensity(combatLevel(combatInput));
+    audio.setIntensity(calmLeft > 0 ? 0 : combatLevel(combatInput));
     audio.tick(realDt);
 
     // GPU compute updates for interactive reactive grass & atmospheric weather particles
@@ -1972,7 +2509,7 @@ export function createPilot(
       pounce: !player.pounceEnabled ? 'hidden' : pounceReady ? 'ready' : 'cooling',
       pounceRatio: player.pounceCd,
     });
-    if (mode === 'play') coachTick();
+    if (mode === 'play' && !worldFrozen) coachTick();
     hud.setHint(input.device, input.padLayout);
     hud.paintMap(explored, player.x, player.z, store.data.shrinesLit);
     applyZoneLight();
@@ -2004,8 +2541,10 @@ export function createPilot(
     if (cache) cache.visible = false;
   }
   spawnInitial();
+  syncLoreVisibility();
   syncAbilities();
   syncQuestProgress(false);
+  applyDifficulty();
   hud.setContinue(store.data.lastShrine);
   applyQuality(initialQuality);
   applySettings();
@@ -2133,6 +2672,11 @@ function animateWorldProps(world: World, t: number, motion = 1): void {
   }
   for (const mote of world.motes) {
     if (!mote.taken) mote.mesh.position.y = Math.sin(t * 2.4 + mote.id) * 0.08 * bob;
+  }
+  for (const page of world.lorePages) {
+    if (page.taken) continue;
+    page.mesh.position.y = 0.08 + Math.sin(t * 1.8 + page.x) * 0.07 * bob;
+    page.mesh.rotation.y = Math.sin(t * 0.65 + page.z) * 0.3 * bob;
   }
   for (const brazier of world.braziers) {
     if (brazier.lit) {

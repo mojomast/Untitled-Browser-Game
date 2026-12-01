@@ -1,6 +1,7 @@
 import type { QualityTier } from '../render/pipeline';
 import type { CharmId, SynergyId } from './charms';
 import type { PadLayout } from './metro';
+import type { RunStats } from './achievements';
 import { clampStep, QUESTS } from './quests';
 
 export type BlessingId = 'vitality' | 'keen_blade' | 'swift_paws' | 'lucky_dew';
@@ -96,6 +97,7 @@ export interface SaveData {
   bridgeOpen: boolean;
   gloamOpen: boolean;
   questStep: number;
+  stats?: RunStats;
 }
 
 const STORAGE_KEY = 'little-fox-neon-v1';

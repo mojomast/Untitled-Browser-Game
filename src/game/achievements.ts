@@ -23,7 +23,7 @@ export type Achievement = {
   hidden?: boolean;
 };
 
-export const LORE_TOTAL = 12;
+export const LORE_TOTAL = 13;
 export const SECRET_TOTAL = 5;
 export const AREA_TOTAL = 11;
 export const SPEEDRUN_SECONDS = 30 * 60;

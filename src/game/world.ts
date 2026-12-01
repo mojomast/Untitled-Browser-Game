@@ -5,6 +5,8 @@ import { TUNE } from './tune';
 import { GALE_SWITCH, LAUNCH, SECRET_SOIL, SHRINES, SIGHT_DOOR, SOIL_GATE, TENDER } from './metro';
 import { ZONES } from './zones';
 import type { ZoneDef, ZoneRect } from './zones';
+import { LORE } from './codex';
+import { BARK_SPOTS } from './story';
 import { WING_GATES, WING_SETPIECES, WING_SPAWNS } from './expansion';
 import { kitFor, scatter } from './scatter';
 import { buildPropLayer } from '../render/propkit';
@@ -154,6 +156,23 @@ export interface EnemySpawn {
   z: number;
 }
 
+export interface LoreMarker {
+  id: string;
+  x: number;
+  z: number;
+  taken: boolean;
+  mesh: THREE.Group;
+}
+
+export interface StoryNpc {
+  speaker: string;
+  area: string;
+  x: number;
+  z: number;
+  near: boolean;
+  mesh: THREE.Group;
+}
+
 export interface World {
   walls: AABB[];
   blocks: Circle[];
@@ -191,6 +210,8 @@ export interface World {
   grass: GrassSystem;
   spawn: { x: number; z: number };
   enemySpawns: EnemySpawn[];
+  lorePages: LoreMarker[];
+  storyNpcs: StoryNpc[];
   bossSpawn: { x: number; z: number };
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
@@ -255,6 +276,66 @@ function addLantern(
   g.position.set(x, 0, z);
   scene.add(g);
   lanternGlows.push(lantern);
+}
+
+function buildStoryMarkers(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  atmo: AtmosphereUniforms,
+): { lorePages: LoreMarker[]; storyNpcs: StoryNpc[] } {
+  const paperGeometry = new THREE.BoxGeometry(0.42, 0.035, 0.56);
+  const sealGeometry = new THREE.OctahedronGeometry(0.075, 0);
+  const paperMaterial = pulseMaterial('#fff8dc', '#ffe29a', 0.85);
+  const sealMaterial = emissiveCrystalMaterial('#ffbd75', '#ff8c55', 1.6);
+  const lorePages = LORE.map((page) => {
+    const mesh = new THREE.Group();
+    const paper = new THREE.Mesh(paperGeometry, paperMaterial);
+    paper.position.y = 0.5;
+    paper.rotation.y = 0.25;
+    const seal = new THREE.Mesh(sealGeometry, sealMaterial);
+    seal.position.set(0, 0.54, 0.08);
+    mesh.add(paper, seal);
+    mesh.position.set(page.x, 0, page.z);
+    scene.add(mesh);
+    selected.push(mesh);
+    return { id: page.id, x: page.x, z: page.z, taken: false, mesh };
+  });
+
+  const bodyGeometry = new THREE.CapsuleGeometry(0.2, 0.48, 3, 6);
+  const headGeometry = new THREE.SphereGeometry(0.18, 8, 6);
+  const lampGeometry = new THREE.OctahedronGeometry(0.09, 0);
+  const skinMaterial = toonMaterial('#f0cfad', { rim: 0.25, atmo });
+  const lampMaterial = emissiveCrystalMaterial('#fff1c4', '#ffcf6a', 1.5);
+  const clothMaterials = new Map<string, THREE.MeshToonNodeMaterial>();
+  const positions: Record<string, { x: number; z: number }> = {
+    keeper: { x: 3.1, z: 10.0 },
+    captain: { x: 4.9, z: 17.5 },
+    tender: { x: -12.65, z: 20.35 },
+    orchard: { x: -29.5, z: 7.5 },
+    lamplighter: { x: 31.5, z: -12.5 },
+  };
+  const storyNpcs = BARK_SPOTS.map((spot) => {
+    const position = positions[spot.speaker] ?? { x: 0, z: 12 };
+    let cloth = clothMaterials.get(spot.speaker);
+    if (!cloth) {
+      const colors = ['#49765d', '#386b83', '#725486', '#a66b35', '#a87928'];
+      cloth = toonMaterial(colors[clothMaterials.size % colors.length], { rim: 0.3, atmo });
+      clothMaterials.set(spot.speaker, cloth);
+    }
+    const mesh = new THREE.Group();
+    const body = shade(new THREE.Mesh(bodyGeometry, cloth), false);
+    body.position.y = 0.52;
+    const head = shade(new THREE.Mesh(headGeometry, skinMaterial), false);
+    head.position.y = 1.08;
+    const lamp = new THREE.Mesh(lampGeometry, lampMaterial);
+    lamp.position.set(0.28, 0.72, 0.08);
+    mesh.add(body, head, lamp);
+    mesh.position.set(position.x, 0, position.z);
+    scene.add(mesh);
+    selected.push(mesh);
+    return { speaker: spot.speaker, area: spot.area, x: position.x, z: position.z, near: false, mesh };
+  });
+  return { lorePages, storyNpcs };
 }
 
 function windField(
@@ -1809,6 +1890,8 @@ export function buildWorld(
     enemySpawns,
   );
 
+  const storyMarkers = buildStoryMarkers(scene, selected, atmo);
+
   const world: World = {
     walls,
     blocks,
@@ -1861,6 +1944,8 @@ export function buildWorld(
     grass,
     spawn: { x: 0, z: 12.6 },
     enemySpawns,
+    lorePages: storyMarkers.lorePages,
+    storyNpcs: storyMarkers.storyNpcs,
     bossSpawn: { x: TUNE.boss.homeX, z: TUNE.boss.homeZ },
     sun,
     hemi,

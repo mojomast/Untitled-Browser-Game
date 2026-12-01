@@ -875,6 +875,7 @@
     </div>
 
     <div id="top-controls">
+      <button id="journal-btn" class="mini-btn" type="button" title="Open Hunter's Journal (B / D-pad Up)">Journal</button>
       <button id="mood-btn" class="mini-btn" type="button" title="Cycle Time-of-Day / Weather (M)">☀ Mood</button>
       <button id="quality-btn" class="mini-btn" type="button" title="Cycle Graphics Quality">High</button>
       <button id="settings-btn" class="mini-btn" type="button" title="Graphics & Accessibility (Esc)">⚙ Settings</button>
@@ -898,6 +899,23 @@
           <option value="dusk">Amber Dusk</option>
           <option value="moonlit">Moonlit Dew</option>
           <option value="sunshower">Sunshower Mist</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <label for="opt-difficulty">Difficulty</label>
+        <select id="opt-difficulty">
+          <option value="story" title="Gentle foes, generous healing, long tells to read every attack.">Story</option>
+          <option value="normal" title="The intended curve: fair tells and a steady rest-and-peak rhythm.">Normal</option>
+          <option value="hard" title="Tougher foes, faster (still readable) tells, and scarcer healing.">Hard</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <label for="opt-textspeed">Dialogue text speed</label>
+        <select id="opt-textspeed">
+          <option value="slow">Slow</option>
+          <option value="normal">Normal</option>
+          <option value="fast">Fast</option>
+          <option value="instant">Instant</option>
         </select>
       </div>
       <div class="set-row">
@@ -974,7 +992,7 @@
     </div>
 
     <div id="hint">
-      WASD move · Click/J light · H heavy · Space dodge · Right-click parry · Q pounce · Esc pause · M mood · R restart
+      WASD move · Click/J light · H heavy · Space dodge · Right-click parry · Q pounce · B journal · Esc pause · M mood · R restart
     </div>
     <div id="badge">Loading…</div>
 
@@ -987,10 +1005,13 @@
         </p>
         <div id="modifier-row" class="mod-row" role="group" aria-label="Run modifier"></div>
         <p class="fine" id="title-meta"></p>
+        <p class="fine" id="title-story-meta">Difficulty: Normal</p>
         <div id="title-blessings" class="blessing-list"></div>
         <div class="btn-row">
           <button id="start" class="primary" type="button">Step into the garden</button>
           <button id="continue" class="secondary" type="button" hidden>Continue at shrine</button>
+          <button id="title-journal" class="secondary" type="button">Journal</button>
+          <button id="title-achievements" class="secondary" type="button">Achievements</button>
           <button id="title-help" class="secondary" type="button">How to play</button>
         </div>
         <p class="fine" style="margin-top: 10px">Keyboard, mouse, gamepad, or touch · Enter to start</p>
@@ -1041,6 +1062,7 @@
             <tr><td>Foxfire Sight</td><td>Hold G</td><td>Hold Y (LB in Shield)</td><td>Hold Sight</td></tr>
             <tr><td>Glide</td><td>Z, on a launch stone</td><td>LT</td><td>Glide</td></tr>
             <tr><td>Map / pause</td><td>Tab / Esc</td><td>Back / Start</td><td>Map / Pause</td></tr>
+            <tr><td>Journal</td><td>B</td><td>D-pad Up</td><td>Journal button</td></tr>
             <tr><td>Objective</td><td>O compact, P re-ping</td><td>Hold L3 to re-ping</td><td>Map objective</td></tr>
             <tr><td>Menus</td><td>Arrows and Enter</td><td>Stick or d-pad, A confirm, B back</td><td>Tap</td></tr>
           </tbody>

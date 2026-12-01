@@ -16,6 +16,7 @@ import {
 import { hintLine, MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
 import type { NavDir } from '../input';
 import type { QuestStep } from './quests';
+import type { CodexSave } from './storyflow';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -25,6 +26,10 @@ export interface HudCallbacks {
   onSettingsChange: (patch: Partial<PlayerSettings>) => void;
   onSetMusicVolume: (v: number) => void;
   onSetSfxVolume: (v: number) => void;
+  onDifficultyChange: (id: CodexSave['difficulty']) => void;
+  onTextSpeedChange: (speed: CodexSave['textSpeed']) => void;
+  onJournal: () => void;
+  onAchievements: () => void;
   onCharmPick: (id: CharmId) => void;
   onBuyBlessing: (id: BlessingId) => void;
   onNewRun: () => void;
@@ -93,6 +98,9 @@ export class Hud {
   private sfxReadout: HTMLElement;
   private optMotion: HTMLInputElement;
   private optTouch: HTMLSelectElement;
+  private optDifficulty: HTMLSelectElement;
+  private optTextSpeed: HTMLSelectElement;
+  private titleStoryMeta: HTMLElement;
   private charmStrip: HTMLElement;
   private boss: HTMLElement;
   private bossFill: HTMLElement;
@@ -186,6 +194,9 @@ export class Hud {
     this.sfxReadout = must('#sfx-readout');
     this.optMotion = must('#opt-motion') as HTMLInputElement;
     this.optTouch = must('#opt-touch') as HTMLSelectElement;
+    this.optDifficulty = must('#opt-difficulty') as HTMLSelectElement;
+    this.optTextSpeed = must('#opt-textspeed') as HTMLSelectElement;
+    this.titleStoryMeta = must('#title-story-meta');
     this.charmStrip = must('#charm-strip');
     this.boss = must('#boss');
     this.bossFill = must('#boss-fill');
@@ -293,6 +304,15 @@ export class Hud {
     this.optTouch.addEventListener('change', () => {
       this.callbacks?.onSettingsChange({ touchControls: this.optTouch.value as TouchMode });
     });
+    this.optDifficulty.addEventListener('change', () => {
+      this.callbacks?.onDifficultyChange(this.optDifficulty.value as CodexSave['difficulty']);
+    });
+    this.optTextSpeed.addEventListener('change', () => {
+      this.callbacks?.onTextSpeedChange(this.optTextSpeed.value as CodexSave['textSpeed']);
+    });
+    must('#journal-btn').addEventListener('click', () => this.callbacks?.onJournal());
+    must('#title-journal').addEventListener('click', () => this.callbacks?.onJournal());
+    must('#title-achievements').addEventListener('click', () => this.callbacks?.onAchievements());
     this.optDeadzone.addEventListener('input', () => {
       const deadzone = Number(this.optDeadzone.value) / 100;
       this.deadReadout.textContent = `${this.optDeadzone.value}%`;
@@ -446,6 +466,13 @@ export class Hud {
     this.reducedMotion = settings.reducedMotion;
     document.body.classList.toggle('large-hud', settings.largeHud);
     document.body.classList.toggle('reduced-motion', settings.reducedMotion);
+  }
+
+  syncCodex(difficulty: CodexSave['difficulty'], textSpeed: CodexSave['textSpeed'], cycle: number): void {
+    this.optDifficulty.value = difficulty;
+    this.optTextSpeed.value = textSpeed;
+    const name = difficulty[0].toUpperCase() + difficulty.slice(1);
+    this.titleStoryMeta.textContent = `Difficulty: ${name}${cycle > 0 ? ` · NG+ ${cycle}` : ''}`;
   }
 
   toggleSettings(force?: boolean): void {
@@ -688,7 +715,8 @@ export class Hud {
 
   setHint(device: PromptDevice, layout: PadLayout): void {
     const questControls = device === 'pad' ? ' · hold L3 quest ping' : device === 'key' ? ' · O objective · P quest ping' : '';
-    const line = hintLine(device, layout) + questControls;
+    const journalControls = device === 'pad' ? ' · D-pad Up journal' : device === 'key' ? ' · B journal' : ' · Journal button';
+    const line = hintLine(device, layout) + questControls + journalControls;
     if (this.hint.textContent !== line) this.hint.textContent = line;
   }
 

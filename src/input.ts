@@ -75,6 +75,7 @@ export class Input {
   confirmEdge = false;
   cancelEdge = false;
   mapEdge = false;
+  journalEdge = false;
   interactEdge = false;
   questTrackerEdge = false;
   questPingHeld = false;
@@ -114,7 +115,7 @@ export class Input {
     });
     target.addEventListener('mousedown', (e) => {
       const el = e.target as HTMLElement | null;
-      if (el?.closest('#title, #end, #charm-modal, #settings-drawer, #pause, #help, #touch-ui, #top-controls, #map-screen, button, select, input, label')) return;
+      if (el?.closest('#title, #end, #charm-modal, #settings-drawer, #pause, #help, #touch-ui, #top-controls, #map-screen, .dialogue-panel, .journal-overlay, .lf-ends-screen, button, select, input, label')) return;
       this.device = 'key';
       if (e.button === 0) {
         this.mouseLeft = true;
@@ -269,6 +270,7 @@ export class Input {
     if (this.pressed.has('KeyZ')) this.glideEdge = true;
     if (this.pressed.has('KeyE')) this.interactEdge = true;
     if (this.pressed.has('Tab')) this.mapEdge = true;
+    if (this.pressed.has('KeyB')) this.journalEdge = true;
     if (this.pressed.has('KeyO')) this.questTrackerEdge = true;
     this.questPingHeld = this.isDown('KeyP');
     if (this.pressed.has('KeyR')) this.restartEdge = true;
@@ -359,6 +361,7 @@ export class Input {
         this.startEdge = true;
       }
       if (edge(8)) this.mapEdge = true;
+      if (edge(12)) this.journalEdge = true;
       if (btn(10)) this.questPingHeld = true;
       if (edge(14)) this.choiceEdge = 0;
       if (edge(12)) this.choiceEdge = 1;
@@ -406,6 +409,7 @@ export class Input {
     this.confirmEdge = false;
     this.cancelEdge = false;
     this.mapEdge = false;
+    this.journalEdge = false;
     this.interactEdge = false;
     this.questTrackerEdge = false;
     this.navEdge = null;
