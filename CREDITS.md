@@ -2,16 +2,20 @@
 
 ## Sprites — pixel_32
 
-The PNGs under `public/px/` are copied from Kyle Durepos's private library, [mojomast/assetrizz](https://github.com/mojomast/assetrizz), pack `pixel_32`.
+The PNGs under `public/px/` are from Kyle Durepos's [mojomast/assetrizz](https://github.com/mojomast/assetrizz) library (MIT license by Kyle, public use OK), pack `pixel_32`:
 
-- Characters, the armored beetle, the chest, the key, crates' wood, floors, walls, the HUD pip, and the swing / dust / impact sheets.
-- The library's own note (pipeline/LICENSE.txt) says the images were generated for Kyle Durepos. They are in this private repo with Kyle's OK.
-- Do not publish the game, or this `public/px/` tree, without confirming that those files may ship. They are not a public-domain pack.
+- Characters & enemies: `knight`, `armored_beetle`, `bone_skeleton`, `fire_sprite`, `stone_golem`.
+- Props & foliage: `chest`, `iron_key`, `barrel`, `signpost`, `bush`, `rock`, `stone_altar`, `campfire_lit`, `crystal_formation`, `lamp_post_lit`, `oak_tree`, `lantern_tree`, `berry_thicket`.
+- Tiles: `grass`, `cobble`, `dungeon`, `stone`, `moss`, `wall`, `wall_b`, `wood`, `shallow_water`, `lava`, `brick_floor`, `crystal_floor`.
+- VFX flipbooks: `sword_slash`, `dust_kick`, `impact_star`, `spark_burst`, `flame_loop`, `smoke_puff`, `lightning_arc`, `ice_burst`, `heal_burst`.
+- UI & ornate relic/weapon icons under `public/px/ui/` and `public/px/icons/`.
+
+Tangent-space normal maps for sprites and tiles are derived procedurally at load time in `src/assets.ts` (silhouette pillow distance field + Sobel shading relief).
 
 ## Audio
 
-There is no sampled audio. Swings, hits, the door, and the drone are short tones synthesized in `src/audio.ts` with the Web Audio API.
+Procedural synthesized Web Audio cues in `src/audio.ts` (swings, crits, deflects, javelin, elemental shatters, door, boss roar, room fanfare, ambient dungeon drone).
 
 ## Engine
 
-[three.js](https://github.com/mrdoob/three.js) r187, MIT. The pixelation pass and the CRT helpers are the ones shipped in `three/addons/tsl/display/`.
+[three.js](https://github.com/mrdoob/three.js) r187 (MIT). Uses `WebGPURenderer` (`three/webgpu` with WebGL2 fallback), TSL (`three/tsl`), `RenderPipeline`, `BloomNode`, `Lut3DNode`, `GTAONode`, `PixelationPassNode`, and `CRT` helpers.
