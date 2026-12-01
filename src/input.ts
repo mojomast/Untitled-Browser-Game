@@ -1,5 +1,10 @@
 /** Keyboard + mouse + HTML5 Gamepad API (twin-stick aiming & menu navigation). */
 
+import { actionGlyph, loadBinds, pulseRumble, radial, type Action, type Binds } from './pad';
+
+export type PadInject = { buttons: boolean[]; axes: number[] };
+export type CaptureEvent = { kind: 'key'; code: string } | { kind: 'pad'; index: number };
+
 export type Buttons = {
   attack: boolean;
   dodge: boolean;
@@ -19,7 +24,11 @@ export type Buttons = {
   menuLeft: boolean;
   menuRight: boolean;
   menuConfirm: boolean;
+  menuUp: boolean;
+  menuDown: boolean;
   riposte: boolean;
+  grapple: boolean;
+  map: boolean;
   pause: boolean;
   /** Gamepad Start, separate from Escape so the title screen can begin a run. */
   startBtn: boolean;
@@ -33,7 +42,15 @@ export class Input {
   private pressed = new Set<string>();
   private canvas: HTMLElement | null = null;
   private prevGpButtons: boolean[] = [];
-  private prevAxisDir = 0;
+  private prevAxisX = 0;
+  private prevAxisY = 0;
+  private binds: Binds = loadBinds();
+  private deadzone = 0.18;
+  private injected: PadInject | null = null;
+  private capture: ((event: CaptureEvent) => void) | null = null;
+  device: 'key' | 'pad' = 'key';
+  mappingStandard = true;
+  private livePad: Gamepad | null = null;
 
   mx = 0;
   my = 0;
@@ -63,6 +80,35 @@ export class Input {
     this.virt.wishZ = z;
   }
 
+  setBinds(binds: Binds): void {
+    this.binds = binds;
+  }
+
+  setDeadzone(value: number): void {
+    this.deadzone = Math.max(0.05, Math.min(0.45, value));
+  }
+
+  /** Headless checks feed a standard-layout pad here. A real pad wins when present. */
+  setInjected(pad: PadInject | null): void {
+    this.injected = pad;
+  }
+
+  armCapture(fn: ((event: CaptureEvent) => void) | null): void {
+    this.capture = fn;
+  }
+
+  promptLine(): string {
+    const g = (action: Action) => actionGlyph(action, this.device, this.mappingStandard, this.binds);
+    if (this.device === 'pad') {
+      return `Stick move · Right stick aim · ${g('attack')} attack · ${g('spin')} spin · ${g('dodge')} dodge · ${g('javelin')} javelin · ${g('riposte')} riposte · ${g('grapple')} grapple · ${g('map')} map · ${g('pause')} pause`;
+    }
+    return `WASD move · Mouse aim · ${g('attack')} attack · Right click / ${g('spin')} spin · ${g('dodge')} dodge · ${g('javelin')} javelin · ${g('riposte')} riposte · ${g('grapple')} grapple · ${g('map')} map · Esc pause`;
+  }
+
+  rumble(strong: number, weak: number, ms: number, enabled: boolean): void {
+    pulseRumble(this.livePad, strong, weak, ms, enabled);
+  }
+
   pulse(action: TouchAction): void {
     if (action === 'attack') this.virt.attack = true;
     else if (action === 'dodge') this.virt.dodge = true;
@@ -77,9 +123,18 @@ export class Input {
     window.addEventListener('keydown', (e) => {
       // Allow typing in the seed input field without hijacking keys
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (this.capture && e.code !== 'Escape') {
+        e.preventDefault();
+        const fn = this.capture;
+        this.capture = null;
+        fn({ kind: 'key', code: e.code });
+        return;
+      }
+      if (e.code === 'Escape' && this.capture) this.capture = null;
       if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
       if (!this.held.has(e.code)) this.pressed.add(e.code);
       this.held.add(e.code);
+      this.device = 'key';
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => {
@@ -112,14 +167,32 @@ export class Input {
   }
 
   private activePad(): Gamepad | null {
-    const pads = navigator.getGamepads?.();
-    if (!pads) return null;
+    const pads = navigator.getGamepads?.() ?? [];
     for (const p of pads) {
       if (p && p.connected) {
         this.gamepadConnected = true;
+        this.mappingStandard = p.mapping === 'standard';
+        this.livePad = p;
         return p;
       }
     }
+    if (this.injected) {
+      this.gamepadConnected = true;
+      this.mappingStandard = true;
+      const fake = {
+        id: 'virtual-standard',
+        index: 0,
+        connected: true,
+        mapping: 'standard',
+        timestamp: performance.now(),
+        axes: this.injected.axes.slice(),
+        buttons: this.injected.buttons.map((pressed) => ({ pressed, touched: pressed, value: pressed ? 1 : 0 })),
+        hapticActuators: [],
+      } as unknown as Gamepad;
+      this.livePad = fake;
+      return fake;
+    }
+    this.livePad = null;
     return null;
   }
 
@@ -129,33 +202,44 @@ export class Input {
 
   /** Wish direction on the ground. +x east, +z south (toward camera). */
   wish(): { x: number; z: number } {
-    let x = (this.isDown('KeyD') || this.isDown('ArrowRight') ? 1 : 0)
+    const keyX = (this.isDown('KeyD') || this.isDown('ArrowRight') ? 1 : 0)
       - (this.isDown('KeyA') || this.isDown('ArrowLeft') ? 1 : 0);
-    let z = (this.isDown('KeyS') || this.isDown('ArrowDown') ? 1 : 0)
+    const keyZ = (this.isDown('KeyS') || this.isDown('ArrowDown') ? 1 : 0)
       - (this.isDown('KeyW') || this.isDown('ArrowUp') ? 1 : 0);
+    if (keyX !== 0 || keyZ !== 0) this.device = 'key';
 
+    let x = 0;
+    let z = 0;
     const pad = this.activePad();
+    let stickX = 0;
+    let stickZ = 0;
     if (pad) {
-      const ax = pad.axes[0] ?? 0;
-      const az = pad.axes[1] ?? 0;
-      if (Math.hypot(ax, az) > 0.18) {
-        x = ax;
-        z = az;
-      } else {
-        // D-pad fallback (buttons 12..15)
-        if (pad.buttons[14]?.pressed) x = -1;
-        if (pad.buttons[15]?.pressed) x = 1;
-        if (pad.buttons[12]?.pressed) z = -1;
-        if (pad.buttons[13]?.pressed) z = 1;
+      const moved = radial(pad.axes[0] ?? 0, pad.axes[1] ?? 0, this.deadzone);
+      stickX = moved.x;
+      stickZ = moved.y;
+      if (stickX !== 0 || stickZ !== 0) this.device = 'pad';
+      else {
+        if (pad.buttons[14]?.pressed) stickX = -1;
+        if (pad.buttons[15]?.pressed) stickX = 1;
+        if (pad.buttons[12]?.pressed) stickZ = -1;
+        if (pad.buttons[13]?.pressed) stickZ = 1;
+        if (stickX !== 0 || stickZ !== 0) this.device = 'pad';
       }
-      const rx = pad.axes[2] ?? 0;
-      const rz = pad.axes[3] ?? 0;
-      if (Math.hypot(rx, rz) > 0.28) {
-        const len = Math.hypot(rx, rz);
-        this.gpAimX = rx / len;
-        this.gpAimZ = rz / len;
+      const aim = radial(pad.axes[2] ?? 0, pad.axes[3] ?? 0, Math.max(0.12, this.deadzone));
+      if (aim.x !== 0 || aim.y !== 0) {
+        const len = Math.hypot(aim.x, aim.y) || 1;
+        this.gpAimX = aim.x / len;
+        this.gpAimZ = aim.y / len;
         this.gpAimFresh = 1.4;
+        this.device = 'pad';
       }
+    }
+    if (this.device === 'pad') {
+      x = stickX;
+      z = stickZ;
+    } else {
+      x = keyX;
+      z = keyZ;
     }
     if (x === 0 && z === 0 && Math.hypot(this.virt.wishX, this.virt.wishZ) > 0.16) {
       x = this.virt.wishX;
@@ -170,32 +254,59 @@ export class Input {
   edges(): Buttons {
     const key = (code: string) => this.pressed.has(code);
     const pad = this.activePad();
+    const prevButtons = this.prevGpButtons;
     const gpEdge = (idx: number): boolean => {
       if (!pad) return false;
       const cur = Boolean(pad.buttons[idx]?.pressed);
-      const prev = Boolean(this.prevGpButtons[idx]);
+      const prev = Boolean(prevButtons[idx]);
       return cur && !prev;
     };
 
-    let gpAxisLeft = false;
-    let gpAxisRight = false;
-    if (pad) {
-      const ax = pad.axes[0] ?? 0;
-      const dir = ax < -0.55 ? -1 : ax > 0.55 ? 1 : 0;
-      if (dir !== 0 && dir !== this.prevAxisDir) {
-        if (dir < 0) gpAxisLeft = true;
-        else gpAxisRight = true;
+    if (this.capture && pad) {
+      for (let i = 0; i < pad.buttons.length; i++) {
+        if (gpEdge(i)) {
+          const fn = this.capture;
+          this.capture = null;
+          this.prevGpButtons = pad.buttons.map((b) => Boolean(b.pressed));
+          fn({ kind: 'pad', index: i });
+          return this.blank();
+        }
       }
-      this.prevAxisDir = dir;
-    } else {
-      this.prevAxisDir = 0;
     }
 
-    const attack = this.leftEdge || key('KeyJ') || key('KeyF') || gpEdge(2) || gpEdge(7) || this.virt.attack;
-    const spin = this.rightEdge || key('KeyK') || gpEdge(1) || gpEdge(6) || this.virt.spin;
-    const dodge = key('Space') || key('ShiftLeft') || key('ShiftRight') || gpEdge(0) || this.virt.dodge;
-    const javelin = this.midEdge || key('KeyE') || key('KeyL') || gpEdge(3) || gpEdge(5) || this.virt.javelin;
-    const swapWeapon = key('Tab') || key('KeyC') || gpEdge(4);
+    let gpAxisLeft = false;
+    let gpAxisRight = false;
+    let gpAxisUp = false;
+    let gpAxisDown = false;
+    if (pad) {
+      const ax = pad.axes[0] ?? 0;
+      const ay = pad.axes[1] ?? 0;
+      const dirX = ax < -0.55 ? -1 : ax > 0.55 ? 1 : 0;
+      const dirY = ay < -0.55 ? -1 : ay > 0.55 ? 1 : 0;
+      if (dirX !== 0 && dirX !== this.prevAxisX) {
+        if (dirX < 0) gpAxisLeft = true;
+        else gpAxisRight = true;
+      }
+      if (dirY !== 0 && dirY !== this.prevAxisY) {
+        if (dirY < 0) gpAxisUp = true;
+        else gpAxisDown = true;
+      }
+      this.prevAxisX = dirX;
+      this.prevAxisY = dirY;
+      if (gpEdge(0) || gpEdge(1) || gpEdge(2) || gpEdge(3) || dirX !== 0 || dirY !== 0) this.device = 'pad';
+    } else {
+      this.prevAxisX = 0;
+      this.prevAxisY = 0;
+    }
+
+    const boundKey = (action: Action) => key(this.binds.keys[action]);
+    const boundPad = (action: Action) => gpEdge(this.binds.pads[action]);
+
+    const attack = this.leftEdge || boundKey('attack') || gpEdge(7) || boundPad('attack') || this.virt.attack;
+    const spin = this.rightEdge || boundKey('spin') || gpEdge(6) || boundPad('spin') || this.virt.spin;
+    const dodge = boundKey('dodge') || key('ShiftLeft') || key('ShiftRight') || boundPad('dodge') || this.virt.dodge;
+    const javelin = this.midEdge || boundKey('javelin') || key('KeyL') || boundPad('javelin') || this.virt.javelin;
+    const swapWeapon = boundKey('swap') || key('KeyC') || boundPad('swap');
     const interact = key('KeyE') || key('Enter') || gpEdge(0);
     const gpAnyStart = gpEdge(0) || gpEdge(2) || gpEdge(9);
 
@@ -213,22 +324,36 @@ export class Input {
       javelin,
       swapWeapon,
       interact,
-      restart: key('KeyR') || gpEdge(8),
+      restart: key('KeyR'),
       grade: key('KeyP'),
       quality: key('KeyV'),
       shake: key('KeyG'),
-      mute: key('KeyM'),
+      mute: key('KeyN'),
       start,
       pick1: key('Digit1'),
       pick2: key('Digit2'),
       pick3: key('Digit3'),
       pick4: key('Digit4'),
-      menuLeft: key('ArrowLeft') || key('KeyA') || gpEdge(14) || gpAxisLeft,
-      menuRight: key('ArrowRight') || key('KeyD') || gpEdge(15) || gpAxisRight,
-      menuConfirm: key('Enter') || key('Space') || gpEdge(0),
-      riposte: key('KeyQ') || this.virt.riposte,
-      pause: key('Escape') || this.virt.pause,
+      menuLeft: key('ArrowLeft') || gpEdge(14) || gpAxisLeft,
+      menuRight: key('ArrowRight') || gpEdge(15) || gpAxisRight,
+      menuUp: key('ArrowUp') || gpEdge(12) || gpAxisUp,
+      menuDown: key('ArrowDown') || gpEdge(13) || gpAxisDown,
+      menuConfirm: boundKey('confirm') || key('Space') || boundPad('confirm'),
+      riposte: boundKey('riposte') || boundPad('riposte') || this.virt.riposte,
+      grapple: boundKey('grapple') || boundPad('grapple'),
+      map: boundKey('map') || boundPad('map'),
+      pause: key('Escape') || boundKey('pause') || boundPad('pause') || this.virt.pause,
       startBtn: gpEdge(9),
+    };
+  }
+
+  private blank(): Buttons {
+    return {
+      attack: false, dodge: false, spin: false, javelin: false, swapWeapon: false, interact: false,
+      restart: false, grade: false, quality: false, shake: false, mute: false, start: false,
+      pick1: false, pick2: false, pick3: false, pick4: false,
+      menuLeft: false, menuRight: false, menuUp: false, menuDown: false, menuConfirm: false,
+      riposte: false, grapple: false, map: false, pause: false, startBtn: false,
     };
   }
 

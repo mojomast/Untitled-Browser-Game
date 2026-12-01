@@ -41,6 +41,11 @@ export type RoomExit = {
   gateBaseX: number;
   gateDir: number;
   solid: AABB;
+  dir: 'n' | 'e' | 's' | 'w' | 'legacy';
+  gate: string;
+  toId: string;
+  hint: string;
+  gateAxis: 'x' | 'z';
 };
 
 export type PushBlock = {
@@ -73,6 +78,9 @@ export type RoomBlueprint = {
   title: string;
   reward: RoomReward;
   choices: { kind: RoomKind; title: string; reward: RoomReward; rewardLabel: string }[];
+  areaId?: string;
+  squad?: 'default' | 'empty' | 'seneschal' | 'bulwark' | 'lancer' | 'chanter';
+  portals?: { dir: 'n' | 'e' | 's' | 'w'; toId: string; toTitle: string; gate: string; hint: string }[];
 };
 
 export type BuiltRoom = {
@@ -90,6 +98,7 @@ export type BuiltRoom = {
   altar: SpriteRig | null;
   campfire: SpriteRig | null;
   interactPos: { x: number; z: number; kind: 'altar' | 'campfire' | 'well' } | null;
+  extras: { x: number; z: number; kind: 'grant' | 'shrine' | 'secret'; verb?: string; secret?: 'health' | 'stamina'; id: string }[];
   wave: number;
   ambush: boolean;
   props: SpriteRig[];
@@ -212,24 +221,26 @@ export function spawnFoe(
 ): Enemy {
   const variant = opts?.variant ?? 'sovereign';
   const tex =
-    kind === 'skeleton' || kind === 'shade' ? bank.skeleton
-      : kind === 'wisp' || kind === 'moth' ? bank.wisp
-        : kind === 'golem' || (kind === 'boss' && variant === 'warden') ? bank.golem
+    kind === 'skeleton' || kind === 'shade' || kind === 'lancer' ? bank.skeleton
+      : kind === 'wisp' || kind === 'moth' || kind === 'chanter' ? bank.wisp
+        : kind === 'golem' || kind === 'seneschal' || (kind === 'boss' && variant === 'warden') ? bank.golem
           : bank.beetle;
   const w = kind === 'boss' ? (variant === 'warden' ? 2.2 : 2.35)
-    : kind === 'golem' ? 1.72
-      : kind === 'shade' ? 1.16
-        : kind === 'skeleton' ? 1.12
-          : kind === 'moth' ? 1.08
-            : kind === 'wisp' ? 1.05
-              : 1.24;
+    : kind === 'seneschal' ? 2.05
+      : kind === 'golem' || kind === 'bulwark' ? 1.72
+        : kind === 'shade' ? 1.16
+          : kind === 'skeleton' || kind === 'lancer' ? 1.12
+            : kind === 'moth' ? 1.08
+              : kind === 'wisp' || kind === 'chanter' ? 1.05
+                : 1.24;
   const h = kind === 'boss' ? (variant === 'warden' ? 2.55 : 2.4)
-    : kind === 'golem' ? 1.92
-      : kind === 'shade' ? 1.58
-        : kind === 'skeleton' ? 1.52
-          : kind === 'moth' ? 1.22
-            : kind === 'wisp' ? 1.28
-              : 1.26;
+    : kind === 'seneschal' ? 2.35
+      : kind === 'golem' || kind === 'bulwark' ? 1.92
+        : kind === 'shade' ? 1.58
+          : kind === 'skeleton' || kind === 'lancer' ? 1.52
+            : kind === 'moth' ? 1.22
+              : kind === 'wisp' || kind === 'chanter' ? 1.28
+                : 1.26;
   const rig = createBillboard(tex, 3, 4, w, h, {
     roughness: kind === 'golem' || variant === 'warden' ? 0.9 : 0.65,
     metalness: kind === 'beetle' || kind === 'boss' ? 0.25 : 0.08,
@@ -331,6 +342,94 @@ export function buildRoom(
     solids.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
   };
 
+  const portalOf = (dir: 'n' | 'e' | 's' | 'w') => blueprint.portals?.find((p) => p.dir === dir);
+
+  const addGapWall = (dir: 'n' | 'e' | 's' | 'w') => {
+    const gap = portalOf(dir);
+    const gapW = 2.8;
+    if (dir === 'n' || dir === 's') {
+      const z = dir === 'n' ? -halfD - 0.4 : halfD + 0.4;
+      if (!gap) {
+        addWall(0, z, halfW * 2 + 1.6, 0.8);
+        return;
+      }
+      const seg = (halfW * 2 + 1.6 - gapW) / 2;
+      addWall(-(gapW / 2 + seg / 2), z, seg, 0.8);
+      addWall(gapW / 2 + seg / 2, z, seg, 0.8);
+    } else {
+      const x = dir === 'e' ? halfW + 0.4 : -halfW - 0.4;
+      if (!gap) {
+        addWall(x, 0, 0.8, halfD * 2 + 1.6);
+        return;
+      }
+      const seg = (halfD * 2 + 1.6 - gapW) / 2;
+      addWall(x, -(gapW / 2 + seg / 2), 0.8, seg);
+      addWall(x, gapW / 2 + seg / 2, 0.8, seg);
+    }
+  };
+
+  const addPortal = (dir: 'n' | 'e' | 's' | 'w') => {
+    const spec = portalOf(dir);
+    if (!spec) return;
+    const alongX = dir === 'n' || dir === 's';
+    const doorX = dir === 'e' ? halfW - 1.55 : dir === 'w' ? -halfW + 1.55 : 0;
+    const doorZ = dir === 'n' ? -halfD + 1.55 : dir === 's' ? halfD - 1.55 : 0;
+    const hex = spec.gate === 'phase' ? 0x7cefff
+      : spec.gate === 'climb' ? 0xb6f59a
+        : spec.gate === 'grapple' ? 0xffc56a
+          : spec.gate === 'shortcut' ? 0xb388ff
+            : 0xffd978;
+    const gateMat = new MeshStandardNodeMaterial({
+      color: hex,
+      roughness: 0.55,
+      metalness: 0.12,
+      emissive: new Color(hex),
+      emissiveIntensity: spec.gate === 'open' ? 0.15 : 0.55,
+    });
+    const gateMesh = new Mesh(new BoxGeometry(alongX ? 2.5 : 0.34, 2.35, alongX ? 0.34 : 2.5), gateMat);
+    const wallZ = dir === 'n' ? -halfD - 0.15 : dir === 's' ? halfD + 0.15 : 0;
+    const wallX = dir === 'e' ? halfW + 0.15 : dir === 'w' ? -halfW - 0.15 : 0;
+    gateMesh.position.set(alongX ? 0 : wallX, 1.18, alongX ? wallZ : 0);
+    gateMesh.castShadow = true;
+    group.add(gateMesh);
+    const pad = createPortalPad(hex, 1.15);
+    pad.position.set(doorX, 0.07, doorZ);
+    pad.visible = false;
+    group.add(pad);
+    const solid: AABB = alongX
+      ? { minX: -1.3, maxX: 1.3, minZ: wallZ - 0.28, maxZ: wallZ + 0.28 }
+      : { minX: wallX - 0.28, maxX: wallX + 0.28, minZ: -1.3, maxZ: 1.3 };
+    exits.push({
+      side: dir === 'w' ? 'west' : dir === 'e' ? 'east' : 'center',
+      x: doorX,
+      z: doorZ,
+      nextKind: 'courtyard',
+      nextTitle: spec.toTitle,
+      rewardLabel: spec.hint,
+      reward: 'relic',
+      pad,
+      gateMesh,
+      gateBaseX: alongX ? 0 : wallX,
+      gateDir: dir === 'w' || dir === 'n' ? -1 : 1,
+      solid,
+      dir,
+      gate: spec.gate,
+      toId: spec.toId,
+      hint: spec.hint,
+      gateAxis: alongX ? 'x' : 'z',
+    });
+  };
+
+  if (blueprint.portals) {
+    addGapWall('n');
+    addGapWall('e');
+    addGapWall('s');
+    addGapWall('w');
+    addPortal('n');
+    addPortal('e');
+    addPortal('s');
+    addPortal('w');
+  } else {
   // South, West, East outer walls
   addWall(0, halfD + 0.4, halfW * 2 + 1.6, 0.8);
   addWall(-halfW - 0.4, 0, 0.8, halfD * 2 + 1.6);
@@ -369,6 +468,11 @@ export function buildRoom(
       gateBaseX: doorX,
       gateDir: side === 'west' ? -1 : 1,
       solid: { minX: doorX - gateW / 2, maxX: doorX + gateW / 2, minZ: -halfD - 0.55, maxZ: -halfD + 0.35 },
+      dir: 'legacy',
+      gate: 'open',
+      toId: '',
+      hint: choice.rewardLabel,
+      gateAxis: 'x',
     });
   };
 
@@ -394,6 +498,7 @@ export function buildRoom(
     addWall(halfW + 0.8 - rightW / 2, -halfD - 0.4, rightW, 0.8);
     addExitDoor('west', d1, blueprint.choices[0]);
     addExitDoor('east', d2, blueprint.choices[1]);
+  }
   }
 
   // Helpers for pillars, water pools, lava channels, props, torches, god-rays
@@ -683,6 +788,18 @@ export function buildRoom(
     interactPos = { x: 0, z: -1.6, kind: 'well' };
   }
 
+  if (blueprint.squad === 'seneschal' || blueprint.squad === 'empty') {
+    for (const foe of enemies.splice(0, enemies.length)) {
+      scene.remove(foe.rig.mesh);
+      scene.remove(foe.lane.mesh);
+      scene.remove(foe.disc.mesh);
+    }
+  }
+  if (blueprint.squad === 'seneschal') spawnEnemy('seneschal', 0, -2.2);
+  if (blueprint.squad === 'bulwark') spawnEnemy('bulwark', -2.2, -3.2);
+  if (blueprint.squad === 'lancer') spawnEnemy('lancer', 1.6, -3.4);
+  if (blueprint.squad === 'chanter') spawnEnemy('chanter', 0.2, -5.2);
+
   if (rules.swarm && (kind === 'courtyard' || kind === 'crypt' || kind === 'forge' || kind === 'elite')) {
     const extra: EnemyKind = rng.next() < 0.5 ? 'shade' : 'moth';
     spawnEnemy(extra, rng.range(-2.2, 2.2), -6.1, kind === 'elite');
@@ -703,6 +820,7 @@ export function buildRoom(
     altar,
     campfire,
     interactPos,
+    extras: [],
     wave: 0,
     ambush: false,
     props,

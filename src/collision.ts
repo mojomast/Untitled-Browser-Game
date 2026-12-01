@@ -1,4 +1,4 @@
-export type AABB = { minX: number; maxX: number; minZ: number; maxZ: number };
+export type AABB = { minX: number; maxX: number; minZ: number; maxZ: number; phase?: boolean };
 
 export function box(x: number, z: number, hx: number, hz: number): AABB {
   return { minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz };

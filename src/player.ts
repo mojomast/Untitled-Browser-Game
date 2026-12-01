@@ -54,6 +54,12 @@ export type Player = {
   attack: Attack | null;
   cue: 'swing' | 'heavy' | 'spin' | 'dodge' | 'javelin' | null;
   alive: boolean;
+  /** Dash ignores phase-tagged solids while this is set. */
+  phaseVerb: boolean;
+  stamina: number;
+  maxStamina: number;
+  /** Seconds after a grapple yank where a riposte hits harder. */
+  hookT: number;
   rig: SpriteRig;
 };
 
@@ -93,6 +99,10 @@ export function createPlayer(rig: SpriteRig, stats: BuildStats): Player {
     attack: null,
     cue: null,
     alive: true,
+    phaseVerb: false,
+    stamina: 100,
+    maxStamina: 100,
+    hookT: 0,
     rig,
   };
 }
@@ -126,6 +136,10 @@ export function resetPlayerForRun(p: Player, stats: BuildStats, x = 0, z = 9): v
   p.attack = null;
   p.cue = null;
   p.alive = true;
+  p.phaseVerb = false;
+  p.maxStamina = 100;
+  p.stamina = p.maxStamina;
+  p.hookT = 0;
   p.rig.mesh.visible = true;
   p.rig.scaleX.value = 1;
   p.rig.scaleY.value = 1;
@@ -204,6 +218,7 @@ export function updatePlayer(
   solids: readonly AABB[],
   control: boolean,
   stats: BuildStats,
+  phaseDash = false,
 ): void {
   p.cue = null;
   p.iframes = Math.max(0, p.iframes - dt);
@@ -213,6 +228,8 @@ export function updatePlayer(
   p.spinCd = Math.max(0, p.spinCd - dt);
   p.dodgeCd = Math.max(0, p.dodgeCd - dt);
   p.javelinCd = Math.max(0, p.javelinCd - dt);
+  p.hookT = Math.max(0, p.hookT - dt);
+  if (p.state === 'idle') p.stamina = Math.min(p.maxStamina, p.stamina + 22 * dt);
   p.javelinMaxCd = TUNE.javelinCd * stats.javelinCdMult;
   p.attack = null;
 
@@ -315,7 +332,8 @@ export function updatePlayer(
   } else if (p.state === 'dodge') {
     const k = 1 - p.stateT / TUNE.dodgeTime;
     const speed = TUNE.dodgeSpeed * stats.moveSpeedMult * (0.38 + 0.62 * Math.max(0, k));
-    const step = moveCircle(p.x, p.z, p.r, p.dodgeX * speed * dt, p.dodgeZ * speed * dt, solids);
+    const dodgeSolids = phaseDash ? solids.filter((box) => !box.phase) : solids;
+    const step = moveCircle(p.x, p.z, p.r, p.dodgeX * speed * dt, p.dodgeZ * speed * dt, dodgeSolids);
     p.x = step.x;
     p.z = step.z;
     if (p.stateT >= TUNE.dodgeTime) p.state = 'idle';

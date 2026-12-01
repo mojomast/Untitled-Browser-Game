@@ -32,6 +32,10 @@ export type MetaState = {
   wins: number;
   bestCombo: number;
   upgrades: Record<MetaUpgradeKey, number>;
+  /** Persistent exploration rewards, capped at 3. */
+  healthShards: number;
+  staminaShards: number;
+  foundSecrets: string[];
 };
 
 export type AccessibilityOpts = {
@@ -46,6 +50,9 @@ export type AccessibilityOpts = {
   hudLarge: boolean;
   /** Show the on-screen stick even on a fine pointer. */
   touchAlways: boolean;
+  /** Radial stick dead zone, about 0.05–0.45. */
+  deadzone: number;
+  rumble: boolean;
 };
 
 function defaultMeta(): MetaState {
@@ -65,6 +72,9 @@ function defaultMeta(): MetaState {
       focusDrill: 0,
       oathBrand: 0,
     },
+    healthShards: 0,
+    staminaShards: 0,
+    foundSecrets: [],
   };
 }
 
@@ -79,6 +89,8 @@ function defaultOpts(): AccessibilityOpts {
     reducedMotion: false,
     hudLarge: false,
     touchAlways: false,
+    deadzone: 0.18,
+    rumble: true,
   };
 }
 
@@ -93,6 +105,9 @@ export function loadMeta(): MetaState {
       ...parsed,
       dailyBest: { ...base.dailyBest, ...(parsed.dailyBest ?? {}) },
       upgrades: { ...base.upgrades, ...(parsed.upgrades ?? {}) },
+      healthShards: parsed.healthShards ?? 0,
+      staminaShards: parsed.staminaShards ?? 0,
+      foundSecrets: parsed.foundSecrets ?? [],
     };
   } catch {
     return defaultMeta();

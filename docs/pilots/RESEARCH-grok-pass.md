@@ -25,3 +25,36 @@ Checked against three.js r187 (`three@0.187.0`, published 2026-10-30). ([Iruruet
 - **What stays on the CPU.** Combat, AI, room rules, and the new Riposte overlap tests stay in TypeScript. Pulling them into a compute shader would need a readback to decide damage, which throws away the reason to use the GPU. New foes are a handful of sprites, not a particle budget.
 
 The existing Neon split is the one this pass keeps: GPU compute ambient motes only when `renderer.backend.isWebGPUBackend` is true, instanced motes otherwise, and gameplay in modules under `src/`.
+
+## Round 2 — controller, region, combat feel (2026-12-01)
+
+### Gamepad API
+
+- **Standard mapping is the only layout worth binding.** `mapping === "standard"` puts South on 0, East on 1, West on 2, North on 3, shoulders 4/5, triggers 6/7, View 8, Menu 9, sticks 10/11, d-pad 12–15. Axes 0/1 are the left stick, 2/3 the right, with −1 forward/left. A pad that reports `""` still gets buttons, but the on-screen glyphs say `Btn n` so we do not pretend it is an Xbox pad. ([W3C Gamepad](https://www.w3.org/TR/gamepad/), [MDN Using the Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API))
+- **Poll every frame, and listen for hot-plug.** `gamepadconnected` / `gamepaddisconnected` fire, but some browsers leave `navigator.getGamepads()` empty until a button is pressed, so the frame still reads the list. ([web.dev Gamepad](https://web.dev/articles/gamepad))
+- **Dead zone is radial and scaled.** If the stick magnitude is inside the dead zone, return zero. Outside it, remap `(mag − dead) / (1 − dead)` so the first pixel past the zone is a small nudge, not a jump. A slider from 5% to 45% covers loose sticks without a per-pad calibration UI. ([Handmade Web Games — controllers](https://handmadeweb.games/guides/handmade-web-games/controllers-and-haptics), [ensemblejs mappings](https://github.com/ensemblejs/gamepad-api-mappings/))
+- **Prompts follow the last device that moved.** A key sets keyboard glyphs. A button edge, or a stick past the dead zone, sets pad glyphs. The same action table draws both, so rebinding a key does not rewrite the pad and the reverse.
+- **Rumble is `vibrationActuator.playEffect('dual-rumble', …)`.** Check that `effects` includes `dual-rumble`, and ignore the rejected promise on Safari and on pads with no actuator. Trigger-rumble is a separate effect and not required for this slice. Reduced motion turns the call off. ([W3C Gamepad — dual-rumble](https://www.w3.org/TR/gamepad/#dom-gamepadeffectparameters-strongmagnitude))
+- **Menus are focus, not a second cursor.** D-pad and left stick move a `.pad-focus` ring across the visible buttons in the topmost layer (map, pause, modal, recap, title). South confirms. Menu (button 9) pauses. Escape still pauses and is not `preventDefault`'d, so the browser can leave fullscreen. During a menu, South does not also dodge.
+- **Headless pads.** Chrome in this environment has no HID device. The input module accepts an injected standard pad when `getGamepads()` is empty, so a script can press buttons. A real pad, when present, wins over the injection.
+
+### Metroidvania layout
+
+- **One required path, several optional locks.** The verb that opens the next critical room is mandatory. Secrets, a mini-boss, and a shortcut are off that path so a player who only follows the open doors still finishes. ([How to create your own metroidvania](https://dreamnoid.com/articles/how-to-create-your-own-metroidvania), [Locks, keys, and shortcuts](https://gamedesignerx.com/blog/locks-keys-and-shortcuts-designing-an-ability-gated-map-that-never-softlocks))
+- **Show the lock before the key.** The west curtain, the north climb, and the gold hook are visible from the first hall. The hint is on the door. The pedestal is one room further along the open path. ([The Metroidvania recipe](https://forums.sufficientvelocity.com/threads/the-metroidvania-recipe-or-how-to-design-an-ability-based-exploration-game.29189/))
+- **Shortcuts open from the far side.** The belfry drop and the forge grate are one-way until the far room is cleared, then both directions are open. A reachability walk at boot grants every pedestal and every far-side shortcut and checks that every link has a way back, so a seed cannot softlock the fixed graph. ([Locks, keys, and shortcuts](https://gamedesignerx.com/blog/locks-keys-and-shortcuts-designing-an-ability-gated-map-that-never-softlocks))
+- **The map distinguishes seen, visited, and hidden.** Adjacent rooms are drawn dim. Visited rooms are drawn. The current room is bright. Unconnected rooms stay off the chart. ([Good metroidvania map examples](https://www.reddit.com/r/metroidvania/comments/k61cdy/good_metroidvania_map_examples/))
+- **Saves sit on the path, not only at the end.** Shrines refill health, stamina, and two revives. A revive spends one charge, keeps verbs and the chart, and costs a tenth of the score. Running out of charges still ends the run, so the recap and the oaths still matter. ([Subtractive design — metroidvania](http://subtractivedesign.blogspot.com/2013/01/guide-to-making-metroidvania-style_16.html))
+- **This is a placeholder structure.** Oaths, relics, and the Moonwell still roll from the seed. The graph itself does not, because a random lock with no key in the seed is a softlock. Whether the region replaces the linear five-room chain is an open question in SPEC.md.
+
+### Enemy design and combat feel
+
+- **A telegraph is a shape, a color, and a window.** The existing slice already uses lanes, discs, and rings (see the Gemini notes above). The new foes keep that: the Bulwark's bash is a short blue lane, the Lancer's thrust is a long gold lane, the Chanter's hymn is a violet disc, the Seneschal's hook is a copper disc. ([Dead Cells Game Feel & Juice](https://teemo.dev/game-design/dead-cells/systems/game-feel-and-juice/))
+- **Each new foe has a counter that uses a verb the player already owns.** The shield ignores frontal swings and breaks to a pierce (spin, javelin, or Riposte). The lunge is sidestepped, and the recover window takes extra damage. The hymn is interrupted by any hit and, if it finishes, silences the Riposte meter. The Seneschal's hook is answered by Riposte, which is also the payoff for spending the new grapple.
+- **Do not stack a second boss on the run-ender.** The Seneschal is an ability-gated elite. Dying there opens the shortcut. The Ash Sanctum is still the run's last room.
+
+### three.js r187, kept cheap
+
+- **No new full-screen pass.** Area mood is fog distance, a fill light, a tinted mist card, and two distant planes that slide a fraction of the camera x. That is the parallax a pixel scene can afford on the WebGL2 fallback. ([WebGPURenderer manual](https://threejs.org/manual/pages/webgpurenderer.html))
+- **Height fog exists as a TSL example and was left out.** A custom fog node would recompile every lit material. A transparent mist plane recolors per area and costs one extra draw. ([webgpu_custom_fog](https://threejs.org/examples/webgpu_custom_fog.html))
+- **Materials stay on `MeshStandardNodeMaterial`.** Torches, curtains, and the mist all use it, so the same graph runs on WebGPU and on the GLSL 3 fallback. Gameplay is still decided on the CPU.

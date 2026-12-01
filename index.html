@@ -65,6 +65,23 @@
         padding: 4px 8px; font-size: 12px; letter-spacing: 0.06em;
       }
       .tag { border-color: #7eb6e0; color: #d5ecff; }
+      #minimap, #map-grid { display: grid; gap: 3px; }
+      #minimap { grid-template-columns: repeat(4, 16px); grid-template-rows: repeat(4, 12px); margin-top: 4px; }
+      .map-cell {
+        background: #101622cc; border: 1px solid #3c4d6b; font-size: 9px; color: #d5e6f6;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .map-cell.seen { opacity: 0.45; }
+      .map-cell.visited { border-color: #e2b15a; background: #1c2438; }
+      .map-cell.here { border-color: #7ce8ff; background: #163044; color: #fff; }
+      #map-grid { grid-template-columns: repeat(4, 86px); grid-template-rows: repeat(4, 64px); gap: 6px; margin: 8px 0; }
+      #map-grid .map-cell { font-size: 11px; text-align: center; padding: 4px; line-height: 1.2; }
+      #stamina-track { height: 6px; width: 120px; background: #141822; border: 1px solid #7ce8ff66; }
+      #stamina-fill { height: 100%; width: 100%; background: #7ce8ff; }
+      .pad-focus, button:focus-visible.pad-target { outline: 2px solid #7ce8ff; outline-offset: 2px; }
+      #bind-list { display: flex; flex-direction: column; gap: 6px; }
+      .bind-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+      .bind-row button { min-height: 36px; }
       .tag.risk { border-color: #ff8866; color: #ffd0c2; }
       #seed-badge { color: #ffd982; font-variant-numeric: tabular-nums; }
       #relic-tray { display: flex; gap: 5px; margin-top: 2px; flex-wrap: wrap; max-width: 360px; }
@@ -440,6 +457,8 @@
         </div>
         <div id="run-tags"></div>
         <div id="relic-tray"></div>
+        <div id="stamina-track" hidden><div id="stamina-fill"></div></div>
+        <div id="minimap" aria-label="Region map"></div>
       </div>
 
       <div id="top-center">
@@ -503,6 +522,16 @@
         </div>
       </div>
 
+      <div id="map-modal" hidden>
+        <div class="pause-card" role="dialog" aria-modal="true" aria-labelledby="map-heading">
+          <p class="kicker">REGION</p>
+          <h2 id="map-heading">Charted halls</h2>
+          <p class="fine">Gold rooms are visited. Dim rooms are seen from a door. S save, ▲ verb, M mini-boss, B boss, ? secret.</p>
+          <div id="map-grid"></div>
+          <button id="map-close" class="primary pad-target" type="button">Close</button>
+        </div>
+      </div>
+
       <div id="recap-modal" hidden>
         <div id="recap-body"></div>
       </div>
@@ -513,8 +542,8 @@
           <h2 id="pause-heading">The crypt holds still.</h2>
           <p class="fine">Nothing moves until you resume. Esc or the gamepad Start button also resumes.</p>
           <div class="pause-actions">
-            <button id="resume-btn" class="primary" type="button">Resume</button>
-            <button id="abandon-btn" class="secondary" type="button">Abandon run</button>
+            <button id="resume-btn" class="primary pad-target" type="button">Resume</button>
+            <button id="abandon-btn" class="secondary pad-target" type="button">Abandon run</button>
           </div>
           <div class="settings-grid">
             <label class="slider-row">Volume <input id="pause-volume" type="range" min="0" max="100" value="85" aria-label="Volume" /></label>
@@ -524,12 +553,14 @@
             <label class="check"><input type="checkbox" id="pause-motion" /> Reduced motion</label>
             <label class="check"><input type="checkbox" id="pause-mute" /> Mute</label>
             <label class="check"><input type="checkbox" id="pause-hud" /> Large HUD</label>
+            <label class="check"><input type="checkbox" id="pause-rumble" /> Rumble</label>
+            <label class="slider-row">Dead zone <input id="pause-deadzone" type="range" min="5" max="45" value="18" aria-label="Stick dead zone" /></label>
             <div class="section-label">QUALITY</div>
             <div class="seg" id="pause-quality-seg">
-              <button type="button" data-q="low">Low</button>
-              <button type="button" data-q="medium">Med</button>
-              <button type="button" data-q="high">High</button>
-              <button type="button" data-q="ultra">Ultra</button>
+              <button class="pad-target" type="button" data-q="low">Low</button>
+              <button class="pad-target" type="button" data-q="medium">Med</button>
+              <button class="pad-target" type="button" data-q="high">High</button>
+              <button class="pad-target" type="button" data-q="ultra">Ultra</button>
             </div>
           </div>
         </div>
@@ -540,22 +571,22 @@
           <div class="title-head">
             <p class="kicker">PILOT E2 · NEON</p>
             <h1>Pixel Knight</h1>
-            <p class="subtitle">A five-room seeded run. Lit pixel sprites, two weapon stances, and a Riposte you earn by staying in the fight.</p>
+            <p class="subtitle">A seeded crypt of connected halls. Oaths still bind the run. New steps open old doors.</p>
             <p id="title-ready">Loading sprites and normal maps…</p>
           </div>
           <div class="tabs" role="tablist">
-            <button id="tab-venture" class="tab" type="button" role="tab" aria-selected="true" aria-controls="panel-venture">Venture</button>
-            <button id="tab-sanctuary" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-sanctuary">Sanctuary</button>
-            <button id="tab-codex" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-codex">How to play</button>
-            <button id="tab-settings" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-settings">Settings</button>
+            <button id="tab-venture" class="tab pad-target" type="button" role="tab" aria-selected="true" aria-controls="panel-venture">Venture</button>
+            <button id="tab-sanctuary" class="tab pad-target" type="button" role="tab" aria-selected="false" aria-controls="panel-sanctuary">Sanctuary</button>
+            <button id="tab-codex" class="tab pad-target" type="button" role="tab" aria-selected="false" aria-controls="panel-codex">How to play</button>
+            <button id="tab-settings" class="tab pad-target" type="button" role="tab" aria-selected="false" aria-controls="panel-settings">Settings</button>
           </div>
 
           <section id="panel-venture" class="panel" role="tabpanel">
             <div class="seed-bar">
               <input id="seed-input" type="text" maxlength="24" placeholder="SEED" aria-label="Run seed" />
-              <button id="daily-btn" class="secondary" type="button">Daily seed</button>
-              <button id="rand-btn" class="secondary" type="button">Random</button>
-              <button id="play-btn" class="primary" type="button">Begin run</button>
+              <button id="daily-btn" class="secondary pad-target" type="button">Daily seed</button>
+              <button id="rand-btn" class="secondary pad-target" type="button">Random</button>
+              <button id="play-btn" class="primary pad-target" type="button">Begin run</button>
             </div>
             <div class="section-label">OATH — PICK ONE</div>
             <div id="oath-list"></div>
@@ -576,13 +607,14 @@
 
           <section id="panel-codex" class="panel codex" role="tabpanel" hidden>
             <h3>The loop</h3>
-            <p>Clear a room, take a relic or a Moonwell pact, then walk through a labeled north gate. Room five is the boss. Shards you earn stay in the Sanctuary between runs.</p>
+            <p>The crypt is one connected region. Clear a hall, then leave by any open door. Phase Step dashes through cyan curtains. Rook Climb hops green walls. The Hook pulls you through gold rings and yanks a foe in for a heavier riposte. Shortcuts open from the far side. Kneel at a shrine to set your checkpoint. Shards you earn stay in the Sanctuary between runs, including hidden health and stamina shards.</p>
             <h3>Controls</h3>
             <ul>
-              <li>Move: WASD, arrows, left stick, or the on-screen stick.</li>
-              <li>Aim: mouse or right stick. Attack: click, J, or the ATK button. A combo is three swings.</li>
-              <li>Spin: right click or K. Javelin: E or middle click. Swap weapons: Tab.</li>
-              <li>Dodge: Space. Riposte: Q, once the meter is full. Pause: Esc, Start, or Pause.</li>
+              <li>Move: WASD, arrows, left stick, or the on-screen stick. Aim: mouse or right stick.</li>
+              <li>Attack: click or J (X / RT). Spin: right click or K (B / LT). Javelin: E (Y). Swap: Tab (LB).</li>
+              <li>Dodge: Space (A). Riposte: Q (RB) when the meter is full. Grapple: F (L3). Map: M (View).</li>
+              <li>Pause: Esc or Start. Menus: stick or d-pad, A or Enter confirms. Prompts follow the last device you used.</li>
+              <li>Rebind any action in Settings. Escape always pauses and never gets swallowed.</li>
             </ul>
             <h3>How to read an attack</h3>
             <div class="legend">
@@ -590,10 +622,10 @@
               <span><i class="swatch-disc"></i>Disc — stand outside it. Boss slams are safe in the center.</span>
               <span><i class="swatch-hc"></i>High contrast swaps those marks to cyan.</span>
             </div>
-            <p>A Crypt Shade blinks behind you after the lane finishes. A Lantern Moth plants its disc on the ground and leaves it there.</p>
+            <p>A Crypt Shade blinks behind you. A Lantern Moth leaves its disc on the ground. A Bulwark only takes hits from behind, or from a spin, javelin, or riposte. A Lancer's thrust is a long lane — sidestep, then hit the recovery. A Chanter's ring must be interrupted or it silences your riposte. The Chain Seneschal yanks; riposte the yank.</p>
             <h3>Hints</h3>
             <p>Short prompts appear during a run and go away once you do the action. You can see them again.</p>
-            <button id="reset-coach" class="secondary" type="button">Show hints again</button>
+            <button id="reset-coach" class="secondary pad-target" type="button">Show hints again</button>
           </section>
 
           <section id="panel-settings" class="panel" role="tabpanel" hidden>
@@ -606,19 +638,25 @@
               <label class="check"><input type="checkbox" id="set-mute" /> Mute</label>
               <label class="check"><input type="checkbox" id="set-hud" /> Large HUD</label>
               <label class="check"><input type="checkbox" id="set-touch" /> Always show touch controls</label>
+              <label class="check"><input type="checkbox" id="set-rumble" /> Rumble, when the pad supports it</label>
+              <label class="slider-row">Dead zone <input id="set-deadzone" type="range" min="5" max="45" value="18" aria-label="Stick dead zone" /></label>
+              <div class="section-label">BINDINGS</div>
+              <div id="bind-list"></div>
+              <button id="reset-binds" class="secondary pad-target" type="button">Reset bindings</button>
+              <p class="fine" id="bind-hint">Click a binding, then press a key or a pad button. Esc cancels.</p>
               <div class="section-label">PICTURE</div>
               <div class="seg" id="grade-seg">
-                <button type="button" data-g="hd2d">HD-2D</button>
-                <button type="button" data-g="pixel">Pixel</button>
-                <button type="button" data-g="crt">CRT</button>
-                <button type="button" data-g="clean">Clean</button>
+                <button class="pad-target" type="button" data-g="hd2d">HD-2D</button>
+                <button class="pad-target" type="button" data-g="pixel">Pixel</button>
+                <button class="pad-target" type="button" data-g="crt">CRT</button>
+                <button class="pad-target" type="button" data-g="clean">Clean</button>
               </div>
               <div class="section-label">QUALITY</div>
               <div class="seg" id="quality-seg">
-                <button type="button" data-q="low">Low</button>
-                <button type="button" data-q="medium">Med</button>
-                <button type="button" data-q="high">High</button>
-                <button type="button" data-q="ultra">Ultra</button>
+                <button class="pad-target" type="button" data-q="low">Low</button>
+                <button class="pad-target" type="button" data-q="medium">Med</button>
+                <button class="pad-target" type="button" data-q="high">High</button>
+                <button class="pad-target" type="button" data-q="ultra">Ultra</button>
               </div>
               <p class="fine">Ultra adds half-resolution ambient occlusion. Low caps the pixel ratio and shadow maps so the WebGL2 fallback stays light.</p>
             </div>

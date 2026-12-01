@@ -10,6 +10,8 @@ import type { QualityTier } from './particles';
 import type { Grade } from './post';
 import { getRelicDef, hasSynergy, type RelicDef, type RelicId } from './relics';
 import { MODIFIERS, OATHS, type ModifierId, type OathId } from './runmods';
+import type { MapCell } from './region';
+import { ACTION_LABEL, ACTIONS, actionGlyph, type Action, type Binds } from './pad';
 import type { TouchAction } from './input';
 import { WEAPONS, type WeaponId } from './tune';
 
@@ -58,7 +60,7 @@ export type WellCard = {
 
 type OptKey = keyof Pick<
   AccessibilityOpts,
-  'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways'
+  'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways' | 'rumble'
 >;
 
 export type HudCallbacks = {
@@ -73,6 +75,10 @@ export type HudCallbacks = {
   onBuyUpgrade: (key: MetaUpgradeKey) => void;
   onToggleOpt: (key: OptKey) => void;
   onSetVolume: (volume: number) => void;
+  onSetDeadzone: (deadzone: number) => void;
+  onArmRebind: (action: Action) => void;
+  onResetBinds: () => void;
+  onCloseMap: () => void;
   onSetOath: (id: OathId) => void;
   onToggleModifier: (id: ModifierId) => void;
   onPickModal: (index: number) => void;
@@ -95,7 +101,13 @@ export type Hud = {
   relics: (owned: readonly RelicId[]) => void;
   objective: (text: string) => void;
   coach: (text: string | null) => void;
-  help: (gamepad: boolean) => void;
+  help: (line: string) => void;
+  chart: (cells: MapCell[]) => void;
+  mapOpen: (open: boolean) => void;
+  stamina: (current: number, max: number, show: boolean) => void;
+  padMove: (dx: number, dy: number) => void;
+  padConfirm: () => boolean;
+  refreshBinds: (binds: Binds, device: 'key' | 'pad', standard: boolean) => void;
   title: (show: boolean, seed: string, meta: MetaState, opts: AccessibilityOpts) => void;
   ready: (text: string) => void;
   grade: (text: string, id?: Grade) => void;
@@ -122,6 +134,20 @@ function esc(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch
   ));
+}
+
+function focusPad(id: string): void {
+  document.querySelectorAll('.pad-focus').forEach((el) => el.classList.remove('pad-focus'));
+  document.getElementById(id)?.classList.add('pad-focus');
+}
+
+function activePadLayer(): HTMLElement | null {
+  const ids = ['map-modal', 'pause-modal', 'modal', 'recap-modal', 'title'];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el && !el.hidden) return el;
+  }
+  return null;
 }
 
 export function bindHud(cb: HudCallbacks): Hud {
@@ -253,7 +279,7 @@ export function bindHud(cb: HudCallbacks): Hud {
   for (const oath of OATHS) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'oath-card';
+    btn.className = 'oath-card pad-target';
     btn.dataset.oath = oath.id;
     btn.setAttribute('aria-pressed', oath.id === 'unbound' ? 'true' : 'false');
     btn.innerHTML = `<strong>${esc(oath.name)}</strong><span>${esc(oath.blurb)}</span><span>${esc(oath.risk)} · ${esc(oath.reward)}</span>`;
@@ -266,7 +292,7 @@ export function bindHud(cb: HudCallbacks): Hud {
   for (const mod of MODIFIERS) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'mod-chip';
+    btn.className = 'mod-chip pad-target';
     btn.dataset.mod = mod.id;
     btn.setAttribute('aria-pressed', 'false');
     btn.textContent = `${mod.name}: ${mod.blurb}`;
@@ -296,6 +322,8 @@ export function bindHud(cb: HudCallbacks): Hud {
     ['pause-hud', 'hudLarge'],
     ['set-hud', 'hudLarge'],
     ['set-touch', 'touchAlways'],
+    ['set-rumble', 'rumble'],
+    ['pause-rumble', 'rumble'],
   ];
   const checkEls = new Map<string, HTMLInputElement>();
   for (const [id, key] of checks) {
@@ -308,6 +336,49 @@ export function bindHud(cb: HudCallbacks): Hud {
   for (const el of volumeEls) {
     el.addEventListener('input', () => cb.onSetVolume(Number(el.value) / 100));
   }
+  for (const id of ['set-deadzone', 'pause-deadzone']) {
+    const el = document.getElementById(id) as HTMLInputElement;
+    el.addEventListener('input', () => cb.onSetDeadzone(Number(el.value) / 100));
+  }
+  const bindList = document.getElementById('bind-list')!;
+  const paintBinds = (binds: Binds, device: 'key' | 'pad', standard: boolean) => {
+    bindList.replaceChildren();
+    for (const action of ACTIONS) {
+      const row = document.createElement('div');
+      row.className = 'bind-row';
+      const name = document.createElement('span');
+      name.textContent = ACTION_LABEL[action];
+      const keyBtn = document.createElement('button');
+      keyBtn.type = 'button';
+      keyBtn.className = 'secondary pad-target';
+      keyBtn.textContent = actionGlyph(action, 'key', true, binds);
+      keyBtn.addEventListener('click', (e) => {
+        stop(e);
+        cb.onArmRebind(action);
+        keyBtn.textContent = '…';
+      });
+      const padBtn = document.createElement('button');
+      padBtn.type = 'button';
+      padBtn.className = 'secondary pad-target';
+      padBtn.textContent = actionGlyph(action, 'pad', standard, binds);
+      padBtn.addEventListener('click', (e) => {
+        stop(e);
+        cb.onArmRebind(action);
+        padBtn.textContent = '…';
+      });
+      row.append(name, keyBtn, padBtn);
+      bindList.append(row);
+    }
+    void device;
+  };
+  document.getElementById('reset-binds')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onResetBinds();
+  });
+  document.getElementById('map-close')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onCloseMap();
+  });
 
   document.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -383,10 +454,16 @@ export function bindHud(cb: HudCallbacks): Hud {
       reducedMotion: opts.reducedMotion,
       hudLarge: opts.hudLarge,
       touchAlways: opts.touchAlways,
+      rumble: opts.rumble,
     };
     for (const [id, key] of checks) checkEls.get(id)!.checked = flag[key];
     const pct = String(Math.round(opts.volume * 100));
     for (const el of volumeEls) if (el.value !== pct && document.activeElement !== el) el.value = pct;
+    const dead = String(Math.round(opts.deadzone * 100));
+    for (const id of ['set-deadzone', 'pause-deadzone']) {
+      const el = document.getElementById(id) as HTMLInputElement | null;
+      if (el && el.value !== dead && document.activeElement !== el) el.value = dead;
+    }
     applyTouch();
   };
 
@@ -401,7 +478,7 @@ export function bindHud(cb: HudCallbacks): Hud {
       const cost = upgradeCost(def, rank);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'meta-row';
+      btn.className = 'meta-row pad-target';
       btn.disabled = maxed || meta.shards < cost;
       btn.innerHTML = `<span class="meta-name">${esc(def.name)} <small>${rank}/${def.maxRank}</small></span><span class="meta-desc">${esc(def.desc)}</span><span class="meta-cost">${maxed ? 'MAX' : `${cost} ◆`}</span>`;
       btn.addEventListener('click', (e) => {
@@ -540,10 +617,79 @@ export function bindHud(cb: HudCallbacks): Hud {
       coachText.textContent = next;
     },
 
-    help: (gamepad) => {
-      helpEl.textContent = gamepad
-        ? 'Stick move · Right stick aim · X attack · B spin · A dodge · Y javelin · Q riposte · LB weapon · Start pause'
-        : 'WASD move · Mouse aim · Click / J attack · Right click spin · Space dodge · E javelin · Q riposte · Tab weapon · Esc pause';
+    help: (line) => {
+      helpEl.textContent = line;
+    },
+
+    chart: (cells) => {
+      const paint = (host: HTMLElement, big: boolean) => {
+        host.replaceChildren();
+        for (const cell of cells) {
+          const el = document.createElement('div');
+          el.className = `map-cell ${cell.state}`;
+          el.style.gridColumn = String(cell.col + 1);
+          el.style.gridRow = String(cell.row + 1);
+          el.textContent = big ? `${cell.mark ? `${cell.mark} ` : ''}${cell.name}` : (cell.mark || '·');
+          el.title = cell.name;
+          host.append(el);
+        }
+      };
+      paint(document.getElementById('minimap')!, false);
+      paint(document.getElementById('map-grid')!, true);
+    },
+
+    mapOpen: (open) => {
+      document.getElementById('map-modal')!.hidden = !open;
+      if (open) focusPad('map-close');
+    },
+
+    stamina: (current, max, show) => {
+      const track = document.getElementById('stamina-track')!;
+      track.hidden = !show;
+      document.getElementById('stamina-fill')!.style.width = `${Math.max(0, Math.min(100, (current / Math.max(1, max)) * 100))}%`;
+    },
+
+    padMove: (dx, dy) => {
+      const layer = activePadLayer();
+      if (!layer) return;
+      const list = [...layer.querySelectorAll<HTMLElement>('.pad-target')].filter((el) => el.offsetParent !== null);
+      if (list.length === 0) return;
+      const current = list.find((el) => el.classList.contains('pad-focus')) ?? list[0];
+      const from = current.getBoundingClientRect();
+      let best: HTMLElement | null = null;
+      let bestScore = Infinity;
+      for (const el of list) {
+        if (el === current) continue;
+        const box = el.getBoundingClientRect();
+        const cx = (box.left + box.width / 2) - (from.left + from.width / 2);
+        const cy = (box.top + box.height / 2) - (from.top + from.height / 2);
+        const along = dx !== 0 ? cx * dx : cy * dy;
+        if (along < 12) continue;
+        const lateral = dx !== 0 ? Math.abs(cy) : Math.abs(cx);
+        const score = lateral * 1.4 + along;
+        if (score < bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+      for (const el of list) el.classList.remove('pad-focus');
+      const next = best ?? current;
+      next.classList.add('pad-focus');
+      next.focus();
+    },
+
+    padConfirm: () => {
+      const layer = activePadLayer();
+      if (!layer) return false;
+      const picked = layer.querySelector<HTMLElement>('.pad-target.pad-focus')
+        ?? layer.querySelector<HTMLElement>('.pad-target');
+      if (!picked || picked.offsetParent === null) return false;
+      picked.click();
+      return true;
+    },
+
+    refreshBinds: (binds, device, standard) => {
+      paintBinds(binds, device, standard);
     },
 
     title: (show, seed, meta, opts) => {
@@ -593,7 +739,7 @@ export function bindHud(cb: HudCallbacks): Hud {
       showCards('CHOOSE A RELIC · 1 / 2 / 3 OR CLICK', offers.map((def, idx) => {
         const syn = hasSynergy(def, owned);
         return {
-          className: `choice-card${syn ? ' synergy' : ''}${idx === selected ? ' selected' : ''}`,
+          className: `choice-card pad-target${syn ? ' synergy' : ''}${idx === selected ? ' selected' : ''}`,
           html: `
             <div class="card-top">
               <span class="card-key">${idx + 1}</span>
@@ -611,7 +757,7 @@ export function bindHud(cb: HudCallbacks): Hud {
 
     showSanctuaryOffer: (options, selected) => {
       showCards('LANTERN SANCTUARY · CHOOSE A BLESSING', options.map((opt, idx) => ({
-        className: `choice-card${idx === selected ? ' selected' : ''}`,
+        className: `choice-card pad-target${idx === selected ? ' selected' : ''}`,
         html: `
           <div class="card-top"><span class="card-key">${idx + 1}</span><span class="card-socket">${esc(opt.badge)}</span></div>
           <img src="${pxUrl(opt.icon)}" alt="" />
@@ -623,7 +769,7 @@ export function bindHud(cb: HudCallbacks): Hud {
 
     showWellOffer: (cards, selected) => {
       showCards('MOONWELL · A BOON WITH A CURSE, OR A FIGHT', cards.map((opt, idx) => ({
-        className: `choice-card${idx === selected ? ' selected' : ''}`,
+        className: `choice-card pad-target${idx === selected ? ' selected' : ''}`,
         html: `
           <div class="card-top"><span class="card-key">${idx + 1}</span><span class="card-socket">${esc(opt.badge)}</span></div>
           <img src="${pxUrl(opt.icon)}" alt="" />
@@ -673,11 +819,12 @@ export function bindHud(cb: HudCallbacks): Hud {
         <div class="recap-shards">+${data.shardsEarned} Ember Shards (bank ${meta.shards}) · Pact ${pact}${data.dailyBest !== null ? ` · Daily best ${Math.floor(data.dailyBest).toLocaleString()}` : ''}</div>
         <div class="recap-relics">${relicHtml}</div>
         <div class="recap-actions">
-          <button type="button" id="recap-retry" class="primary">Run it back</button>
-          <button type="button" id="recap-title" class="secondary">Sanctuary</button>
+          <button type="button" id="recap-retry" class="primary pad-target">Run it back</button>
+          <button type="button" id="recap-title" class="secondary pad-target">Sanctuary</button>
         </div>
       `;
       recapWrap.hidden = false;
+      focusPad('recap-retry');
       document.getElementById('recap-retry')!.addEventListener('click', (e) => {
         stop(e);
         cb.onRestart();
@@ -696,6 +843,7 @@ export function bindHud(cb: HudCallbacks): Hud {
 
     paused: (show) => {
       pauseWrap.hidden = !show;
+      if (show) focusPad('resume-btn');
     },
 
     playing: (on) => {

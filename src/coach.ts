@@ -34,9 +34,17 @@ export function saveCoach(step: CoachStep): void {
   }
 }
 
-export function coachText(step: CoachStep): string | null {
+export function coachText(
+  step: CoachStep,
+  glyph?: { move: string; dodge: string; attack: string; spin: string; javelin: string; swap: string; riposte: string; grapple: string },
+): string | null {
   if (step === 'done') return null;
-  return COPY[step];
+  if (!glyph) return COPY[step];
+  if (step === 'move') return `Move with ${glyph.move}. Aim with the mouse or the right stick.`;
+  if (step === 'dodge') return `Lanes and discs mark attacks. Dodge with ${glyph.dodge}. A perfect dodge slows time — the shape tells you where, not only the color.`;
+  if (step === 'strike') return `${glyph.attack} swings a 3-hit combo. ${glyph.spin} spins. ${glyph.javelin} throws a javelin. ${glyph.swap} swaps Broadsword and Halberd.`;
+  if (step === 'riposte') return `Hits fill RIPOSTE. At full, ${glyph.riposte} staggers nearby foes. Taking a hit drains the meter.`;
+  return 'Open doors are walked. Cyan curtains want a dash. Green walls want a climb. Gold rings want the hook.';
 }
 
 export function advanceCoach(step: CoachStep, event: CoachEvent): CoachStep {
