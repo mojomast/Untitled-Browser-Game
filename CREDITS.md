@@ -9,6 +9,7 @@ The PNGs under `public/px/` are from Kyle Durepos's [mojomast/assetrizz](https:/
 - Tiles: `grass`, `cobble`, `dungeon`, `stone`, `moss`, `wall`, `wall_b`, `wood`, `shallow_water`, `lava`, `brick_floor`, `crystal_floor`.
 - VFX flipbooks: `sword_slash`, `dust_kick`, `impact_star`, `spark_burst`, `flame_loop`, `smoke_puff`, `lightning_arc`, `ice_burst`, `heal_burst`.
 - UI & ornate relic/weapon icons under `public/px/ui/` and `public/px/icons/`.
+- Dialogue portraits under `public/px/portraits/` (pack `pixel_32`, `portraits/`): `bell_keeper`, `night_watch`, `lamp_lighter`, `well_keeper`, `map_apprentice`, `path_marker_npc`, `dye_merchant`.
 
 Tangent-space normal maps for sprites and tiles are derived procedurally at load time in `src/assets.ts` (silhouette pillow distance field + Sobel shading relief).
 
