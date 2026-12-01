@@ -20,12 +20,13 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-11-30)
 
-This branch (`pilot/pixel-knight`) is **Pilot E, a proposal**, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight.md](docs/pilots/pixel-knight.md). Nothing in SPEC.md is locked by this pilot except the changelog row that points at it.
+This branch (`pilot/pixel-knight-neon`) is **Pilot E2 (Gemini Neon pass), a proposal** branched from `pilot/pixel-knight`, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight-neon.md](docs/pilots/pixel-knight-neon.md). Nothing in SPEC.md is locked by this pilot except the changelog row that points at it.
 
 Done on this branch:
-- three.js bumped to exactly 0.187.0 (`@types/three` to match). `package-lock.json` is committed. `npm run build` passes.
-- Playable slice: one dungeon, melee, two beetles, a push-crate gate, a locked door with a key, an armored-beetle mini-boss, death and restart. TSL billboard sprites that cast shadows, plus a pixelation + CRT grade with a toggle.
-- Sprites are from Kyle's assetrizz `pixel_32` pack, copied under `public/px/`. See CREDITS.md.
+- three.js 0.187.0 (`three/webgpu` + `three/tsl` + `RenderPipeline`) with automatic WebGL2 fallback and subpath-safe builds (`npm run build -- --base /Untitled-Browser-Game/pilots/pixel-knight-neon/`).
+- Cutting-edge HD-2D graphics: derived tangent-space normal maps on lit shadow-casting billboard sprites, flickering shadow-casting torches, volumetric TSL god-ray shafts, procedural TSL water & lava, GPU compute ambient particles (`renderer.compute()`) with WebGL2 instanced fallback, HDR bloom, hero-tracked tilt-shift DoF, procedural 3D LUT color grading, optional MRT half-res GTAO (`Ultra`), and 4 picture styles + 4 quality presets.
+- Roguelite gameplay depth: seeded 5-room runs with Daily Seed, 7 room types (courtyard, flooded cloister, magma forge, push-crate puzzle vault, sanctuary campfire, elite gauntlet, boss sanctum), 5 enemy archetypes + elites with readable telegraphs, 2 swappable weapon stances (Knight Broadsword & Storm Halberd) + Runic Javelin alt, 12 verb-socket synergy relics, `localStorage` persistent Sanctuary meta-progression, combo/score, end-of-run recap, gamepad support, and accessibility options (Assist Mode, Soft Shake, High-Contrast Telegraphs, Mute).
+- Expanded MIT `pixel_32` sprites/icons from `mojomast/assetrizz` under `public/px/` (see CREDITS.md).
 
 Still true for the repo:
 - **GitHub Pages may not be turned on.** The repo owner must set Settings → Pages → Source to **GitHub Actions**. Until then the deploy job fails; that's expected, not a code bug.
@@ -33,7 +34,7 @@ Still true for the repo:
 
 ## Next up
 
-A person (Kyle, then usr-frank) should play the slice and say whether sprites-in-3D are worth a second pass. Do not grow this branch into Phase 1. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
+A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser (to exercise the native WebGPU compute-particle + `Ultra` GTAO path alongside WebGL2 fallback) and decide whether HD-2D sprites-in-3D and roguelite run structure are worth carrying into Phase 1. Do not grow this branch into Phase 1 until reviewed. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
 
 1. One character, one room, attack, one enemy, death and restart.
 2. Human playtest before any more systems.

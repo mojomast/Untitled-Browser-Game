@@ -1,0 +1,103 @@
+# Pilot E2 — Pixel Knight (Gemini Neon pass)
+
+**This is a proposal, not a decision.** Branched from `pilot/pixel-knight` onto `pilot/pixel-knight-neon`, it tests how far a browser-native **HD-2D roguelite action-adventure** can be pushed on **three.js r187** (`WebGPURenderer` + `TSL` + `RenderPipeline` with automatic WebGL2 fallback) while staying subpath-safe for GitHub Pages (`/Untitled-Browser-Game/pilots/pixel-knight-neon/`). Nothing in `SPEC.md` is locked by this pilot.
+
+---
+
+## 1. Late-2026 Research & Design Findings
+
+### 1a. Top-Down 2.5D Action-Roguelite Game Design
+
+- **Tight Combat Feel (Input Buffering, Cancel Windows, Hitstop):**
+  - Action-roguelites feel sluggish when inputs pressed during recovery frames are dropped. A single-slot **input buffer (~0.15s)** that queues the next swing, spin, javelin, or dodge — paired with **dodge-cancel out of attack recovery** and generous mid-roll **invulnerability frames (i-frames)** — gives crisp responsiveness without requiring frame-perfect inputs ([Standard of Iron RPG Playability](https://adamdjellouli.com/articles/standard_of_iron/rpg_playability); [Fantasy Strike Accessibility Notes](https://www.fantasystrike.com/accessibility)).
+  - **Hitstop (1–4 frames)** on heavy strikes, crits, and kills, immediately followed by a subtle post-hit timescale dip and directional knockback, communicates impact weight while preserving combo flow ([Dead Cells Game Feel & Juice](https://teemo.dev/game-design/dead-cells/systems/game-feel-and-juice/); [Dead Cells Controls & Combat](https://teemo.dev/game-design/dead-cells/systems/controls-and-combat/)).
+  - Readable enemy attacks rely on distinct **pre-impact telegraphs** (color/bloom flash + ground danger lanes, slam discs, or safe-center rings) so players read threats spatially rather than memorizing hidden frames.
+- **Verb-Socket Build Synergies:**
+  - Rather than diluting runs with flat "+5% damage" pickups, top modern roguelites treat a small set of core player verbs (`Attack`, `Spin`, `Dash`, `Javelin`/Cast) as **upgrade sockets** that mutate behavior and trigger cross-verb interactions: status appliers (`Burn`, `Chill`, `Shock`) feeding detonators (`Thermal Shock` shatter nova on Burn + Chill, `Executioner's Fang` guaranteed crits on afflicted targets) plus environmental payoffs like **Wall Slams** ([Hades Core Loop & Combat Inputs](https://teemo.dev/game-design/hades/systems/core-loop-and-combat-inputs/)).
+  - Highlighting active synergies directly on reward cards lets players make meaningful build decisions on their very first run.
+- **Run Structure, Replayability, Onboarding & Accessibility:**
+  - Short, bounded multi-room runs with **reward-labeled branching doors** create tactical risk/reward routing (combat arena vs. magma hazard vs. puzzle vault vs. healing sanctuary vs. elite gauntlet) leading into a signature boss ([Slay the Spire 2 Core Loop](https://teemo.dev/game-design/slay-the-spire-2/systems/core-loop/)).
+  - **Deterministic seeded runs** with a shared **Daily Seed** (`DAILY-YYYY-MM-DD`) and custom seed entry provide instant community replayability ([Slay the Spire 2 Ascension & Modes](https://teemo.dev/game-design/slay-the-spire-2/systems/ascension-and-modes/)).
+  - **Persistent meta-progression** (Ember Shards spent in the Sanctuary on Vitality, Keen Edge, Swift Boots, Arcane Quiver, Aegis Ward) softens early failure without gating core mechanics, while **contextual HUD prompts** replace modal tutorial walls ([Hades Onboarding & First Session](https://teemo.dev/game-design/hades/systems/onboarding-and-first-session/)).
+  - Modern accessibility baselines include an opt-in **Assist Mode** (damage reduction inspired by Hades II's God Mode), **Soft Screen Shake**, **High-Contrast Telegraphs**, **Mute**, and full **Gamepad** support ([Hades II Accessibility Review, Can I Play That?, Nov 2025](https://caniplaythat.com/2025/11/05/hades-ii-accessibility-review/)).
+
+### 1b. Three.js r180–r187 (Late 2026) & HD-2D Rendering Techniques
+
+- **Unified WebGPU + TSL + WebGL2 Fallback (`three/webgpu`, `three/tsl`):**
+  - Three.js r185–r187 consolidates around `WebGPURenderer` with TSL (Three.js Shading Language) node graphs that compile to WGSL on WebGPU and GLSL 3.0 on WebGL2 from the exact same TypeScript code, and `RenderPipeline` replacing the legacy `EffectComposer` ([Three.js WebGPU Post-Processing Manual](https://threejs.org/manual/pages/webgpu-postprocessing.html)).
+  - **r185–r187 highlights:**
+    - `r185` (June/July 2026): Forward+ **Clustered Lighting** replaces `TiledLighting`; cosine-weighted `GTAONode` integration (PR #33654); half-float `SSGINode`.
+    - `r186` (Sept 2026): `SunLight` cascaded shadows; **`PCFSoftShadowMap` removed** in favor of `PCFShadowMap`; quadratic ray stepping in `GTAONode` (PR #33895); `RG11B10` `SSGINode` target (PR #33822); `compileComputeAsync()` ([Three.js Releases](https://github.com/mrdoob/three.js/releases)).
+    - `r187` (Oct 30, 2026): `ClusteredLighting` adds spot lights and WebGL2 fallback (PR #34978); cube-render-target PMREM (`CubeUVReflectionMapping` removed, PR #34585); EON rough-diffuse BRDF (PR #34379); `pixelationPass()` takes plain `Number` pixel size (PR #34543); TSL `isBackgroundDepth()` & `lensDirt` ([Three.js r187 Release Notes](https://github.com/mrdoob/three.js/releases/tag/r187)).
+- **MRT Post-Processing & HDR Grading (`RenderPipeline`):**
+  - Using `pass(scene, camera)` with `setMRT(mrt({ output, normal: packNormalToRGB(normalView) }))` (with `UnsignedByteType` on the normal attachment to cut bandwidth) powers half-resolution screen-space **GTAO** (`ao()` from `GTAONode.js`), HDR **Selective Bloom** (`bloom()` from `BloomNode.js`), **3D LUT color grading** (`lut3D()` from `Lut3DNode.js` — requiring `pipeline.outputColorTransform = false` and explicit `renderOutput()` before LUT sampling), plus `pixelationPass` and `CRT` nodes ([Three.js `webgpu_postprocessing_ssgi`](https://threejs.org/examples/webgpu_postprocessing_ssgi.html)).
+- **GPU Compute Particles with WebGL2 Fallback:**
+  - On WebGPU, `StorageInstancedBufferAttribute` + `storage()` + `Fn(...).compute(count)` executed via `renderer.compute()` updates ambient particles entirely on the GPU without CPU readback ([Three.js `webgpu_tsl_vfx_linkedparticles`](https://threejs.org/examples/webgpu_tsl_vfx_linkedparticles.html); [Three.js Resources — WebGPU Compute Shaders](https://threejsresources.com/webgpu/compute-shaders)). Checking `renderer.backend.isWebGPUBackend` allows a clean zero-allocation instanced fallback on WebGL2.
+- **HD-2D Octopath-Style Lit Pixel Sprites:**
+  - Classic HD-2D combines crisp nearest-filtered pixel sprites with real PBR scene lighting, dynamic torch shadows, volumetric god-ray shafts, tilt-shift depth-of-field centered on the hero's screen plane, warm-vs-cool split-tone grading, and HDR bloom ([HD-2D Web Lab Notes](https://tommyato.com/labs/hd2d/); [HD-2D Style Reference](https://github.com/lemomo-ai/lemo-opuscar/blob/main/styles/hd-2d/DEMO.md)).
+  - To make flat 2D sprites catch directional moonlight and flickering warm torchlight convincingly, tangent-space **normal maps** are generated directly from each sprite's alpha silhouette ("pillow" Chamfer distance field) blended with a 3×3 Sobel shading relief gradient ([SpriteKiln Normal-Map Pipeline](https://github.com/brunocpf/spritekiln)), then rotated by camera yaw into view space (`transformNormalToView`) with horizontal `flipU` sign inversion inside `MeshStandardNodeMaterial`.
+
+---
+
+## 2. What Was Built in Pilot E2
+
+### Cutting-Edge HD-2D Graphics (`src/assets.ts`, `src/billboard.ts`, `src/materials.ts`, `src/particles.ts`, `src/post.ts`)
+
+| System | Implementation | Where |
+|---|---|---|
+| **Normal-Mapped Lit Pixel Sprites** | Procedural tangent-space normal maps (two-pass Chamfer silhouette pillow + 3×3 Sobel relief) uploaded as linear `CanvasTexture`s; sampled in `MeshStandardNodeMaterial` with `flipU` normal-X inversion, yaw-aligned `transformNormalToView`, alpha-tested shadows, HDR `emissiveNode` flashes/auras, and TSL wind sway for foliage. | `src/assets.ts`, `src/billboard.ts` |
+| **Dynamic Torch Shadows & God-Rays** | Shadow-casting directional moonlight + real-time shadow-casting flickering `PointLight` torches (quality-scaled) + additive TSL volumetric Fresnel god-ray shafts with animated drifting dust. | `src/rooms.ts`, `src/materials.ts` |
+| **TSL Procedural Water & Lava** | Pixel-quantized procedural TSL `MeshStandardNodeMaterial` for shimmering caustic water with shoreline foam (Courtyard, Flooded Cloister) and domain-warped glowing molten lava veins that feed HDR bloom (Magma Forge). | `src/materials.ts` |
+| **GPU Compute + Fallback Particles** | Dual-path `ParticleSystem`: WebGPU `StorageInstancedBufferAttribute` + `Fn(...).compute()` ambient dust/embers via `renderer.compute()`; automatic `InstancedBufferAttribute` fallback on WebGL2; plus HDR bouncing burst sparks, crit bursts, frost/burn/heal bursts, and loot glints. | `src/particles.ts` |
+| **HD-2D `RenderPipeline` Post** | Selective HDR `bloom()`, custom TSL 8-tap golden-angle **Tilt-Shift DoF** locked to the hero's projected screen height, procedural 16³ `Data3DTexture` amber-teal **3D LUT** (`outputColorTransform = false` + `renderOutput()` -> `lut3D()`), optional half-res MRT **GTAO** on `Ultra`, plus `pixelationPass` and `CRT` picture styles. | `src/post.ts` |
+| **Quality & Style Controls** | Quality presets (`V` or HUD): `Low`, `Med`, `High` (default), `Ultra` (adds MRT half-res GTAO + 2048px shadows + 2 shadow torches). Picture styles (`P` or HUD): `HD-2D`, `HD-2D Pixel`, `Retro CRT`, `Clean`. | `src/post.ts`, `src/game.ts` |
+
+### Roguelite Gameplay Depth (`src/rooms.ts`, `src/relics.ts`, `src/enemy.ts`, `src/player.ts`, `src/meta.ts`, `src/input.ts`)
+
+- **Seeded 5-Room Runs & Daily Seed (`src/rng.ts`, `src/rooms.ts`):** Deterministic Mulberry32 PRNG driving room branching, enemy rosters, elites, and relic offers. Defaults to `DAILY-YYYY-MM-DD` with custom seed & random seed buttons. Seven room archetypes: `Sunlit Courtyard`, `Flooded Cloister`, `Magma Forge` (lava hazards), `Vault of the Plate` (push-crate puzzle + chest), `Sanctuary Campfire` (heal / max HP / random relic altar), `Elite Gauntlet`, and `Boss Sanctum`. Branching north exit portals display projected next-room labels & reward tags.
+- **5 Enemy Archetypes + Elites (`src/enemy.ts`):** Armored Beetle (telegraphed charge lane), Bone Stalker Skeleton (fast lunging slash lane), Ember Wisp (hovering ranged firebolt caster — bolts are melee-deflectable!), Stone Golem (heavy AoE slam disc), and the **Sovereign Beetle** boss (charge + shockwave annulus with safe inner ring + minion summons). Elite variants gain extra HP, speed, and golden HDR aura.
+- **2 Weapon Stances + Alt Ability (`src/player.ts`, `src/projectiles.ts`, `src/tune.ts`):** Swap freely (`Tab` / `C` / Gamepad `LB`) between **Knight Broadsword** (fast 3-hit combo, wide arc) and **Storm Halberd** (long-reach thrust + sweeping heavy cleaves). Plus **Whirlwind Spin** (`RMB` / `K`), **Runic Javelin** piercing/ricocheting cast (`E` / `L` / `MMB`), **Dodge Roll** with attack-recovery cancel, **i-frames**, **Perfect Dodge** slow-mo + Haste, and **Dash-Strike**.
+- **12 Verb-Socket Relics & Synergies (`src/relics.ts`):** `Cinder Edge`, `Glacial Signet`, `Storm Coil`, `Thermal Shock` (Burn + Chill shatter nova), `Executioner's Fang` (guaranteed crits on statused foes), `Phantom Cloak`, `Vampiric Chalice`, `Aegis Crest`, `Ricochet Rune`, `Whirlwind Talisman`, `Heavy Gauntlets` (+Wall Slam bonus), and `Greed Crown`. Reward modals automatically highlight **Synergy** cards matching your current build.
+- **Persistent Meta-Progression & Scoring (`src/meta.ts`, `src/hud.ts`):** Saved to `localStorage` (`pixel_knight_neon_meta_v1`): Ember Shards, 5 Sanctuary upgrades (`Vitality`, `Keen Edge`, `Swift Boots`, `Arcane Quiver`, `Aegis Ward`), best score, per-day Daily Best, run count, wins, and max combo. Live combo multiplier bar, floating combat numbers, and End-of-Run Recap modal.
+- **Controls, Gamepad & Accessibility (`src/input.ts`, `src/hud.ts`):** Keyboard + mouse + HTML5 Gamepad API (left stick move, right stick aim, face/shoulder combat & menu selection), plus Options drawer with **Soft Shake**, **Assist Mode (-35% dmg taken)**, **High-Contrast Telegraphs**, and **Audio Mute**.
+
+### Assets (`public/px/`, `CREDITS.md`)
+
+- Pulled 44 additional lean MIT-licensed `pixel_32` PNGs (~110 KB total) from Kyle's [`mojomast/assetrizz`](https://github.com/mojomast/assetrizz) (`skeleton`, `wisp`, `golem`, `altar`, `campfire`, `crystal`, `lamppost`, `oak_tree`, `lantern_tree`, `berry_bush`, `brick`, VFX `bolt`/`ice`/`heal`, and 15 relic/weapon icons). All asset paths resolve via `import.meta.env.BASE_URL` for subpath-safe GitHub Pages deploys.
+
+---
+
+## 3. Controls
+
+| Input | Action |
+|---|---|
+| `WASD` / Arrows / Left Stick | Move |
+| Mouse / Right Stick | Aim attacks & javelin |
+| `LMB` / `J` / `F` / Gamepad `A`/`X` | 3-hit combo melee (or Dash-Strike out of dodge) |
+| `RMB` / `K` / Gamepad `B` | Whirlwind Spin (360° AoE) |
+| `Space` / `Shift` / Gamepad `LT` | Dodge Roll (cancels attack recovery; mid-roll i-frames) |
+| `E` / `L` / `MMB` / Gamepad `Y`/`RB` | Runic Javelin (piercing ranged cast) |
+| `Tab` / `C` / Gamepad `LB` | Swap Weapon Stance (Knight Broadsword ↔ Storm Halberd) |
+| `1` / `2` / `3` / Click / D-Pad | Pick Relic or Sanctuary blessing |
+| `P` | Cycle Picture Style (`HD-2D`, `HD-2D Pixel`, `Retro CRT`, `Clean`) |
+| `V` | Cycle Quality Preset (`Low`, `Med`, `High`, `Ultra` + GTAO) |
+| `R` | Restart current seed run |
+
+---
+
+## 4. Verification & Renderer Backend Report
+
+- **Subpath-Safe Builds:** Both `npm run build` and `npm run build -- --base /Untitled-Browser-Game/pilots/pixel-knight-neon/` compiled cleanly (`tsc --noEmit` + `vite build`, 0 TypeScript or bundler errors).
+- **Renderer Path Used in Verification:** Headless Chrome 157 on this Linux VM (SwiftShader ANGLE, no hardware Vulkan/WebGPU adapter) **automatically fell back from `WebGPURenderer` to WebGL2** (`backend: "WebGL2"`, `isComputeParticles: false` -> instanced fallback path) without `?gl=1`, with **0 console or shader errors**.
+- **Tested in Browser:**
+  - Verified all 4 Quality presets (`Low`, `Med`, `High`, **`Ultra` with MRT half-res `GTAONode`**) and all 4 Picture styles (`HD-2D`, `HD-2D Pixel`, `Retro CRT`, `Clean`) at runtime with **0 errors**.
+  - Played full multi-room Daily Seed (`DAILY-2026-11-30`) runs end-to-end: cleared Sunlit Courtyard, Flooded Cloister, and Magma Forge/Boss rooms; verified combo hits, Whirlwind Spin, Runic Javelin, weapon stance swap (`Knight Broadsword` ↔ `Storm Halberd`), 3-card Relic modal & Synergy picking (`Phantom Cloak`, `Storm Coil`), End-of-Run Recap, Options accessibility toggles (`Assist Mode`, `High-Contrast Telegraphs`), and `localStorage` meta-progression persistence (`Vitality 1/3` purchased with earned Ember Shards and confirmed active as `7/7 HP` after a hard page reload).
+
+---
+
+## 5. Remaining Gaps & Next Steps
+
+- **Real WebGPU Hardware Verification:** The WebGPU `renderer.compute()` ambient particle shader path and native WGSL compilation are implemented and typechecked, but this VM lacked a Vulkan/WebGPU adapter; test on a desktop WebGPU browser (Chrome/Edge/Safari on macOS/Windows) to benchmark `Ultra` (GTAO + compute particles) at 60fps.
+- **Audio & Sprite Animation:** Audio remains synthesized Web Audio cues; character walk/attack animations still use procedural hop/swing transforms + flipbook VFX over single-frame per-facing sprites.
+- **Gamepad Hardware Playtest:** HTML5 Gamepad polling and deadzones are wired in `src/input.ts` and ready for physical controller verification.
+- **Chunk Splitting:** The bundled `three/webgpu` chunk is ~942 KB minified (~266 KB gzipped); lazy-loading optional post-processing passes (`GTAONode`, `CRT`) could trim initial download size further if this pilot is chosen for Phase 1.
