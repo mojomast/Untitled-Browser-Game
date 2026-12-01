@@ -125,3 +125,15 @@ Lights and heavies are separate buttons. A light string, a light-light-heavy lau
 ## 9. Kimi bee pass: bigger region, new foes, procedural sound (2026-12-01, still a proposal)
 
 [Bees] for Kyle. The region grows from 11 to 23 rooms. Four new wings hang off the old map behind Phase, Climb, and Hook gates, so old rooms pay off on a revisit. Each wing has a landmark set-piece room, a quiet room, a secret, and a shortcut that opens from the far side. A second Seneschal guards one wing. Rooms come in normal, large (about 1.6x the floor), and grand (about 2.5x) sizes. A seeded low-poly prop kit (InstancedMesh per prop, one shared material) dresses each room, and each room builds its landmark from primitives. Four new foes join, each with its own tell and counter: the Hex Acolyte (rune circles), the Gargoyle (dormant statue, dive slam), the Ember Mite (packs), and the Prism Sentinel (beam lane, deflects from the front). Music is synthesized in the browser: a per-area theme on a lookahead sequencer, with pad, bass, percussion, and lead layers that fade with combat intensity, plus stingers and ducking. Effects are layered voices with small random variation, through one compressed and limited bus. Settings add Music and Effects sliders. Research is in [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swarm.md); pure-logic tests are in `tests/` (`node --experimental-strip-types --test tests/*.test.mjs`). None of this is locked.
+
+## 10. Wave 2: story, journal, difficulty, and an ending (2026-12-01, still a proposal)
+
+Kimi bees for Kyle (t106u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swarm.md) sections 5-8.
+
+- **Story delivery:** a first-run intro (letterboxed slides, Esc skips), then a dialogue panel with pixel portraits from Kyle's [assetrizz](https://github.com/mojomast/assetrizz) (MIT) and typewriter text at 45 chars/s. The first press finishes the line, the next one moves on, and nothing advances on a timer. Every quest step has a start scene and a payoff, so the story follows the objectives. The world pauses while someone is talking.
+- **Area title cards** the first time you enter each of the 23 rooms. **NPCs with barks** (cooldown, no repeats, quiet once you have talked to them).
+- **Lore and journal (B / toolbar):** 14+ lore pages placed in rooms, a hunter's bestiary that unlocks notes at 1/4/10 kills, a stats tab, and a completion %.
+- **Pacing:** a designed intensity curve with rest rooms that never spawn foes, a reward at least every 3 rooms along the quest line, and a short calm music hold after peak fights.
+- **Difficulty:** Story / Normal / Hard (Options). Story and Hard change telegraph length and damage, not only HP. Normal plays as before.
+- **Ending:** the Sovereign's fall plays the ending, then credits, then a results card (rank, time, foes, lore, completion, new achievements) with **New Game+** (tougher foes, elites, remixed spawns) or Title.
+- **Achievements:** 12+, none for just starting. Toasts in play and a list on the title screen.
