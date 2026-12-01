@@ -384,10 +384,51 @@
       body.show-touch #coach { bottom: 230px; }
       body.show-touch #help { display: none; }
 
+
+      /* Quest tracker, toast and waypoint marker. */
+      #quest {
+        pointer-events: none; width: min(300px, 34vw);
+        background: #101826ee; border: 1.5px solid #7ce8ff; box-shadow: 0 0 14px #39c8ff33;
+        padding: 8px 10px; font-size: 13px; line-height: 1.35; color: #e7f7ff;
+      }
+      #quest[hidden] { display: none; }
+      #quest-kicker { font-size: 10px; letter-spacing: 0.16em; color: #7ce8ff; display: flex; justify-content: space-between; gap: 8px; }
+      #quest-title { font-size: 15px; font-weight: 800; color: #ffe29a; letter-spacing: 0.04em; margin: 2px 0; }
+      #quest-hint { color: #d5e6f6; }
+      #quest-next { margin-top: 5px; display: flex; align-items: center; gap: 6px; color: #bfffea; font-weight: 700; }
+      #quest-arrow { display: inline-block; width: 16px; text-align: center; color: #7cffd6; transition: transform 0.15s ease; }
+      #quest-toast {
+        position: absolute; top: 34%; left: 50%; transform: translateX(-50%);
+        text-align: center; padding: 10px 22px; max-width: min(620px, 90vw);
+        background: linear-gradient(90deg, transparent, #0e1a28f2 15%, #0e1a28f2 85%, transparent);
+        border-top: 1px solid #7ce8ff88; border-bottom: 1px solid #7ce8ff88;
+      }
+      #quest-toast[hidden] { display: none; }
+      #quest-toast.fade { opacity: 0; transition: opacity 0.4s ease; }
+      #quest-toast-kicker { font-size: 11px; letter-spacing: 0.2em; color: #7ce8ff; }
+      #quest-toast-title { font-size: 20px; font-weight: 800; letter-spacing: 0.1em; color: #ffe29a; margin: 2px 0; }
+      #quest-toast-sub { font-size: 14px; color: #d5e6f6; }
+      #quest-toast-voice { font-size: 13px; color: #c9b6ff; font-style: italic; margin-top: 4px; }
+      #quest-toast-voice:empty { display: none; }
+      #quest-marker {
+        position: absolute; left: 0; top: 0; width: 34px; height: 34px; margin: -17px 0 0 -17px;
+        display: flex; align-items: center; justify-content: center; pointer-events: none;
+        color: #7cffd6; font-size: 26px; font-weight: 900; text-shadow: 0 0 8px #1affc0, 0 0 2px #000;
+      }
+      #quest-marker[hidden] { display: none; }
+      #quest-marker span { display: block; animation: quest-bob 1.1s ease-in-out infinite; }
+      #quest-marker.edge span { animation: none; }
+      @keyframes quest-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 5px; } }
+      .map-cell.quest { border-color: #7cffd6; box-shadow: 0 0 0 1px #7cffd6, 0 0 10px #1affc088; color: #eafff8; }
+      .map-cell.route { border-color: #7cffd699; border-style: dashed; }
+      #map-quest { color: #bfffea; margin: 4px 0; }
+
       @media (max-width: 860px) {
         #top-center { width: min(92vw, 520px); }
         #objective { max-width: 92vw; }
         #help { display: none; }
+        #quest { width: min(240px, 44vw); font-size: 12px; }
+        #quest-hint { display: none; }
         h1 { font-size: 28px; }
         .recap-grid { grid-template-columns: repeat(2, 1fr); }
         #top-right .hud-btn { padding: 8px; }
@@ -484,6 +525,12 @@
           <button id="opts-toggle" class="hud-btn" type="button" aria-expanded="false">Options</button>
         </div>
         <div id="backend"></div>
+        <div id="quest" hidden aria-live="polite">
+          <div id="quest-kicker"><span>QUEST <span id="quest-step"></span></span><span id="quest-best"></span></div>
+          <div id="quest-title"></div>
+          <div id="quest-hint"></div>
+          <div id="quest-next"><span id="quest-arrow" aria-hidden="true">➤</span><span id="quest-next-text"></span></div>
+        </div>
         <div id="opts-popover" hidden>
           <label class="check"><input type="checkbox" id="opt-shake" /> Soft screen shake [G]</label>
           <label class="check"><input type="checkbox" id="opt-assist" /> Guardian Assist (−35% damage taken)</label>
@@ -514,7 +561,14 @@
         <div id="room-toast-title"></div>
         <div id="room-toast-sub"></div>
       </div>
+      <div id="quest-toast" hidden role="status">
+        <div id="quest-toast-kicker"></div>
+        <div id="quest-toast-title"></div>
+        <div id="quest-toast-sub"></div>
+        <div id="quest-toast-voice"></div>
+      </div>
       <div id="door-layer"></div>
+      <div id="quest-marker" hidden aria-hidden="true"><span>▼</span></div>
       <div id="float-layer"></div>
 
       <div id="choice-modal" hidden>
@@ -528,7 +582,8 @@
         <div class="pause-card" role="dialog" aria-modal="true" aria-labelledby="map-heading">
           <p class="kicker">REGION</p>
           <h2 id="map-heading">Charted halls</h2>
-          <p class="fine">Gold rooms are visited. Dim rooms are seen from a door. S save, ▲ verb, M mini-boss, B boss, ? secret.</p>
+          <p class="fine">Gold rooms are visited. Dim rooms are seen from a door. S save, ▲ verb, M mini-boss, B boss, ? secret. The glowing room is your quest; a dashed one is the next step on the way.</p>
+          <p id="map-quest" class="fine"></p>
           <div id="map-grid"></div>
           <button id="map-close" class="primary pad-target" type="button">Close</button>
         </div>

@@ -369,9 +369,18 @@ export type MapCell = {
   name: string;
   state: 'seen' | 'visited' | 'here';
   mark: string;
+  /** The current quest target. */
+  quest?: boolean;
+  /** The next room on the quest route. */
+  route?: boolean;
 };
 
-export function mapCells(visited: ReadonlySet<AreaId>, here: AreaId | null): MapCell[] {
+export function mapCells(
+  visited: ReadonlySet<AreaId>,
+  here: AreaId | null,
+  questTarget: AreaId | null = null,
+  questNext: AreaId | null = null,
+): MapCell[] {
   const adjacent = new Set<AreaId>();
   for (const id of visited) {
     for (const link of areaById(id).links) adjacent.add(link.to);
@@ -379,14 +388,16 @@ export function mapCells(visited: ReadonlySet<AreaId>, here: AreaId | null): Map
   const cells: MapCell[] = [];
   for (const area of AREAS) {
     const known = visited.has(area.id) || adjacent.has(area.id);
-    if (!known) continue;
+    if (!known && area.id !== questTarget) continue;
     const state = area.id === here ? 'here' : visited.has(area.id) ? 'visited' : 'seen';
     cells.push({
       col: area.col,
       row: area.row,
-      name: state === 'seen' ? 'Unknown' : area.title,
+      name: state === 'seen' && area.id !== questTarget ? 'Unknown' : area.title,
       state,
       mark: area.boss ? 'B' : area.miniboss ? 'M' : area.shrine ? 'S' : area.secret ? '?' : area.grant ? '▲' : '',
+      ...(area.id === questTarget ? { quest: true } : {}),
+      ...(area.id === questNext && area.id !== questTarget ? { route: true } : {}),
     });
   }
   return cells;

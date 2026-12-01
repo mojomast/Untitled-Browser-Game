@@ -131,6 +131,21 @@ export type Hud = {
   spawnFloatText: (screenX: number, screenY: number, text: string, cls?: string) => void;
   setDoorLabels: (labels: { x: number; y: number; title: string; reward: string }[]) => void;
   flashRoomBanner: (title: string, sub: string) => void;
+  quest: (view: QuestView | null) => void;
+  questToast: (kicker: string, title: string, sub: string, voice: string) => void;
+  questMarker: (mark: { x: number; y: number; angle: number; edge: boolean } | null) => void;
+};
+
+export type QuestView = {
+  step: number;
+  total: number;
+  best: number;
+  title: string;
+  hint: string;
+  /** Next hop, e.g. "East door → Flooded Cloister". */
+  next: string;
+  /** Screen angle of the waypoint in radians, 0 = right; null hides the arrow. */
+  angle: number | null;
 };
 
 function esc(value: string): string {
@@ -205,6 +220,19 @@ export function bindHud(cb: HudCallbacks): Hud {
   const roomToast = document.getElementById('room-toast')!;
   const roomToastTitle = document.getElementById('room-toast-title')!;
   const roomToastSub = document.getElementById('room-toast-sub')!;
+  const questEl = document.getElementById('quest')!;
+  const questStep = document.getElementById('quest-step')!;
+  const questBest = document.getElementById('quest-best')!;
+  const questTitle = document.getElementById('quest-title')!;
+  const questHintEl = document.getElementById('quest-hint')!;
+  const questNext = document.getElementById('quest-next-text')!;
+  const questArrow = document.getElementById('quest-arrow')!;
+  const questToastEl = document.getElementById('quest-toast')!;
+  const questMarkerEl = document.getElementById('quest-marker')!;
+  const questMarkerGlyph = questMarkerEl.firstElementChild as HTMLElement;
+  const mapQuest = document.getElementById('map-quest')!;
+  let questToastTimer = 0;
+  let lastQuestKey = '';
   const oathList = document.getElementById('oath-list')!;
   const modList = document.getElementById('mod-list')!;
 
@@ -652,10 +680,12 @@ export function bindHud(cb: HudCallbacks): Hud {
         host.replaceChildren();
         for (const cell of cells) {
           const el = document.createElement('div');
-          el.className = `map-cell ${cell.state}`;
+          el.className = `map-cell ${cell.state}${cell.quest ? ' quest' : ''}${cell.route ? ' route' : ''}`;
           el.style.gridColumn = String(cell.col + 1);
           el.style.gridRow = String(cell.row + 1);
-          el.textContent = big ? `${cell.mark ? `${cell.mark} ` : ''}${cell.name}` : (cell.mark || '·');
+          el.textContent = big
+            ? `${cell.quest ? '◆ ' : ''}${cell.mark ? `${cell.mark} ` : ''}${cell.name}`
+            : (cell.quest ? '◆' : cell.mark || '·');
           el.title = cell.name;
           host.append(el);
         }
@@ -915,6 +945,66 @@ export function bindHud(cb: HudCallbacks): Hud {
         span.textContent = label.reward;
         el.append(strong, span);
       });
+    },
+
+    quest: (view) => {
+      if (!view) {
+        if (!questEl.hidden) questEl.hidden = true;
+        mapQuest.textContent = '';
+        lastQuestKey = '';
+        return;
+      }
+      const key = `${view.step}|${view.total}|${view.best}|${view.title}|${view.hint}|${view.next}`;
+      if (key !== lastQuestKey) {
+        lastQuestKey = key;
+        questEl.hidden = false;
+        const finished = view.step > view.total;
+        questStep.textContent = finished ? 'COMPLETE' : `${view.step}/${view.total}`;
+        questBest.textContent = view.best > 0 ? `BEST ${Math.min(view.best, view.total)}/${view.total}` : '';
+        questTitle.textContent = view.title;
+        questHintEl.textContent = view.hint;
+        questNext.textContent = view.next;
+        mapQuest.textContent = finished ? `Quest line complete.` : `Quest ${view.step}/${view.total}: ${view.title}. ${view.hint}`;
+      }
+      questArrow.style.visibility = view.angle === null ? 'hidden' : 'visible';
+      if (view.angle !== null) questArrow.style.transform = `rotate(${view.angle.toFixed(2)}rad)`;
+    },
+
+    questToast: (kicker, title, sub, voice) => {
+      document.getElementById('quest-toast-kicker')!.textContent = kicker;
+      document.getElementById('quest-toast-title')!.textContent = title;
+      document.getElementById('quest-toast-sub')!.textContent = sub;
+      document.getElementById('quest-toast-voice')!.textContent = voice;
+      questToastEl.hidden = false;
+      questToastEl.classList.remove('fade');
+      window.clearTimeout(questToastTimer);
+      questToastTimer = window.setTimeout(() => {
+        questToastEl.classList.add('fade');
+        questToastTimer = window.setTimeout(() => {
+          questToastEl.hidden = true;
+        }, 450);
+      }, 4200);
+    },
+
+    questMarker: (mark) => {
+      if (!mark) {
+        if (!questMarkerEl.hidden) questMarkerEl.hidden = true;
+        return;
+      }
+      questMarkerEl.hidden = false;
+      let { x, y, edge } = mark;
+      if (!questEl.hidden) {
+        // Never sit under the tracker panel: drop just below it and turn to face the door.
+        const box = questEl.getBoundingClientRect();
+        if (x > box.left - 24 && x < box.right + 24 && y > box.top - 24 && y < box.bottom + 24) {
+          y = box.bottom + 26;
+          edge = true;
+        }
+      }
+      questMarkerEl.classList.toggle('edge', edge);
+      questMarkerEl.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      // ▼ points down at rest; an edge marker turns to face the off-screen door.
+      questMarkerGlyph.style.rotate = edge ? `${(mark.angle - Math.PI / 2).toFixed(2)}rad` : '0rad';
     },
 
     flashRoomBanner: (title, sub) => {

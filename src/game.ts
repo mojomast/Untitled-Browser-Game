@@ -92,6 +92,7 @@ import {
   type Verb,
 } from './region';
 import { actionGlyph, defaultBinds, loadBinds, saveBinds, type Action, type Binds } from './pad';
+import { QUESTS, nextExit, questHint, questIndex } from './quest';
 import { createPool, createRing, spawn, updateFlipbooks } from './vfx';
 
 const GRADES: Grade[] = ['hd2d', 'pixel', 'crt', 'clean'];
@@ -322,6 +323,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   let shrineCd = 0;
   const phaseHits = new Set<number>();
   const reachProblems = auditReachability();
+  let questShown = -1;
   const settledDeaths = new Set<number>();
   const FOCUS_MAX = 100;
   let hitstop = 0;
@@ -520,8 +522,120 @@ export async function createGame(hud: Hud): Promise<Game> {
     pushTags();
   };
 
+  const questTarget = (): AreaId | null => {
+    const idx = questIndex({ verbs, cleared, visited, won });
+    return idx < QUESTS.length ? QUESTS[idx].target : null;
+  };
+
   const paintChart = () => {
-    hud.chart(mapCells(visited, areaId));
+    const target = questTarget();
+    const hop = target && areaId ? nextExit(areaId, target, verbs, shortcuts) : null;
+    hud.chart(mapCells(visited, areaId, target, hop?.to ?? null));
+  };
+
+  const DIR_NAME: Record<Dir, string> = { n: 'North', e: 'East', s: 'South', w: 'West' };
+
+  const questGlyphs = () => ({
+    dodge: actionGlyph('dodge', input.device, input.mappingStandard, binds),
+    grapple: actionGlyph('grapple', input.device, input.mappingStandard, binds),
+  });
+
+  /** Announce step changes, save progress, and steer the tracker, map and marker. */
+  const tickQuest = () => {
+    if (!started) {
+      hud.quest(null);
+      hud.questMarker(null);
+      return;
+    }
+    const idx = questIndex({ verbs, cleared, visited, won });
+    if (idx !== questShown) {
+      const prev = questShown;
+      questShown = idx;
+      if (idx > (meta.questBest ?? 0)) {
+        meta.questBest = idx;
+        saveMeta(meta);
+      }
+      if (!runOver) {
+        const step = QUESTS[idx];
+        if (step) {
+          const heard = meta.questHeard.includes(step.id);
+          const voice = `“${step.voice}” — ${step.speaker}`;
+          if (prev < 0) hud.questToast(`QUEST ${idx + 1}/${QUESTS.length}`, step.title, questHint(step, questGlyphs()), voice);
+          else hud.questToast(`QUEST COMPLETE · ${QUESTS[prev].title}`, `Next: ${step.title}`, questHint(step, questGlyphs()), voice);
+          if (!heard) {
+            meta.questHeard = [...meta.questHeard, step.id];
+            saveMeta(meta);
+          }
+        }
+      }
+    }
+    const step = QUESTS[idx];
+    const playing = !runOver && !paused && !mapOpen && modalMode === 'none' && room !== null && areaId !== null;
+    let markX: number | null = null;
+    let markZ = 0;
+    let next = '';
+    if (!step) {
+      next = 'The Sovereign is defeated.';
+    } else if (areaId === step.target) {
+      const grant = room?.extras.find((e) => e.kind === 'grant');
+      if (step.done.kind === 'verb' && grant) {
+        markX = grant.x;
+        markZ = grant.z;
+        next = `Here · touch the glowing pedestal for ${verbName(step.done.verb)}`;
+      } else if (step.done.kind === 'clear') next = 'Here · defeat the Chain Seneschal';
+      else if (step.done.kind === 'boss') next = 'Here · defeat the Sovereign';
+      else next = 'Here';
+    } else if (areaId) {
+      const hop = nextExit(areaId, step.target, verbs, shortcuts);
+      const exit = hop && room ? room.exits.find((ex) => ex.dir === hop.dir) : undefined;
+      if (hop) {
+        const left = hop.hops - 1;
+        next = `${DIR_NAME[hop.dir]} door → ${areaById(hop.to).title}${left > 0 ? ` · ${left} more` : ''}`;
+        const entrance = entryDir !== null && hop.dir === entryDir;
+        if (!roomCleared && !entrance) next += ' (clear the room first)';
+        if (exit) {
+          markX = exit.x;
+          markZ = exit.z;
+        }
+      } else {
+        next = 'Explore to find a way through.';
+      }
+    }
+    let angle: number | null = null;
+    if (playing && markX !== null) {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const at = projectToScreen(markX, 1.4, markZ);
+      const me = projectToScreen(player.x, 1.0, player.z);
+      angle = Math.atan2(at.y - me.y, at.x - me.x);
+      // Keep the marker clear of the HUD corners; the HUD also nudges it below the tracker.
+      const mx = 64;
+      const top = 120;
+      const bottom = 130;
+      const inside = at.visible && at.x >= mx && at.x <= w - mx && at.y >= top && at.y <= h - bottom;
+      if (inside) {
+        hud.questMarker({ x: at.x, y: at.y - 26, angle, edge: false });
+      } else {
+        const cx = w / 2;
+        const cy = (top + h - bottom) / 2;
+        const a = Math.atan2(at.y - cy, at.x - cx);
+        const dx = Math.cos(a);
+        const dy = Math.sin(a);
+        const t = Math.min(Math.abs((w / 2 - mx) / (dx || 1e-6)), Math.abs(((h - top - bottom) / 2) / (dy || 1e-6)));
+        hud.questMarker({ x: cx + dx * t, y: cy + dy * t, angle: a, edge: true });
+      }
+    } else {
+      hud.questMarker(null);
+    }
+    hud.quest({
+      step: idx + 1,
+      total: QUESTS.length,
+      best: meta.questBest ?? 0,
+      title: step ? step.title : 'The Sovereign falls',
+      hint: step ? questHint(step, questGlyphs()) : 'Every quest in the region is done.',
+      next,
+      angle,
+    });
   };
 
   const enterArea = (id: AreaId, from: Dir | null) => {
@@ -906,6 +1020,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     verbs.clear();
     shortcuts.clear();
     checkpoint = 'courtyard';
+    questShown = -1;
     revives = 2;
     mapOpen = false;
     silenceT = 0;
@@ -1711,6 +1826,8 @@ export async function createGame(hud: Hud): Promise<Game> {
           player.stamina = player.maxStamina;
           audio.heal();
           floatAt(player.x, 1.8, player.z, 'CHECKPOINT', 'heal');
+          const quest = QUESTS[questIndex({ verbs, cleared, visited, won })];
+          if (quest) hud.questToast('SHRINE · CHECKPOINT', quest.title, questHint(quest, questGlyphs()), `“${quest.voice}” — ${quest.speaker}`);
           pushTags();
         } else if (extra.kind === 'grant' && extra.verb && !verbs.has(extra.verb as Verb)) {
           verbs.add(extra.verb as Verb);
@@ -1972,6 +2089,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       hud.help(input.promptLine());
       hud.stamina(player.stamina, player.maxStamina, started && !runOver);
       if (started) paintChart();
+      tickQuest();
       hud.coach(started && !runOver && !paused && modalMode === 'none' ? coachText(coachStep, coachGlyphs()) : null);
 
       const aliveFoes = room.enemies.filter((e) => e.alive && (e.kind !== 'gargoyle' || e.awake)).length;

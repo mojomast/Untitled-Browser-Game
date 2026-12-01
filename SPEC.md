@@ -142,6 +142,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-12-01 | Grok, for Kyle | Pixel Knight Neon pilot: a six-step main quest (src/quest.ts) checked against the region gates, an on-screen tracker, a door waypoint and a quest room glow on the map. Furthest step is kept in the meta save. Proposal only. |
 | 2026-12-01 | Kimi bees, for Kyle | Pixel Knight Neon pilot: 23-room region, four new foes, room sizes and a prop kit, synthesized adaptive music and layered effects. Proposal only; see docs/pilots/pixel-knight-neon.md. |
 | 2026-12-01 | Grok, for Kyle | Pilot E2 combat pass on `pilot/pixel-knight-neon`: light and heavy (hold to charge), string finishers, a poise break, launches, and a shoulder-first gamepad layout. Research appended to docs/pilots/RESEARCH-grok-pass.md. No spec decisions locked. |
 | 2026-12-01 | Grok, for Kyle | Pilot E2 region pass on `pilot/pixel-knight-neon`: fixed 11-room ability map, shrine checkpoints, shards, Bulwark / Lancer / Chanter / Chain Seneschal, standard-gamepad menus with rebinding, dead zone, and rumble. Research appended to docs/pilots/RESEARCH-grok-pass.md. No spec decisions locked. |

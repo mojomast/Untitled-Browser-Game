@@ -36,6 +36,10 @@ export type MetaState = {
   healthShards: number;
   staminaShards: number;
   foundSecrets: string[];
+  /** Furthest main-quest step finished in any run (0 = none). */
+  questBest: number;
+  /** Quest step ids whose intro line has been heard. */
+  questHeard: string[];
 };
 
 export type AccessibilityOpts = {
@@ -75,6 +79,8 @@ function defaultMeta(): MetaState {
     healthShards: 0,
     staminaShards: 0,
     foundSecrets: [],
+    questBest: 0,
+    questHeard: [],
   };
 }
 
@@ -108,6 +114,8 @@ export function loadMeta(): MetaState {
       healthShards: parsed.healthShards ?? 0,
       staminaShards: parsed.staminaShards ?? 0,
       foundSecrets: parsed.foundSecrets ?? [],
+      questBest: typeof parsed.questBest === 'number' ? parsed.questBest : 0,
+      questHeard: Array.isArray(parsed.questHeard) ? parsed.questHeard : [],
     };
   } catch {
     return defaultMeta();
