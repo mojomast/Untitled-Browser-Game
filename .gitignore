@@ -9,3 +9,4 @@ dist/
 # Blender autosaves/backups
 *.blend1
 *.blend2
+node_modules
