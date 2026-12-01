@@ -69,8 +69,6 @@ export const DEBT = [
   'runmods.ts uses localStorage',
   // S6 render assets in the UI: the HUD builds pixel-icon URLs from the three.js asset module
   'hud.ts -> assets.ts',
-  // S5 clock: enemy AI strafing reads the wall clock instead of sim time
-  'enemy.ts uses performance',
 ];
 
 const FOLDER_LAYER = [['core/', 'core'], ['content/', 'content'], ['ports/', 'ports'], ['adapters/three/', 'render'], ['adapters/dom/', 'ui'], ['adapters/', 'platform']];

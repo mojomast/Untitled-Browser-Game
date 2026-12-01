@@ -46,6 +46,8 @@ export type Enemy = {
   vz: number;
   state: 'sleep' | 'idle' | 'patrol' | 'tele' | 'charge' | 'slash' | 'cast' | 'slam' | 'recover' | 'hurt' | 'dead';
   stateT: number;
+  /** Seconds this enemy has been simulated. Drives AI wobble instead of the wall clock. */
+  aliveT: number;
   teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova' | 'blink' | 'mine' | 'bash' | 'chant' | 'thrust' | 'yank' | 'hex' | 'dive' | 'beam' | 'burrow';
   variant: BossVariant;
   mineX: number;
@@ -231,6 +233,7 @@ export function createEnemy(
     vz: 0,
     state: kind === 'boss' || kind === 'gargoyle' ? 'sleep' : kind === 'seneschal' ? 'idle' : 'patrol',
     stateT: 0,
+    aliveT: 0,
     teleKind: 'charge',
     teleDur: 0.5,
     recoverDur: 0.5,
@@ -378,6 +381,7 @@ export function updateEnemy(
   if (!e.alive) {
     e.state = 'dead';
     e.stateT += dt;
+  e.aliveT += dt;
     e.lane.mesh.visible = false;
     e.disc.mesh.visible = false;
     e.rig.walking.value = 0;
@@ -464,7 +468,7 @@ export function updateEnemy(
         faceTarget(e, px, pz);
         const wantDist = 5.4;
         const radial = dist < wantDist - 1.0 ? -1 : dist > wantDist + 1.4 ? 1 : 0;
-        const strafe = Math.sin(e.id + performance.now() * 0.0014) >= 0 ? 1 : -1;
+        const strafe = Math.sin(e.id + e.aliveT * 1.4) >= 0 ? 1 : -1;
         const mx = (e.facingX * radial - e.facingZ * strafe * 0.8) * 2.1 * speedMult;
         const mz = (e.facingZ * radial + e.facingX * strafe * 0.8) * 2.1 * speedMult;
         tryMove(e, mx * dt, mz * dt, solids);
@@ -481,7 +485,7 @@ export function updateEnemy(
       if (inRoom && seePlayer) {
         faceTarget(e, px, pz);
         const radial = dist < 6 ? -1 : dist > 8 ? 1 : 0;
-        const strafe = Math.sin(e.id + performance.now() * 0.0012) >= 0 ? 1 : -1;
+        const strafe = Math.sin(e.id + e.aliveT * 1.2) >= 0 ? 1 : -1;
         tryMove(
           e,
           (e.facingX * radial - e.facingZ * strafe * 0.35) * 2.15 * speedMult * dt,
@@ -581,7 +585,7 @@ export function updateEnemy(
         faceTarget(e, px, pz);
         const wantDist = 4.6;
         const radial = dist < wantDist - 0.8 ? -1 : dist > wantDist + 1.2 ? 1 : 0;
-        const strafe = Math.sin(e.id + performance.now() * 0.0016) >= 0 ? 1 : -1;
+        const strafe = Math.sin(e.id + e.aliveT * 1.6) >= 0 ? 1 : -1;
         tryMove(
           e,
           (e.facingX * radial - e.facingZ * strafe * 0.7) * 2.0 * speedMult * dt,

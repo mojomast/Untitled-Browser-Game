@@ -66,7 +66,7 @@ Every slice keeps gameplay the same. Each comes with an approved test that fails
 | S2 | Content kit: *src/core/contentcheck.ts* validates every cross-reference (quest targets, links, foes, stock, side-quest givers, set-piece areas), and *scripts/export-content.mjs* writes all content as one engine-neutral JSON file with a schema version | n/a (new capability) | Planned |
 | S3 | Storage port: *src/ports/storage.ts* (`KeyValueStore`), *src/adapters/storage-local.ts*, an in-memory store; `meta`, `runmods`, `coach`, `pad` and `game.ts` stop calling `localStorage` directly | `meta`/`runmods` use `localStorage` | Planned |
 | S4 | Content tables move to *src/content/* (areas, quests, bestiary, shop stock, side quests, set pieces, story); old modules re-export them | n/a (content becomes one folder) | Planned |
-| S5 | Clock: enemy strafing uses simulation time, not `performance.now()` | `enemy.ts` uses `performance` | Planned |
+| S5 | Clock: enemy strafing uses simulation time (`Enemy.aliveT`), not `performance.now()` | `enemy.ts` uses `performance` | Done |
 | S6 | HUD icon URLs come from a ui-side helper, not the three.js asset module | `hud.ts -> assets.ts` | Planned |
 | S7 | Audio and input ports: *src/ports/audio.ts* (the cue methods `game.ts` calls) and *src/ports/input.ts* (actions and edges), with null implementations for headless runs | n/a | Planned |
 | S8 | Split `mixed` entities: player movement, projectile flight and enemy AI become core systems over plain records; three.js views subscribe | shrinks `mixed` | Later |
