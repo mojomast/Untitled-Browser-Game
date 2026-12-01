@@ -1,5 +1,6 @@
 import { duckGain, gainToDb, IntensityTracker, layerGains, vary } from './sound/mix';
 import type { Intensity } from './sound/mix';
+import type { AudioCues } from './ports/audio.ts';
 import { barEvents, stepSeconds, themeFor } from './sound/score';
 import type { NoteEvent, Theme } from './sound/score';
 
@@ -47,7 +48,7 @@ function midiToFrequency(midi: number): number {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
-export class AudioBus {
+export class AudioBus implements AudioCues {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
