@@ -70,6 +70,7 @@ import {
   disposeRoom,
   makeBlueprint,
   spawnFoe,
+  updateRoomProps,
   TOTAL_ROOMS,
   type BuiltRoom,
   type PushBlock,
@@ -1886,6 +1887,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
     // Update room torches (organic flicker), props, enemies, boss ring, exit labels
     if (room) {
+      updateRoomProps(room, elapsed);
       for (const t of room.torches) {
         const amp = opts.reducedMotion ? 0.02 : 1;
         const flick = 1 + Math.sin(elapsed * 11 + t.phase) * 0.12 * amp + Math.sin(elapsed * 23 + t.phase * 2) * 0.07 * amp;
