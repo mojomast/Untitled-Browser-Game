@@ -139,6 +139,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-30 | Gemini Neon, for Kyle | Pilot E2 proposal: Pixel Knight HD-2D roguelite pass (docs/pilots/pixel-knight-neon.md) on branch `pilot/pixel-knight-neon` (normal-mapped lit billboards, TSL water/lava/god-rays, DoF/Bloom/3D LUT/GTAO, GPU compute particles w/ WebGL2 fallback, seeded 5-room runs, 12 synergy relics, 2 weapon stances, persistent meta-progression); no spec decisions locked. |
 | 2026-11-30 | Cursor, for Kyle | Pilot E proposal: Pixel Knight 2.5D (docs/pilots/pixel-knight.md). Sprites-in-3D slice on branch `pilot/pixel-knight`; no spec decisions locked. |
 | 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | usr-frank takes Content lead for now and can help with code; Code lead still open |
