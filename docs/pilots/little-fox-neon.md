@@ -206,3 +206,13 @@ Kimi bees for Kyle (t108u/t109u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-ki
 - **Save.** Shop, quest, and arena progress live in a separate `little-fox-neon-extra-v1` save. A broken or missing save loads as empty and never touches the main save.
 - **Wave 4 modules landed with this build, not wired in yet:** settings (volume, key rebinding, colour-blind palettes, text size), fog-of-war, map markers, fast travel, minimap, damage numbers, controller glyphs, autosave, hold-to-skip. They are wired in the next pass.
 - **Checks.** Headless only: strict tsc, `node --test` (83 pass), a vite build at the pilot base, and a Playwright smoke of title, intro, play, and journal with no page errors.
+
+## 13. Wave 4: settings, map, fast travel, and quality of life (2026-12-01, still a proposal)
+
+Kimi bees for Kyle (t109u). Not a SPEC lock.
+
+- **Pause menu.** Esc or Start opens it: Resume, Settings, Journal, Map, Graphics & difficulty (the older drawer), How to play, Restart run, Quit to title. UI moves and confirms play small procedural blips. There are no sound files.
+- **Settings.** Four tabs: Audio (master, music, and effects volume), Controls (rebind every keyboard action, reset to defaults), Display (screen shake, damage numbers, quest tracker, glyph style), and Accessibility (colour-blind palettes, text size, reduced motion, hold-to-skip). Settings apply right away and are saved under `little-fox-neon-settings-v1`.
+- **Map.** A minimap in the corner with fog-of-war that clears as you explore, plus markers for the objective, the merchant, shrines, and found lore. Tab opens the full map. It sits clear of the top bars, and the side panels hide behind it. You can drop up to 8 pins of your own. From a lit shrine, the full map lists the other lit shrines for fast travel. Fast travel is refused during a fight.
+- **Quality of life.** Optional floating damage numbers for hits, crits, heals, and damage taken. Key and button prompts follow the last device used, or the glyph style you pick. Autosave runs on zone changes, quest beats, purchases, and arena clears, with a small save badge. The intro, ending, and credits skip on a 1-second hold with a progress ring.
+- **Checks.** Headless only: strict tsc, `node --test` (85 pass), a vite build at the pilot base, and a Playwright smoke of the pause menu, settings menu, full map, and journal with no page errors. One coordinator fix on top of the bee patch: the full map was squeezed into a thin strip by the side panels.
