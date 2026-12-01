@@ -195,3 +195,14 @@ Kimi bees for Kyle (t106u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swa
 - **Toys, not gates.** Scent Trail and Cloud Hop are booleans on the existing `little-fox-neon-v1` save. A missing or non-boolean field stays locked. Scent draws a short ribbon toward the nearest untaken secret or lore page, and lights the hush mound. Cloud Hop is the glide button while standing on a cloud stone and away from a launch stone: a short hop that ignores only the glass crack.
 - **Fox.** The tail has a slow sway plus the trot wag, the ears flick, jumps and landings squash and stretch, and steps, dodges, and landings kick up a small dust puff.
 - **Tests.** `npm test` runs the existing suite plus `tests/lf-content.test.mjs` (zone routes and creature data). Map cell size is unchanged, so old explored-cell saves keep their meaning.
+
+## 12. Wave 3: merchant, side quests, and arena fights (2026-12-01, still a proposal)
+
+Kimi bees for Kyle (t108u/t109u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swarm.md). Not a SPEC lock.
+
+- **Merchant.** Tender Moss runs the Little Lamp Exchange in the Rootway. Talk to her to open a shop panel. Eight items, paid in shards: Dewdrop Flask, Bark Ward, Foxfire Vial, Heartroot Braid, Mothwing Sigil, Sunlit Edge, Sun-Dial Chart and Storyteller Compass. They give heals, a hit shield, more damage, crits, speed, a revealed map, and a pointer to lore. Prices go up a little in New Game+.
+- **Side quests.** Five optional quests, one from each story speaker (the keeper, the ferry captain, Tender Moss, the orchard hand, the lamplighter): pages for the manual, snappers in the reeds, a lamp in the warrens, moths on the ladder, bells on the high ledge. Accept, progress, and turn-in run through a pure status machine. The journal lists them.
+- **Arena fights.** Four set-piece fights (Warren of the Soil Snapper, Ambush on the Gale Span, Mire Starfall, Kite Cliff Stand). The room seals, waves spawn, and the seal opens when the last wave falls. Each one rewards a charm (thornbloom, gale, mirror, whirlwind).
+- **Save.** Shop, quest, and arena progress live in a separate `little-fox-neon-extra-v1` save. A broken or missing save loads as empty and never touches the main save.
+- **Wave 4 modules landed with this build, not wired in yet:** settings (volume, key rebinding, colour-blind palettes, text size), fog-of-war, map markers, fast travel, minimap, damage numbers, controller glyphs, autosave, hold-to-skip. They are wired in the next pass.
+- **Checks.** Headless only: strict tsc, `node --test` (83 pass), a vite build at the pilot base, and a Playwright smoke of title, intro, play, and journal with no page errors.
