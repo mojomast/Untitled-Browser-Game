@@ -139,6 +139,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-11-30 | Gemini Neon (Cursor), for Kyle | Pilot B2 proposal only on branch `pilot/little-fox-neon` (compute reactive grass, TSL caustic water, volumetric sunbeams, 4 dynamic moods, denoised GTAO + MRT bloom + DOF focus pulls, articulated fox rig, 4 interconnected zones, 4 enemy types, 8 Charms + 3 Duo Synergies, localStorage meta-progression, gamepad support). Write-up & late-2026 research in docs/pilots/little-fox-neon.md. No other spec text changed |
 | 2026-11-30 | Cursor, for Kyle | Pilot proposal only: Little Fox Diorama on branch `pilot/little-fox-diorama` (pastel orthographic garden, splitting slimes, two-plate gate, Moss Warden). Write-up in docs/pilots/little-fox-diorama.md. No other spec text changed |
 | 2026-11-30 | Claude, for usr-frank | Verified the build, committed package-lock.json, added configure-pages to the deploy workflow. No spec content changed |
 | 2026-11-29 | Claude, for usr-frank | Added AGENTS.md (agent instructions, current status, next steps for the prototype); CLAUDE.md now imports it. No spec content changed |

@@ -20,20 +20,19 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-11-30)
 
-This branch is **Pilot B, a proposal** for usr-frank. It is not a locked direction. The write-up is [docs/pilots/little-fox-diorama.md](docs/pilots/little-fox-diorama.md). Other pilots belong on their own branches.
+This branch is **Pilot B2 — Little Fox (Gemini Neon pass)**, a graphics and gameplay-depth improvement proposal branched from `pilot/little-fox-diorama`. It is not a locked direction. The write-up and late-2026 research notes live in [docs/pilots/little-fox-neon.md](docs/pilots/little-fox-neon.md).
 
 On this branch:
-- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with the built-in WebGL2 fallback, TSL toon and wind materials, and a `RenderPipeline` of GTAO, outline, tilt-shift DOF, and FXAA.
-- A playable garden: fox movement and a three-hit melee, dodge with i-frames, block, splitting slimes, two pressure plates and a gate, the Moss Warden mini-boss, hearts, death, and restart.
-- The code is split under `src/game/` and `src/render/`. Feel numbers are placeholders in `src/game/tune.ts`.
-- Played through once on the WebGL2 fallback (`?webgl`): slimes split, both plates opened the gate, the Moss Warden went down. SwiftShader WebGPU created an adapter here and then lost the device, so that path was not the one rendered.
-- `npm run build -- --base /<repo>/pilots/little-fox-diorama/` is how Pages should publish this branch. Vite's own `base` stays `./`, and the source does not hard-code root-absolute asset URLs.
+- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with WebGL2 fallback and automatic `onDeviceLost` recovery, TSL painterly toon lighting, GPU-instanced compute-driven interactive grass (`src/render/grass.ts`), TSL caustic water, orthographic volumetric sunbeams & ground mist, compute ambient weather particles (`src/render/particles.ts`), 4 dynamic moods (`src/render/moods.ts`), and a 4-tier quality `RenderPipeline` (MRT selective bloom, denoised GTAO, outline, tilt-shift DOF with live focus pulls, split-tone color grading, FXAA).
+- Expanded gameplay across 4 connected diorama zones (`src/game/world.ts`): articulated fox rig (`src/game/player.ts`) with Dash-Strike, Timed Parry, 145 ms input buffering, hitstop, and gamepad support (`src/input.ts`); 4 enemy archetypes (`src/game/enemies.ts`); 8 verb-socketed Charms + 3 Duo Synergies (`src/game/charms.ts`); breakable secret walls, 3 hidden Relics, and persistent `localStorage` Sun Shards + Shrine Blessings + end-of-run recap (`src/game/progression.ts`).
+- Played through in headless Chrome on the WebGL2 fallback (`High` quality, 0 console errors): secret wall & Relic #1, Whispering Pond + all 4 moods, West Charm Grove altar & Charm pick, both Sun-Stone plates & glowing conduits opening the Northern Gate, Moss Warden Sanctuary wake, and End-of-Run Recap + persistent shards. Native hardware WebGPU remains to be smoke-tested outside SwiftShader.
+- `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-neon/` builds cleanly with relative paths for GitHub Pages preview publishing.
 
-Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/ (first green deploy 2026-11-30). This branch does not deploy by itself and does not merge to `main`.
+Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/. This branch does not merge to `main` automatically; it is open as a draft PR for review.
 
 ## Next up
 
-A person should play the slice and say whether this direction is worth keeping. Don't treat the pilot as a spec decision. If it is worth keeping, the next chunk is a human playtest of feel (speed, swing timing, slime split, warden), then stop. The gate to anything larger is still that playtest.
+Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and run a human playtest of combat feel (parry window, Dash-Strike, Beetle charge, Moss Warden Phase-2, Charm/Synergy balance) before deciding whether to promote any piece into `SPEC.md`.
 
 ## Commands
 

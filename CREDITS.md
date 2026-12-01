@@ -1,6 +1,6 @@
 # Credits
 
-This branch is a proposal slice (Little Fox Diorama). Everything drawn in it is procedural: meshes, colours, and the synthesized audio in `src/game/audio.ts`. No third-party model or texture pack is shipped.
+This branch is a proposal slice (Pilot B2: Little Fox Diorama — Gemini Neon pass). Everything drawn in it is procedural: articulated Three.js geometry, TSL node/compute shaders (grass, caustic water, volumetric beams, fireflies/leaves/rain), and synthesized Web Audio in `src/game/audio.ts`. No third-party model or texture pack is shipped, keeping the repo lightweight.
 
 | Thing | Source | Licence |
 |---|---|---|
