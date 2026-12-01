@@ -9,7 +9,7 @@ import type { BuildState } from './charms';
 import type { Player, SwingHit } from './player';
 import { checkBlock, hurtPlayer } from './player';
 
-export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss';
+export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker';
 
 export interface Actor {
   id: number;
@@ -189,6 +189,91 @@ export function spawnSlime(
     grace: 0.32,
     alive: true,
     r: radius,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
+    root,
+    body,
+    ring,
+    ringFill: fill,
+    lane,
+    flashU,
+    statusTintU,
+    statusMixU,
+    age: Math.random() * 4,
+  };
+}
+
+/** Reed Lurker: burrows until the fox is close, then rises with a long ring telegraph and lunges. */
+export function spawnLurker(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  atmo: AtmosphereUniforms,
+): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+  const hide = toonMaterial('#3d4a38', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.35, atmo });
+  const reed = toonMaterial('#7d9a55', { flash: flashU, rim: 0.28, atmo });
+  const eyeMat = toonMaterial('#f2e7a8', { atmo });
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const grub = shade(new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.55, 4, 8), hide));
+  grub.rotation.z = Math.PI / 2;
+  grub.position.y = 0.28;
+  body.add(grub);
+  for (let i = 0; i < 5; i++) {
+    const stalk = shade(new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.72, 5), reed), false);
+    const a = (i / 5) * Math.PI * 2;
+    stalk.position.set(Math.cos(a) * 0.28, 0.62, Math.sin(a) * 0.28);
+    stalk.rotation.z = Math.cos(a) * 0.25;
+    body.add(stalk);
+  }
+  const eye = shade(new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), eyeMat), false);
+  eye.position.set(0, 0.34, 0.38);
+  body.add(eye);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial('#d6ff7a', fill, atmo));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.visible = false;
+  ring.renderOrder = 2;
+  scene.add(ring);
+
+  const lane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ring.material);
+  lane.visible = false;
+  scene.add(lane);
+
+  return {
+    id: nextId++,
+    kind: 'lurker',
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp: TUNE.lurker.hp,
+    maxHp: TUNE.lurker.hp,
+    yaw: 0,
+    state: 'idle',
+    stateT: 0,
+    pattern: 'slam',
+    flash: 0,
+    grace: 0.4,
+    alive: true,
+    r: TUNE.lurker.radius,
     aggro: false,
     phase2: false,
     summoned: false,
@@ -767,6 +852,9 @@ export function updateEnemies(
       playerHit = playerHit || hit;
     } else if (actor.kind === 'sprite') {
       updateSprite(actor, projectiles, player, walls, blocks, dt * slowMul, scene);
+    } else if (actor.kind === 'lurker') {
+      const hit = updateLurker(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
+      playerHit = playerHit || hit;
     } else {
       const hit = updateSlime(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
       playerHit = playerHit || hit;
@@ -831,6 +919,83 @@ function split(
   }
   hooks.onSplit(actor.x, actor.z);
   removeActor(actor, scene, selected);
+}
+
+function updateLurker(
+  actor: Actor,
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  blocking: boolean,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  if (dist < TUNE.lurker.aggro && player.z > 16) actor.aggro = true;
+  actor.ring.visible = actor.state === 'telegraph';
+
+  if (!actor.aggro || player.state === 'dead') {
+    actor.state = 'idle';
+    actor.ring.visible = false;
+    return false;
+  }
+
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.yaw = Math.atan2(dx, dz);
+    const step = slide(actor.x, actor.z, actor.r * 0.85, (dx / dist) * 1.55 * dt, (dz / dist) * 1.55 * dt, walls, blocks);
+    actor.x = step.x;
+    actor.z = step.z;
+    actor.state = 'chase';
+    const inReach = dist < TUNE.lurker.reach + actor.r + TUNE.playerRadius;
+    const clear = !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks);
+    if (inReach && clear) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.struck = false;
+    }
+    return false;
+  }
+
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    actor.yaw = Math.atan2(dx, dz);
+    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.lurker.telegraph);
+    actor.ring.scale.setScalar(actor.r + 1.15);
+    if (actor.stateT >= TUNE.lurker.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      actor.struck = false;
+    }
+    return false;
+  }
+
+  if (actor.state === 'attack') {
+    actor.stateT += dt;
+    const step = slide(
+      actor.x,
+      actor.z,
+      actor.r * 0.85,
+      Math.sin(actor.yaw) * TUNE.lurker.lungeSpeed * dt,
+      Math.cos(actor.yaw) * TUNE.lurker.lungeSpeed * dt,
+      walls,
+      blocks,
+    );
+    actor.x = step.x;
+    actor.z = step.z;
+    const hit = touchPlayer(actor, player, blocking, TUNE.lurker.damage, hooks, walls, blocks, iFrameMul);
+    if (actor.stateT >= TUNE.lurker.lunge) {
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return hit;
+  }
+
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.lurker.recover) actor.state = 'chase';
+  return false;
 }
 
 function updateSlime(
@@ -1316,6 +1481,11 @@ function poseActor(actor: Actor): void {
     // Flip beetle upside down and wobble when stunned!
     actor.body.rotation.z = actor.state === 'stunned' ? Math.PI + Math.sin(actor.age * 24) * 0.14 : 0;
     actor.body.position.y = actor.state === 'stunned' ? 0.78 : Math.abs(bob) * 0.6;
+  } else if (actor.kind === 'lurker') {
+    const buried = actor.state === 'idle' || actor.state === 'chase';
+    const rise = buried ? 0.16 : actor.state === 'telegraph' ? 0.42 + Math.min(1, actor.stateT / TUNE.lurker.telegraph) * 0.7 : 1.05;
+    actor.body.position.y = (rise - 0.55) * 0.85;
+    actor.body.rotation.z = actor.state === 'stunned' ? Math.sin(actor.age * 18) * 0.35 : 0;
   } else {
     // Hovering Spore Sprite
     actor.body.position.y = 0.25 + bob * 2.2;

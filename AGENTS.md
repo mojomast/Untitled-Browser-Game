@@ -18,21 +18,21 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-30)
+## Current status (2026-12-01)
 
-This branch is **Pilot B2 — Little Fox (Gemini Neon pass)**, a graphics and gameplay-depth improvement proposal branched from `pilot/little-fox-diorama`. It is not a locked direction. The write-up and late-2026 research notes live in [docs/pilots/little-fox-neon.md](docs/pilots/little-fox-neon.md).
+This branch is **Pilot B2 — Little Fox (Neon)**, a graphics and gameplay proposal branched from `pilot/little-fox-diorama`. It is not a locked direction. The Gemini write-up is [docs/pilots/little-fox-neon.md](docs/pilots/little-fox-neon.md). The 2026-12-01 depth pass notes are in that file's section 5 and in [docs/pilots/RESEARCH-grok-pass.md](docs/pilots/RESEARCH-grok-pass.md).
 
 On this branch:
-- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with WebGL2 fallback and automatic `onDeviceLost` recovery, TSL painterly toon lighting, GPU-instanced compute-driven interactive grass (`src/render/grass.ts`), TSL caustic water, orthographic volumetric sunbeams & ground mist, compute ambient weather particles (`src/render/particles.ts`), 4 dynamic moods (`src/render/moods.ts`), and a 4-tier quality `RenderPipeline` (MRT selective bloom, denoised GTAO, outline, tilt-shift DOF with live focus pulls, split-tone color grading, FXAA).
-- Expanded gameplay across 4 connected diorama zones (`src/game/world.ts`): articulated fox rig (`src/game/player.ts`) with Dash-Strike, Timed Parry, 145 ms input buffering, hitstop, and gamepad support (`src/input.ts`); 4 enemy archetypes (`src/game/enemies.ts`); 8 verb-socketed Charms + 3 Duo Synergies (`src/game/charms.ts`); breakable secret walls, 3 hidden Relics, and persistent `localStorage` Sun Shards + Shrine Blessings + end-of-run recap (`src/game/progression.ts`).
-- Played through in headless Chrome on the WebGL2 fallback (`High` quality, 0 console errors): secret wall & Relic #1, Whispering Pond + all 4 moods, West Charm Grove altar & Charm pick, both Sun-Stone plates & glowing conduits opening the Northern Gate, Moss Warden Sanctuary wake, and End-of-Run Recap + persistent shards. Native hardware WebGPU remains to be smoke-tested outside SwiftShader.
+- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with WebGL2 fallback and automatic `onDeviceLost` recovery, TSL painterly toon lighting, GPU-instanced compute-driven interactive grass (`src/render/grass.ts`), TSL caustic water, orthographic volumetric sunbeams & ground mist, compute ambient weather particles (`src/render/particles.ts`), 4 dynamic moods (`src/render/moods.ts`), and a 4-tier quality `RenderPipeline` (MRT selective bloom, denoised GTAO, outline, tilt-shift DOF with live focus pulls, split-tone color grading, FXAA). The depth pass did not add compute kernels or extra MRTs.
+- Gameplay across the original four zones plus **Lantern Fen** (south arch): Foxfire Pounce, Reed Lurkers, braziers, dew motes, a bell gate, Relic #4, and a mothkeeper quest. Title-screen run modifiers (Standard, Glass Paw, Dusk Rush, Swarm Tide, Relic Hunt) and their bests live in the same `little-fox-neon-v1` save. UI adds a pause card, how-to, objective line, volume, reduced motion, touch controls, and coach marks.
+- Played through in headless Chrome on the WebGL2 fallback (0 console errors): the earlier Neon route (secret wall, pond moods, charm altar, sun-stones, Moss Warden, recap) plus the fen arch, all three braziers, the pounce across the blackwater, the bell, Lantern Heart, three dew motes, and the mothkeeper turn-in. Native hardware WebGPU remains to be smoke-tested outside SwiftShader.
 - `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-neon/` builds cleanly with relative paths for GitHub Pages preview publishing.
 
 Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/. This branch does not merge to `main` automatically; it is open as a draft PR for review.
 
 ## Next up
 
-Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and run a human playtest of combat feel (parry window, Dash-Strike, Beetle charge, Moss Warden Phase-2, Charm/Synergy balance) before deciding whether to promote any piece into `SPEC.md`.
+Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and run a human playtest of combat feel (parry window, Dash-Strike, Foxfire Pounce, Beetle charge, fen bell, Moss Warden Phase-2, Charm/Synergy and modifier balance) before deciding whether to promote any piece into `SPEC.md`.
 
 ## Commands
 

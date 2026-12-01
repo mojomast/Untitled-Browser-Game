@@ -1,7 +1,18 @@
+import type { Input } from '../input';
 import type { MoodId, MoodSpec } from '../render/moods';
 import type { QualityTier } from '../render/pipeline';
 import { SYNERGIES, type BuildState, type CharmId, type CharmSpec } from './charms';
-import { BLESSINGS, type BlessingId, type PlayerSettings, type ProgressionStore } from './progression';
+import {
+  BLESSINGS,
+  MODIFIERS,
+  MOTE_GOAL,
+  RELIC_GOAL,
+  type BlessingId,
+  type PlayerSettings,
+  type ProgressionStore,
+  type RunModifier,
+  type TouchMode,
+} from './progression';
 
 export interface HudCallbacks {
   onQualityChange: (q: QualityTier) => void;
@@ -11,6 +22,10 @@ export interface HudCallbacks {
   onBuyBlessing: (id: BlessingId) => void;
   onNewRun: () => void;
   onReplaySeed: () => void;
+  onResume: () => void;
+  onAbandon: () => void;
+  onModifier: (id: RunModifier) => void;
+  onDismissHint: (id: string) => void;
 }
 
 export interface RecapData {
@@ -24,9 +39,14 @@ export interface RecapData {
   kills: number;
   parries: number;
   relics: number;
+  motes: number;
+  questDone: boolean;
+  modifier: RunModifier;
+  completion: number;
   shardsEarned: number;
   newBestTime: boolean;
   newBestScore: boolean;
+  paceNote: string;
 }
 
 export function formatTime(sec: number): string {
@@ -42,7 +62,22 @@ export class Hud {
   private scorePill: HTMLElement;
   private shardPill: HTMLElement;
   private relicPill: HTMLElement;
+  private motePill: HTMLElement;
+  private pouncePill: HTMLElement;
+  private modPill: HTMLElement;
   private comboPill: HTMLElement;
+  private objective: HTMLElement;
+  private pause: HTMLElement;
+  private help: HTMLElement;
+  private coach: HTMLElement;
+  private coachTitle: HTMLElement;
+  private coachBody: HTMLElement;
+  private touchUi: HTMLElement;
+  private modifierRow: HTMLElement;
+  private optVolume: HTMLInputElement;
+  private volReadout: HTMLElement;
+  private optMotion: HTMLInputElement;
+  private optTouch: HTMLSelectElement;
   private charmStrip: HTMLElement;
   private boss: HTMLElement;
   private bossFill: HTMLElement;
@@ -78,6 +113,8 @@ export class Hud {
   private rendererLabel = '';
   private callbacks: HudCallbacks | null = null;
   private currentOffer: CharmSpec[] = [];
+  private coachId: string | null = null;
+  private activeModifier: RunModifier = 'standard';
 
   constructor() {
     this.hearts = must('#hearts');
@@ -85,7 +122,22 @@ export class Hud {
     this.scorePill = must('#score-pill');
     this.shardPill = must('#shard-pill');
     this.relicPill = must('#relic-pill');
+    this.motePill = must('#mote-pill');
+    this.pouncePill = must('#pounce-pill');
+    this.modPill = must('#mod-pill');
     this.comboPill = must('#combo-pill');
+    this.objective = must('#objective');
+    this.pause = must('#pause');
+    this.help = must('#help');
+    this.coach = must('#coach');
+    this.coachTitle = must('#coach-title');
+    this.coachBody = must('#coach-body');
+    this.touchUi = must('#touch-ui');
+    this.modifierRow = must('#modifier-row');
+    this.optVolume = must('#opt-volume') as HTMLInputElement;
+    this.volReadout = must('#vol-readout');
+    this.optMotion = must('#opt-motion') as HTMLInputElement;
+    this.optTouch = must('#opt-touch') as HTMLSelectElement;
     this.charmStrip = must('#charm-strip');
     this.boss = must('#boss');
     this.bossFill = must('#boss-fill');
@@ -151,8 +203,101 @@ export class Hud {
     this.optGentle.addEventListener('change', () => {
       this.callbacks?.onSettingsChange({ gentleMode: this.optGentle.checked });
     });
+    this.optMotion.addEventListener('change', () => {
+      this.callbacks?.onSettingsChange({ reducedMotion: this.optMotion.checked });
+    });
+    this.optVolume.addEventListener('input', () => {
+      const masterVolume = Number(this.optVolume.value) / 100;
+      this.volReadout.textContent = `${this.optVolume.value}%`;
+      this.callbacks?.onSettingsChange({ masterVolume });
+    });
+    this.optTouch.addEventListener('change', () => {
+      this.callbacks?.onSettingsChange({ touchControls: this.optTouch.value as TouchMode });
+    });
     must('#new-run').addEventListener('click', () => this.callbacks?.onNewRun());
     must('#replay-seed').addEventListener('click', () => this.callbacks?.onReplaySeed());
+    must('#resume').addEventListener('click', () => this.callbacks?.onResume());
+    must('#abandon').addEventListener('click', () => this.callbacks?.onAbandon());
+    must('#pause-restart').addEventListener('click', () => this.callbacks?.onNewRun());
+    must('#pause-settings').addEventListener('click', () => this.toggleSettings(true));
+    must('#title-help').addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.showHelp(true);
+    });
+    must('#pause-help').addEventListener('click', () => this.showHelp(true));
+    must('#help-close').addEventListener('click', () => this.showHelp(false));
+    must('#coach-ok').addEventListener('click', () => {
+      if (this.coachId) this.callbacks?.onDismissHint(this.coachId);
+      this.coach.hidden = true;
+      this.coachId = null;
+    });
+    this.bindTouch(must('#stick'), must('#stick-knob'));
+  }
+
+  /** Pointer joystick and face buttons. Wired once; the game supplies the input bus. */
+  attachInput(input: Input): void {
+    const press = (el: string, down: () => void, up?: () => void) => {
+      const node = must(el);
+      node.addEventListener('pointerdown', (event) => {
+        event.preventDefault();
+        node.setPointerCapture(event.pointerId);
+        down();
+      });
+      const release = (event: Event) => {
+        event.preventDefault();
+        up?.();
+      };
+      node.addEventListener('pointerup', release);
+      node.addEventListener('pointercancel', release);
+    };
+    press('#touch-attack', () => input.pulseAttack(), () => input.releaseAttack());
+    press('#touch-dodge', () => input.pulseDodge());
+    press('#touch-pounce', () => input.pulsePounce());
+    press('#touch-pause', () => input.pulseMenu());
+    press(
+      '#touch-block',
+      () => input.setVirtualBlock(true),
+      () => input.setVirtualBlock(false),
+    );
+    this.touchMove = (x, y) => input.setVirtualMove(x, y);
+  }
+
+  private touchMove: (x: number, y: number) => void = () => {};
+
+  private bindTouch(stick: HTMLElement, knob: HTMLElement): void {
+    let pointer = -1;
+    const place = (event: PointerEvent) => {
+      const rect = stick.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = event.clientX - cx;
+      let dy = event.clientY - cy;
+      const max = rect.width * 0.38;
+      const len = Math.hypot(dx, dy) || 1;
+      const clamped = Math.min(max, len);
+      dx = (dx / len) * clamped;
+      dy = (dy / len) * clamped;
+      knob.style.left = `${rect.width / 2 + dx - 24}px`;
+      knob.style.top = `${rect.height / 2 + dy - 24}px`;
+      this.touchMove(dx / max, -dy / max);
+    };
+    const reset = () => {
+      pointer = -1;
+      knob.style.left = '32px';
+      knob.style.top = '32px';
+      this.touchMove(0, 0);
+    };
+    stick.addEventListener('pointerdown', (event) => {
+      pointer = event.pointerId;
+      stick.setPointerCapture(event.pointerId);
+      place(event);
+    });
+    stick.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== pointer) return;
+      place(event);
+    });
+    stick.addEventListener('pointerup', reset);
+    stick.addEventListener('pointercancel', reset);
   }
 
   bind(callbacks: HudCallbacks): void {
@@ -179,7 +324,13 @@ export class Hud {
     this.optContrast.checked = settings.highContrast;
     this.optLargeHud.checked = settings.largeHud;
     this.optGentle.checked = settings.gentleMode;
+    this.optMotion.checked = settings.reducedMotion;
+    const pct = Math.round(Math.min(1, Math.max(0, settings.masterVolume)) * 100);
+    this.optVolume.value = String(pct);
+    this.volReadout.textContent = `${pct}%`;
+    this.optTouch.value = settings.touchControls;
     document.body.classList.toggle('large-hud', settings.largeHud);
+    document.body.classList.toggle('reduced-motion', settings.reducedMotion);
   }
 
   toggleSettings(force?: boolean): void {
@@ -193,9 +344,32 @@ export class Hud {
 
   renderTitleMeta(store: ProgressionStore): void {
     const d = store.data;
-    const best = d.bestTimeSec !== null ? `Best ${formatTime(d.bestTimeSec)}` : 'No clear yet';
-    this.titleMeta.textContent = `Sun Shards: ✦ ${d.shards} · Runs: ${d.totalRuns} (${d.victories} wins) · ${best} · High Score: ${d.bestScore}`;
+    this.activeModifier = d.lastModifier;
+    const row = store.modifierRecord(d.lastModifier);
+    const modName = MODIFIERS.find((m) => m.id === d.lastModifier)?.name ?? 'Standard';
+    const best = row.bestTimeSec !== null ? `${modName} best ${formatTime(row.bestTimeSec)}` : `${modName}: no clear yet`;
+    const pounce = d.pounceUnlocked ? 'Foxfire Pounce learned' : 'Pounce still hidden in the fen';
+    this.titleMeta.textContent = `✦ ${d.shards} shards · ${d.victories}/${d.totalRuns} clears · ${best} · score ${row.bestScore} · ${pounce} · fen rites ${d.fenQuestsCleared}`;
+    this.renderModifierRow();
     this.renderBlessingGrid(this.titleBlessings, store);
+  }
+
+  private renderModifierRow(): void {
+    this.modifierRow.innerHTML = '';
+    for (const mod of MODIFIERS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mod-chip';
+      btn.setAttribute('aria-pressed', mod.id === this.activeModifier ? 'true' : 'false');
+      btn.innerHTML = `<strong>${mod.name}</strong><span>${mod.blurb}</span>`;
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.activeModifier = mod.id;
+        this.renderModifierRow();
+        this.callbacks?.onModifier(mod.id);
+      });
+      this.modifierRow.append(btn);
+    }
   }
 
   private renderBlessingGrid(container: HTMLElement, store: ProgressionStore): void {
@@ -242,17 +416,65 @@ export class Hud {
     score: number;
     shards: number;
     relics: number;
+    motes: number;
     combo: number;
     zone: string;
     moodName: string;
+    objective: string;
+    modifier: RunModifier;
+    rushLate: boolean;
+    pounce: 'hidden' | 'ready' | 'cooling';
+    pounceRatio: number;
   }): void {
     this.timerPill.textContent = formatTime(opts.timeSec);
+    this.timerPill.classList.toggle('late', opts.rushLate);
     this.scorePill.textContent = `${opts.score} pts`;
     this.shardPill.textContent = `✦ ${opts.shards}`;
-    this.relicPill.textContent = `◈ ${opts.relics}/3`;
+    this.relicPill.textContent = `◈ ${opts.relics}/${RELIC_GOAL}`;
+    this.motePill.textContent = `dew ${opts.motes}/${MOTE_GOAL}`;
     this.comboPill.hidden = opts.combo <= 1;
     this.comboPill.textContent = `x${opts.combo} COMBO`;
     this.zonePill.textContent = `${opts.zone} · ${opts.moodName}`;
+    const mod = MODIFIERS.find((m) => m.id === opts.modifier);
+    this.modPill.hidden = opts.modifier === 'standard';
+    this.modPill.textContent = mod?.name ?? '';
+    this.objective.hidden = opts.objective.length === 0;
+    this.objective.textContent = opts.objective;
+    this.pouncePill.hidden = opts.pounce === 'hidden';
+    this.pouncePill.classList.toggle('ready', opts.pounce === 'ready');
+    this.pouncePill.textContent = opts.pounce === 'ready' ? 'Pounce ready' : `Pounce ${Math.ceil(opts.pounceRatio * 10) / 10}s`;
+  }
+
+  showCoach(id: string, title: string, body: string, alreadySeen: boolean): void {
+    if (alreadySeen || this.coachId === id) return;
+    if (!this.coach.hidden && this.coachId && this.coachId !== id) return;
+    this.coachId = id;
+    this.coachTitle.textContent = title;
+    this.coachBody.textContent = body;
+    this.coach.hidden = false;
+  }
+
+  showPause(show: boolean): void {
+    this.pause.hidden = !show;
+    if (show) {
+      const resume = must('#resume');
+      resume.focus();
+    }
+  }
+
+  showHelp(show: boolean): void {
+    this.help.hidden = !show;
+    if (show) must('#help-close').focus();
+  }
+
+  helpOpen(): boolean {
+    return !this.help.hidden;
+  }
+
+  setTouchVisible(on: boolean): void {
+    this.touchUi.hidden = !on;
+    document.body.classList.toggle('touch-on', on);
+    if (!on) this.touchMove(0, 0);
   }
 
   setBuild(build: BuildState, charmLookup: (id: CharmId) => CharmSpec): void {
@@ -344,17 +566,22 @@ export class Hud {
     const badges: string[] = [];
     if (recap.newBestTime) badges.push('NEW BEST TIME!');
     if (recap.newBestScore) badges.push('NEW HIGH SCORE!');
+    const modName = MODIFIERS.find((m) => m.id === recap.modifier)?.name ?? 'Standard';
     this.endBody.textContent =
       (recap.won
-        ? `Sanctuary cleared! Earned ✦ ${recap.shardsEarned} Sun Shards (bank: ✦ ${store.data.shards}). `
-        : `You kept ✦ ${recap.shardsEarned} Sun Shards (bank: ✦ ${store.data.shards}) toward permanent blessings. `) +
+        ? `${modName} clear. Earned ✦ ${recap.shardsEarned} Sun Shards (bank: ✦ ${store.data.shards}). `
+        : `You kept ✦ ${recap.shardsEarned} Sun Shards (bank: ✦ ${store.data.shards}). `) +
+      (recap.questDone ? 'The mothkeeper remembers you. ' : '') +
+      (recap.paceNote ? `${recap.paceNote} ` : '') +
       badges.join(' ');
 
     this.endStats.innerHTML = `
       <div class="stat-box"><div class="stat-val">${formatTime(recap.timeSec)}</div><div class="stat-lbl">Time</div></div>
       <div class="stat-box"><div class="stat-val">${recap.score}</div><div class="stat-lbl">Score</div></div>
       <div class="stat-box"><div class="stat-val">x${recap.maxCombo}</div><div class="stat-lbl">Max Combo</div></div>
-      <div class="stat-box"><div class="stat-val">${recap.relics}/3</div><div class="stat-lbl">Relics</div></div>
+      <div class="stat-box"><div class="stat-val">${recap.relics}/${RELIC_GOAL}</div><div class="stat-lbl">Relics</div></div>
+      <div class="stat-box"><div class="stat-val">${recap.motes}/${MOTE_GOAL}</div><div class="stat-lbl">Dew</div></div>
+      <div class="stat-box"><div class="stat-val">${Math.round(recap.completion * 100)}%</div><div class="stat-lbl">Explored</div></div>
     `;
     this.renderBlessingGrid(this.endBlessings, store);
   }
@@ -370,6 +597,10 @@ export class Hud {
     this.manual.hidden = true;
     this.charmModal.hidden = true;
     this.settingsDrawer.hidden = true;
+    this.pause.hidden = true;
+    this.help.hidden = true;
+    this.coach.hidden = true;
+    this.coachId = null;
   }
 }
 

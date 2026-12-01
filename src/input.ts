@@ -22,18 +22,24 @@ export class Input {
   attackEdge = false;
   attackHeld = false;
   dodgeEdge = false;
+  pounceEdge = false;
   blockHeld = false;
   blockEdge = false;
   restartEdge = false;
   shakeEdge = false;
   moodEdge = false;
-  settingsEdge = false;
+  /** Escape or gamepad Start. Not preventDefault'd, so the browser can leave fullscreen. */
+  menuEdge = false;
   startEdge = false;
   choiceEdge: number | null = null;
 
   private prevBlock = false;
   private padMoveX = 0;
   private padMoveY = 0;
+  private virtualMoveX = 0;
+  private virtualMoveY = 0;
+  private virtualBlock = false;
+  private virtualAttack = false;
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
@@ -55,7 +61,7 @@ export class Input {
     });
     target.addEventListener('mousedown', (e) => {
       const el = e.target as HTMLElement | null;
-      if (el?.closest('#title, #end, #charm-modal, #settings-drawer, #top-controls, button, select, input')) return;
+      if (el?.closest('#title, #end, #charm-modal, #settings-drawer, #pause, #help, #touch-ui, #top-controls, button, select, input, label')) return;
       if (e.button === 0) {
         this.mouseLeft = true;
         this.attackEdge = true;
@@ -83,9 +89,44 @@ export class Input {
     const ky =
       (this.isDown('KeyW') || this.isDown('ArrowUp') ? 1 : 0) -
       (this.isDown('KeyS') || this.isDown('ArrowDown') ? 1 : 0);
-    const x = Math.abs(kx) > 0 ? kx : this.padMoveX;
-    const y = Math.abs(ky) > 0 ? ky : this.padMoveY;
+    let x = Math.abs(kx) > 0 ? kx : this.padMoveX;
+    let y = Math.abs(ky) > 0 ? ky : this.padMoveY;
+    if (Math.abs(x) < 0.01 && Math.abs(y) < 0.01) {
+      x = this.virtualMoveX;
+      y = this.virtualMoveY;
+    }
     return { x, y };
+  }
+
+  /** Touch stick. x right, y up the screen. Values are already normalized. */
+  setVirtualMove(x: number, y: number): void {
+    this.virtualMoveX = Math.max(-1, Math.min(1, x));
+    this.virtualMoveY = Math.max(-1, Math.min(1, y));
+  }
+
+  setVirtualBlock(down: boolean): void {
+    this.virtualBlock = down;
+  }
+
+  pulseAttack(): void {
+    this.attackEdge = true;
+    this.virtualAttack = true;
+  }
+
+  releaseAttack(): void {
+    this.virtualAttack = false;
+  }
+
+  pulseDodge(): void {
+    this.dodgeEdge = true;
+  }
+
+  pulsePounce(): void {
+    this.pounceEdge = true;
+  }
+
+  pulseMenu(): void {
+    this.menuEdge = true;
   }
 
   rumble(strong: number, weak: number, durationMs: number, disabled: boolean): void {
@@ -121,10 +162,11 @@ export class Input {
     ) {
       this.dodgeEdge = true;
     }
+    if (this.pressed.has('KeyQ') || this.pressed.has('KeyF')) this.pounceEdge = true;
     if (this.pressed.has('KeyR')) this.restartEdge = true;
     if (this.pressed.has('KeyV')) this.shakeEdge = true;
     if (this.pressed.has('KeyM')) this.moodEdge = true;
-    if (this.pressed.has('Escape')) this.settingsEdge = true;
+    if (this.pressed.has('Escape')) this.menuEdge = true;
     if (this.pressed.has('Enter')) this.startEdge = true;
     if (this.pressed.has('Digit1')) this.choiceEdge = 0;
     if (this.pressed.has('Digit2')) this.choiceEdge = 1;
@@ -170,8 +212,13 @@ export class Input {
       if (edge(1) || edge(6)) this.dodgeEdge = true;
       // LB(4), Y(3) -> Block/Parry
       padBlockHeld = btn(4) || btn(3);
-      // Start(9) -> Start / Confirm; Select(8) -> Restart
-      if (edge(9) || edge(0)) this.startEdge = true;
+      // A(0) confirms menus. Start(9) pauses or confirms the title. R3(11) pounces.
+      if (edge(0)) this.startEdge = true;
+      if (edge(9)) {
+        this.menuEdge = true;
+        this.startEdge = true;
+      }
+      if (edge(11)) this.pounceEdge = true;
       if (edge(8)) this.restartEdge = true;
       if (edge(14)) this.choiceEdge = 0;
       if (edge(12)) this.choiceEdge = 1;
@@ -182,8 +229,8 @@ export class Input {
       this.padPrev = [];
     }
 
-    this.attackHeld = this.mouseLeft || this.isDown('KeyJ') || padAttackHeld;
-    this.blockHeld = this.mouseRight || this.isDown('KeyL') || padBlockHeld;
+    this.attackHeld = this.mouseLeft || this.isDown('KeyJ') || padAttackHeld || this.virtualAttack;
+    this.blockHeld = this.mouseRight || this.isDown('KeyL') || padBlockHeld || this.virtualBlock;
     this.blockEdge = this.blockHeld && !this.prevBlock;
     this.prevBlock = this.blockHeld;
     this.pressed.clear();
@@ -196,7 +243,8 @@ export class Input {
     this.restartEdge = false;
     this.shakeEdge = false;
     this.moodEdge = false;
-    this.settingsEdge = false;
+    this.menuEdge = false;
+    this.pounceEdge = false;
     this.startEdge = false;
     this.choiceEdge = null;
   }

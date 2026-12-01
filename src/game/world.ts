@@ -69,8 +69,47 @@ export interface BreakableProp {
   wallBox?: AABB;
 }
 
+export interface Brazier {
+  id: number;
+  x: number;
+  z: number;
+  lit: boolean;
+  flame: THREE.Mesh;
+}
+
+export interface DewMote {
+  id: number;
+  x: number;
+  z: number;
+  taken: boolean;
+  mesh: THREE.Group;
+}
+
+export interface FenBell {
+  x: number;
+  z: number;
+  hits: number;
+  cleared: boolean;
+  lock: number;
+  mesh: THREE.Group;
+}
+
+export interface Mothkeeper {
+  x: number;
+  z: number;
+  bob: THREE.Group;
+  greeted: boolean;
+  thanked: boolean;
+}
+
+export interface FenGate {
+  t: number;
+  bars: THREE.Group;
+  box: AABB;
+}
+
 export interface EnemySpawn {
-  kind: 'slime' | 'beetle' | 'sprite';
+  kind: 'slime' | 'beetle' | 'sprite' | 'lurker';
   x: number;
   z: number;
 }
@@ -86,6 +125,12 @@ export interface World {
   altars: CharmAltar[];
   relics: SecretRelic[];
   breakables: BreakableProp[];
+  water: Circle[];
+  braziers: Brazier[];
+  motes: DewMote[];
+  bell: FenBell;
+  keeper: Mothkeeper;
+  fenGate: FenGate;
   lilyPads: { mesh: THREE.Mesh; baseY: number; phase: number }[];
   shafts: THREE.Mesh[];
   lanternGlows: THREE.Mesh[];
@@ -206,6 +251,230 @@ export function applyMoodToWorld(scene: THREE.Scene, world: World, mood: MoodSpe
   }
 }
 
+/**
+ * Lantern Fen, south of the Sunlit Courtyard. A blackwater channel blocks walking;
+ * Foxfire Pounce (unlocked by lighting the braziers) crosses it. The far bank holds
+ * Reed Lurkers, a three-strike bell, and Relic #4 behind a rising reed gate.
+ * Layout numbers are a pilot placeholder, not a SPEC lock.
+ */
+function buildLanternFen(
+  scene: THREE.Scene,
+  walls: AABB[],
+  selected: THREE.Object3D[],
+  atmo: AtmosphereUniforms,
+  shafts: THREE.Mesh[],
+  lanternGlows: THREE.Mesh[],
+  lilyPads: { mesh: THREE.Mesh; baseY: number; phase: number }[],
+  relics: SecretRelic[],
+): {
+  water: Circle[];
+  braziers: Brazier[];
+  motes: DewMote[];
+  bell: FenBell;
+  keeper: Mothkeeper;
+  fenGate: FenGate;
+} {
+  const cream = toonMaterial('#d7efe4', { rim: 0.22, atmo });
+  const dark = toonMaterial('#6e8f86', { rim: 0.2, atmo });
+  const moss = toonMaterial('#8fbf98', { rim: 0.24, atmo });
+  const plinthMat = toonMaterial('#c9ddd4', { rim: 0.12, atmo });
+  const wood = toonMaterial('#c4a06a', { rim: 0.2, atmo });
+
+  const plinth = shade(new THREE.Mesh(new THREE.BoxGeometry(15.2, 1.35, 10.6), plinthMat), false);
+  plinth.position.set(0, -0.68, 21.6);
+  scene.add(plinth);
+  const ground = shade(new THREE.Mesh(new THREE.PlaneGeometry(14.4, 9.8), groundMaterial(atmo)), false);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(0, 0.004, 21.6);
+  scene.add(ground);
+
+  addWall(scene, walls, -7.25, 21.5, 0.8, 10.2, 1.35, dark);
+  addWall(scene, walls, 7.25, 21.5, 0.8, 10.2, 1.35, moss);
+  addWall(scene, walls, 0, 26.45, 14.8, 0.8, 1.45, cream);
+
+  const water: Circle[] = [];
+  for (const wx of [-5.5, -3.65, -1.8, 0, 1.8, 3.65, 5.5]) {
+    water.push({ x: wx, z: 21.05, r: 1.22 });
+  }
+  // One shared shore material. Radius sits just inside the walk-stop (collision 1.22 + fox 0.42)
+  // so the fox stands on grass at the painted edge. Seven disks cover the solid channel.
+  const poolR = 1.42;
+  const poolMat = waterMaterial(atmo, 0, 0, poolR, true);
+  const bedMat = toonMaterial('#1d3e48', { rim: 0, atmo });
+  for (const px of [-5.5, -3.65, -1.8, 0, 1.8, 3.65, 5.5]) {
+    const bed = new THREE.Mesh(new THREE.CircleGeometry(poolR, 22), bedMat);
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.set(px, 0.02, 21.05);
+    scene.add(bed);
+    const poolGeo = new THREE.CircleGeometry(poolR, 28);
+    poolGeo.rotateX(-Math.PI / 2);
+    const pool = new THREE.Mesh(poolGeo, poolMat);
+    pool.position.set(px, 0.09, 21.05);
+    pool.renderOrder = 1;
+    scene.add(pool);
+  }
+
+  const padMat = toonMaterial('#3f8f62', { rim: 0.25, atmo });
+  const pad = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.38, 0.04, 10), padMat), false);
+  pad.position.set(0, 0.12, 21.05);
+  scene.add(pad);
+  lilyPads.push({ mesh: pad, baseY: 0.12, phase: 1.2 });
+
+  const fenRng = createRng(0x51f0e);
+  const reedGeo = new THREE.ConeGeometry(0.07, 0.85, 5);
+  reedGeo.translate(0, 0.42, 0);
+  const reeds: { x: number; y: number; z: number; s: number; ry: number }[] = [];
+  for (let i = 0; i < 28; i++) {
+    const side = i < 14 ? 19.55 : 22.55;
+    reeds.push({
+      x: -6.2 + fenRng() * 12.4,
+      y: 0,
+      z: side + (fenRng() - 0.5) * 0.35,
+      s: 0.8 + fenRng() * 0.55,
+      ry: fenRng() * 6,
+    });
+  }
+  windField(scene, reedGeo, '#6ea35a', 0.34, reeds, false, atmo);
+
+  addLantern(scene, -5.6, 17.2, dark, emissiveCrystalMaterial('#d7fff0', '#9ef0c8', 2.4), lanternGlows);
+  addLantern(scene, 5.7, 17.35, dark, emissiveCrystalMaterial('#d7fff0', '#9ef0c8', 2.1), lanternGlows);
+
+  const shaftGeo = new THREE.CylinderGeometry(0.42, 1.2, 11.5, 14, 1, true);
+  shaftGeo.translate(0, 5.75, 0);
+  const beam = new THREE.Mesh(shaftGeo, volumetricShaftMaterial(atmo));
+  beam.position.set(0, 0.05, 23.4);
+  beam.renderOrder = 4;
+  scene.add(beam);
+  shafts.push(beam);
+  const mist = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), groundMistMaterial(atmo));
+  mist.rotation.x = -Math.PI / 2;
+  mist.position.set(0, 0.16, 21.2);
+  mist.renderOrder = 2;
+  scene.add(mist);
+
+  const hillGeo = new THREE.ConeGeometry(1, 1.65, 6);
+  hillGeo.translate(0, 0.82, 0);
+  const hillMat = toonMaterial('#b7e2c8', { rim: 0.16, atmo });
+  for (const [hx, hz, hs] of [
+    [-9.4, 22.5, 2.1],
+    [9.3, 23.2, 2.3],
+    [0, 28.6, 2.6],
+  ] as const) {
+    const hill = shade(new THREE.Mesh(hillGeo, hillMat), false);
+    hill.position.set(hx, 0, hz);
+    hill.scale.setScalar(hs);
+    scene.add(hill);
+  }
+
+  const braziers: Brazier[] = [];
+  const bowlMat = toonMaterial('#d9c7a4', { rim: 0.2, atmo });
+  for (const [id, bx, bz] of [
+    [0, -3.3, 18.7],
+    [1, 0.15, 17.85],
+    [2, 3.45, 18.75],
+  ] as const) {
+    const g = new THREE.Group();
+    const bowl = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.28, 0.28, 8), bowlMat));
+    bowl.position.y = 0.34;
+    const leg = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.36, 6), dark));
+    leg.position.y = 0.16;
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), emissiveCrystalMaterial('#ffe7a0', '#ffb24a', 2.8));
+    flame.position.y = 0.62;
+    flame.visible = false;
+    g.add(leg, bowl, flame);
+    g.position.set(bx, 0, bz);
+    scene.add(g);
+    selected.push(g);
+    braziers.push({ id, x: bx, z: bz, lit: false, flame });
+  }
+
+  const motes: DewMote[] = [];
+  for (const [id, mx, mz] of [
+    [0, 4.3, 17.35],
+    [1, 0, 21.05],
+    [2, 2.55, 25.4],
+  ] as const) {
+    const g = new THREE.Group();
+    const drop = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), emissiveCrystalMaterial('#bff7ff', '#7ad7ff', 2.6));
+    drop.position.y = 0.55;
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.025, 6, 14), pulseMaterial('#e7fbff', '#9ae7ff', 0.7));
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = 0.55;
+    g.add(drop, halo);
+    g.position.set(mx, 0, mz);
+    scene.add(g);
+    selected.push(g);
+    motes.push({ id, x: mx, z: mz, taken: false, mesh: g });
+  }
+
+  const bob = new THREE.Group();
+  const keeperMat = toonMaterial('#f4e2b0', { rim: 0.4, atmo });
+  const wingMat = toonMaterial('#d5fff1', { rim: 0.45, atmo });
+  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), keeperMat), false);
+  const wingL = shade(new THREE.Mesh(new THREE.CircleGeometry(0.34, 3), wingMat), false);
+  const wingR = shade(new THREE.Mesh(new THREE.CircleGeometry(0.34, 3), wingMat), false);
+  wingL.position.set(-0.32, 0.08, 0);
+  wingR.position.set(0.32, 0.08, 0);
+  wingL.rotation.y = 0.6;
+  wingR.rotation.y = -0.6;
+  const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), emissiveCrystalMaterial('#fff3c4', '#ffd36a', 2.4));
+  lamp.position.set(0, -0.22, 0.12);
+  bob.add(body, wingL, wingR, lamp);
+  bob.position.y = 1.15;
+  const keeperRoot = new THREE.Group();
+  const post = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.7, 6), wood));
+  post.position.y = 0.35;
+  keeperRoot.add(post, bob);
+  keeperRoot.position.set(-4.35, 0, 17.55);
+  scene.add(keeperRoot);
+  selected.push(keeperRoot);
+  lanternGlows.push(lamp);
+  const keeper: Mothkeeper = { x: -4.35, z: 17.55, bob, greeted: false, thanked: false };
+
+  const bellGroup = new THREE.Group();
+  const bellPost = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.35, 6), wood));
+  bellPost.position.y = 0.68;
+  const bellMesh = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), emissiveCrystalMaterial('#fff1c2', '#ffc14d', 2.2));
+  bellMesh.scale.set(1, 0.82, 1);
+  bellMesh.position.y = 1.35;
+  const clapper = shade(new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), dark), false);
+  clapper.position.y = 1.18;
+  bellGroup.add(bellPost, bellMesh, clapper);
+  bellGroup.position.set(0, 0, 23.62);
+  scene.add(bellGroup);
+  selected.push(bellGroup);
+  const bell: FenBell = { x: 0, z: 23.62, hits: 0, cleared: false, lock: 0, mesh: bellGroup };
+
+  const bars = new THREE.Group();
+  const reedMat = toonMaterial('#6d9a58', { rim: 0.3, atmo });
+  for (let i = 0; i < 11; i++) {
+    const bar = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.55, 5), reedMat));
+    bar.position.set(-3.3 + i * 0.66, 0.78, 0);
+    bars.add(bar);
+  }
+  bars.position.set(0, 0, 24.5);
+  scene.add(bars);
+  const fenGate: FenGate = {
+    t: 0,
+    bars,
+    box: { minX: -6.9, maxX: 6.9, minZ: 24.2, maxZ: 24.85 },
+  };
+
+  const relicGroup = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), emissiveCrystalMaterial('#c8fff0', '#7dffe0', 3.2));
+  core.position.y = 0.58;
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.04, 6, 18), emissiveCrystalMaterial('#fff6d1', '#ffd66b', 2.0));
+  halo.position.y = 0.58;
+  relicGroup.add(core, halo);
+  relicGroup.position.set(0, 0, 25.45);
+  relicGroup.visible = false;
+  scene.add(relicGroup);
+  selected.push(relicGroup);
+  relics.push({ id: 3, name: 'Lantern Heart', x: 0, z: 25.45, taken: false, mesh: relicGroup });
+
+  return { water, braziers, motes, bell, keeper, fenGate };
+}
+
 export function buildWorld(
   scene: THREE.Scene,
   selected: THREE.Object3D[],
@@ -279,8 +548,10 @@ export function buildWorld(
   const walls: AABB[] = [];
 
   // --- OUTER PERIMETER WALLS ---
-  // South & North end walls
-  addWall(scene, walls, 0, 15.85, 18.2, 0.9, 1.35, cream);
+  // South end wall, split for the Lantern Fen arch. North end wall stays shut.
+  addWall(scene, walls, -5.4, 15.85, 7.4, 0.9, 1.35, cream);
+  addWall(scene, walls, 5.4, 15.85, 7.4, 0.9, 1.35, cream);
+  addArch(scene, 0, 15.85, 0, 3.4, moss);
   addWall(scene, walls, 0, -22.75, 18.2, 0.9, 1.5, dark);
 
   // West spine wall (split at z = 1.4..4.2 for West Charm Grove arch)
@@ -544,6 +815,22 @@ export function buildWorld(
       scale: best.scale * (0.78 + rand() * 0.42),
       phase: rand() * Math.PI * 2,
       hue: Math.min(1, Math.max(0, best.hue + (rand() - 0.5) * 0.22)),
+    });
+  }
+  // Separate RNG so the fen meadow does not reshuffle the seeded garden layout.
+  const fenRng = createRng(seed ^ 0x51f0e);
+  for (let n = 0; n < 280 && grassSpots.length < 1850 + 64; n++) {
+    const x = -6.1 + fenRng() * 12.2;
+    const z = 16.9 + fenRng() * 8.8;
+    if (Math.abs(z - 21.05) < 1.45) continue;
+    if (Math.hypot(x + 4.35, z - 17.55) < 1.15) continue;
+    if (Math.hypot(x, z - 23.15) < 1.05) continue;
+    grassSpots.push({
+      x,
+      z,
+      scale: 0.72 + fenRng() * 0.48,
+      phase: fenRng() * Math.PI * 2,
+      hue: 0.42 + fenRng() * 0.2,
     });
   }
   const grass = createGrassSystem(scene, grassSpots, atmo);
@@ -821,6 +1108,8 @@ export function buildWorld(
     });
   }
 
+  const fen = buildLanternFen(scene, walls, selected, atmo, shafts, lanternGlows, lilyPads, relics);
+
   // --- SEEDED ENEMY ENCOUNTER PLACEMENTS ---
   const jitter = () => (rand() - 0.5) * 1.1;
   const enemySpawns: EnemySpawn[] = [
@@ -837,6 +1126,9 @@ export function buildWorld(
     // East Watchtower Ruins: Beetle + Sprite guarding Charm Altar #2
     { kind: 'beetle', x: 11.4, z: -5.2 },
     { kind: 'sprite', x: 13.8, z: -4.1 },
+    // Lantern Fen far bank, south of the painted pools so they stand on grass
+    { kind: 'lurker', x: -4.35, z: 23.5 },
+    { kind: 'lurker', x: 4.4, z: 23.55 },
   ];
 
   const world: World = {
@@ -850,6 +1142,12 @@ export function buildWorld(
     altars,
     relics,
     breakables,
+    water: fen.water,
+    braziers: fen.braziers,
+    motes: fen.motes,
+    bell: fen.bell,
+    keeper: fen.keeper,
+    fenGate: fen.fenGate,
     lilyPads,
     shafts,
     lanternGlows,
@@ -891,8 +1189,23 @@ export function resetWorld(world: World): void {
   }
   for (const relic of world.relics) {
     relic.taken = false;
-    relic.mesh.visible = true;
+    relic.mesh.visible = relic.id !== 3;
   }
+  for (const brazier of world.braziers) {
+    brazier.lit = false;
+    brazier.flame.visible = false;
+  }
+  for (const mote of world.motes) {
+    mote.taken = false;
+    mote.mesh.visible = true;
+  }
+  world.bell.hits = 0;
+  world.bell.cleared = false;
+  world.bell.lock = 0;
+  world.keeper.greeted = false;
+  world.keeper.thanked = false;
+  world.fenGate.t = 0;
+  world.fenGate.bars.position.y = 0;
   for (const prop of world.breakables) {
     prop.broken = false;
     prop.hp = prop.maxHp;

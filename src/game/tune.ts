@@ -47,6 +47,30 @@ export const TUNE = {
     damage: 2,
     lungeSpeed: 10.5,
   },
+  /**
+   * Foxfire Pounce — placeholder leap tuned so a southward jump clears the
+   * Lantern Fen blackwater (about 2.4 units deep) and still stops on walls.
+   * Not a locked SPEC number.
+   */
+  pounce: {
+    speed: 18.5,
+    time: 0.46,
+    cooldown: 1.35,
+    iframes: 0.32,
+    landRadius: 1.85,
+    landDamage: 2,
+  },
+  lurker: {
+    hp: 3,
+    radius: 0.52,
+    aggro: 6.8,
+    telegraph: 0.64,
+    lunge: 0.26,
+    lungeSpeed: 9.2,
+    recover: 0.55,
+    reach: 1.2,
+    damage: 1,
+  },
   slime: {
     speed: [2.25, 2.7, 3.25],
     radius: [0.64, 0.45, 0.31],

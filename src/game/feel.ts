@@ -7,6 +7,7 @@ export class Feel {
   reduced = false;
   private attackAt = -1e9;
   private dodgeAt = -1e9;
+  private pounceAt = -1e9;
 
   noteAttack(): void {
     this.attackAt = performance.now();
@@ -14,6 +15,10 @@ export class Feel {
 
   noteDodge(): void {
     this.dodgeAt = performance.now();
+  }
+
+  notePounce(): void {
+    this.pounceAt = performance.now();
   }
 
   takeAttack(): boolean {
@@ -32,12 +37,24 @@ export class Feel {
     return false;
   }
 
+  takePounce(): boolean {
+    if (performance.now() - this.pounceAt <= TUNE.bufferMs) {
+      this.pounceAt = -1e9;
+      return true;
+    }
+    return false;
+  }
+
   peekAttack(): boolean {
     return performance.now() - this.attackAt <= TUNE.bufferMs;
   }
 
   peekDodge(): boolean {
     return performance.now() - this.dodgeAt <= TUNE.bufferMs;
+  }
+
+  peekPounce(): boolean {
+    return performance.now() - this.pounceAt <= TUNE.bufferMs;
   }
 
   freeze(seconds: number): void {

@@ -93,10 +93,13 @@ Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Ze
 | Dodge Roll (i-frames) | Space / Shift / K | B / LT |
 | Block / Timed Parry | Right click / L | LB |
 | Choose Charm | Click / 1, 2, 3 | D-pad + A |
+| Foxfire Pounce | Q / F, while moving | R3 |
 | Cycle Mood | M | — |
-| Settings & Quality | Esc / gear button | — |
+| Pause | Esc | Start |
+| How to play / Settings | Pause card, or the gear button | — |
 | Restart Run | R | Select / Back |
 | Toggle Reduced Shake | V | — |
+| Touch | On-screen stick, Attack, Dodge, Leap, Block, Pause | — |
 
 ---
 
@@ -118,5 +121,17 @@ Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Ze
   - Entered **Moss Warden Sanctuary**, woke the boss (boss bar + petal slam telegraph), and verified the **End-of-Run Recap & Shrine Blessings** panel (rank `B`, score `9250`, max combo `x8`, kept Sun Shards persisted to `localStorage`).
 - **Remaining gaps / next steps:**
   - Hardware WebGPU pass (desktop Chrome/Edge/Safari Technology Preview) to confirm native WGSL compute performance and 60+ fps on Ultra quality.
-  - Human feel playtest of parry timing (`190 ms`), Bramble Beetle charge speed, Charm/Synergy balance, and Moss Warden Phase-2 tuning.
+  - Human feel playtest of parry timing (`190 ms`), Bramble Beetle charge speed, Charm/Synergy balance, Moss Warden Phase-2 tuning, Foxfire Pounce distance, and the fen bell.
   - Replace procedural meshes with authored CC0/Blender `.glb` hero/enemy models and richer Foley audio if the team chooses this pilot direction.
+
+---
+
+## 5. Grok depth & UI pass (proposal, 2026-12-01)
+
+Still not a SPEC lock. Research for this pass is in [RESEARCH-grok-pass.md](RESEARCH-grok-pass.md). Numbers below are placeholders.
+
+- **Lantern Fen** south of the Sunlit Courtyard, through a split in the south wall. Blackwater is solid on foot and skipped during Foxfire Pounce. Three braziers teach the leap and save it in `localStorage` (`pounceUnlocked`) even if the run ends. A mothkeeper, three dew motes, a three-strike bell, two Reed Lurkers, a rising reed gate, and Relic #4 (Lantern Heart) form one quest. Clearing it is recorded on the end-of-run recap (`fenQuestsCleared`).
+- **Reed Lurker** (`src/game/enemies.ts`): buries in the reeds, telegraphs, then lunges. The bell stuns living lurkers.
+- **Run modifiers** on the title card, remembered as `lastModifier`: Standard, Glass Paw (1 heart, score ×1.4), Dusk Rush (3:00 pace, ×1.15, +400 if cleared inside the pace), Swarm Tide (extra spawns, ×1.1), Relic Hunt (the north gate wants a relic first; rank caps at B without all four relics). Per-modifier best time and score are stored beside the global bests.
+- **UI:** title with modifier chips and a How to play card; HUD objective line, relic count `/4`, dew, and pounce readiness; pause (Escape, Start, or hiding the tab) with Resume; settings for master volume, reduced motion, and touch (`auto` / `on` / `off`) in addition to the existing quality, mood, and accessibility toggles; coach marks that dismiss once and stay dismissed; results include modifier, quest, pace, and completion. Touch controls are a stick plus Attack, Block, Dodge, Leap, and Pause.
+- **Rendering budget:** no new compute kernels and no extra MRTs. Fen reeds are another `InstancedMesh`. Weather particles wrap a little farther south so they can drift over the fen. Grass adds a separate seeded patch (the original meadow loop is unchanged). WebGL2 remains the fallback.

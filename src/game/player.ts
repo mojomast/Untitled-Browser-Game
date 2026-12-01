@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { UniformNode } from 'three/webgpu';
 import { uniform, vec3 } from 'three/tsl';
-import { lineBlocked, slide, wrapAngle, type AABB, type Circle } from './collision';
+import { hits, lineBlocked, slide, wrapAngle, type AABB, type Circle } from './collision';
 import { TUNE } from './tune';
 import { shade, slashArcMaterial, toonMaterial } from '../render/materials';
 import type { AtmosphereUniforms } from '../render/moods';
@@ -14,7 +14,7 @@ export interface Target {
   r: number;
   alive: boolean;
   grace: number;
-  kind: 'slime' | 'beetle' | 'sprite' | 'boss';
+  kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker';
 }
 
 export interface SwingHit {
@@ -26,7 +26,7 @@ export interface SwingHit {
   isDashStrike: boolean;
 }
 
-export type PlayerState = 'free' | 'attack' | 'dodge' | 'dead';
+export type PlayerState = 'free' | 'attack' | 'dodge' | 'pounce' | 'dead';
 
 export interface Player {
   x: number;
@@ -44,6 +44,9 @@ export interface Player {
   flash: number;
   parryTimer: number;
   parryGlow: number;
+  pounceCd: number;
+  /** Run-time gate. The permanent unlock lives in the save. */
+  pounceEnabled: boolean;
   vx: number;
   vz: number;
   moveSpeed: number;
@@ -316,6 +319,8 @@ export function createPlayer(
     flash: 0,
     parryTimer: 0,
     parryGlow: 0,
+    pounceCd: 0,
+    pounceEnabled: false,
     vx: 0,
     vz: 0,
     moveSpeed: 0,
@@ -369,6 +374,7 @@ export function resetPlayer(player: Player, x: number, z: number, maxHp: number)
   player.flash = 0;
   player.parryTimer = 0;
   player.parryGlow = 0;
+  player.pounceCd = 0;
   player.vx = 0;
   player.vz = 0;
   player.moveSpeed = 0;
@@ -390,6 +396,7 @@ export interface PlayerInput {
   attack: boolean;
   attackHeld: boolean;
   dodge: boolean;
+  pounce: boolean;
   block: boolean;
   blockEdge: boolean;
 }
@@ -399,6 +406,8 @@ export interface PlayerStep {
   attacked: boolean;
   dashStruck: boolean;
   dodged: boolean;
+  pounced: boolean;
+  pounceLanded: boolean;
   swingActive: boolean;
   swingX: number;
   swingZ: number;
@@ -419,6 +428,7 @@ export function updatePlayer(
   input: PlayerInput,
   walls: readonly AABB[],
   blocks: readonly Circle[],
+  water: readonly Circle[],
   targets: readonly Target[],
   mods: PlayerModifiers,
   build: BuildState,
@@ -427,6 +437,8 @@ export function updatePlayer(
   let attacked = false;
   let dashStruck = false;
   let dodged = false;
+  let pounced = false;
+  let pounceLanded = false;
   let swingActive = false;
 
   player.bladeGlowU.value.set(mods.bladeColor);
@@ -434,7 +446,17 @@ export function updatePlayer(
   if (player.state === 'dead') {
     player.root.rotation.z = THREE.MathUtils.damp(player.root.rotation.z, 1.2, 6, dt);
     sync(player);
-    return { hits: hitsOut, attacked, dashStruck, dodged, swingActive: false, swingX: player.x, swingZ: player.z };
+    return {
+      hits: hitsOut,
+      attacked,
+      dashStruck,
+      dodged,
+      pounced,
+      pounceLanded,
+      swingActive: false,
+      swingX: player.x,
+      swingZ: player.z,
+    };
   }
 
   player.age += dt;
@@ -442,6 +464,7 @@ export function updatePlayer(
   player.flash = Math.max(0, player.flash - dt * 3.4);
   player.dodgeCd = Math.max(0, player.dodgeCd - dt);
   player.dashStrikeTimer = Math.max(0, player.dashStrikeTimer - dt);
+  player.pounceCd = Math.max(0, player.pounceCd - dt);
   player.parryTimer = Math.max(0, player.parryTimer - dt);
   player.parryGlow = Math.max(0, player.parryGlow - dt * 3.2);
   player.swingPulse = Math.max(0, player.swingPulse - dt * 4.5);
@@ -455,13 +478,14 @@ export function updatePlayer(
   }
 
   const aimLen = Math.hypot(input.aimX, input.aimZ);
-  if (player.state !== 'dodge' && player.state !== 'attack' && aimLen > 0.2) {
+  if (player.state !== 'dodge' && player.state !== 'attack' && player.state !== 'pounce' && aimLen > 0.2) {
     player.yaw = Math.atan2(input.aimX, input.aimZ);
   }
 
   const prevX = player.x;
   const prevZ = player.z;
   const baseSpeed = TUNE.playerSpeed * mods.speedMul;
+  const groundCircles = blocks.concat(water);
 
   if (player.state === 'dodge') {
     player.stateT += dt;
@@ -472,13 +496,32 @@ export function updatePlayer(
       player.dodgeX * TUNE.rollSpeed * mods.speedMul * dt,
       player.dodgeZ * TUNE.rollSpeed * mods.speedMul * dt,
       walls,
-      blocks,
+      groundCircles,
     );
     player.x = moved.x;
     player.z = moved.z;
     if (player.stateT >= TUNE.rollTime) {
       player.state = 'free';
       player.dashStrikeTimer = TUNE.dashStrikeWindow;
+    }
+  } else if (player.state === 'pounce') {
+    player.stateT += dt;
+    const moved = slide(
+      player.x,
+      player.z,
+      TUNE.playerRadius,
+      player.dodgeX * TUNE.pounce.speed * dt,
+      player.dodgeZ * TUNE.pounce.speed * dt,
+      walls,
+      blocks,
+    );
+    player.x = moved.x;
+    player.z = moved.z;
+    if (player.stateT >= TUNE.pounce.time) {
+      player.state = 'free';
+      player.stateT = 0;
+      pounceLanded = true;
+      ejectFromCircles(player, player.dodgeX, player.dodgeZ, walls, groundCircles);
     }
   } else if (player.state === 'attack') {
     const isDash = player.isDashStrike;
@@ -494,12 +537,12 @@ export function updatePlayer(
         Math.sin(player.attackYaw) * TUNE.dashStrike.lungeSpeed * dt,
         Math.cos(player.attackYaw) * TUNE.dashStrike.lungeSpeed * dt,
         walls,
-        blocks,
+        groundCircles,
       );
       player.x = moved.x;
       player.z = moved.z;
     } else {
-      drift(player, input.moveX, input.moveZ, baseSpeed * TUNE.attackMove * dt, walls, blocks);
+      drift(player, input.moveX, input.moveZ, baseSpeed * TUNE.attackMove * dt, walls, groundCircles);
     }
 
     if (u >= spec.active[0] && u <= spec.active[1]) {
@@ -511,7 +554,7 @@ export function updatePlayer(
       const dmg =
         spec.damage +
         (isDash ? (build.has('whirlwind') ? 1 : 0) + mods.finisherBonus : player.combo === 2 ? mods.finisherBonus : 0);
-      collectHits(player, targets, range, arc, dmg, player.combo, isDash, walls, blocks, hitsOut);
+      collectHits(player, targets, range, arc, dmg, player.combo, isDash, walls, groundCircles, hitsOut);
     }
 
     if ((input.attack || input.attackHeld) && u >= TUNE.comboQueueStart && !isDash) {
@@ -534,7 +577,10 @@ export function updatePlayer(
       }
     }
   } else {
-    if (input.dodge && player.dodgeCd <= 0) {
+    if (input.pounce && player.pounceEnabled && player.pounceCd <= 0) {
+      beginPounce(player, input, mods);
+      pounced = true;
+    } else if (input.dodge && player.dodgeCd <= 0) {
       beginDodge(player, input, mods);
       dodged = true;
     } else if (input.attack || input.attackHeld) {
@@ -544,11 +590,11 @@ export function updatePlayer(
       dashStruck = doDashStrike;
     } else {
       const speed = input.block ? baseSpeed * TUNE.blockMove : baseSpeed;
-      drift(player, input.moveX, input.moveZ, speed * dt, walls, blocks);
+      drift(player, input.moveX, input.moveZ, speed * dt, walls, groundCircles);
     }
   }
 
-  knock(player, dt, walls, blocks);
+  knock(player, dt, walls, player.state === 'pounce' ? blocks : groundCircles);
   player.moveSpeed = Math.hypot(player.x - prevX, player.z - prevZ) / Math.max(0.001, dt);
   pose(player, dt, input.block && player.state === 'free', build);
   sync(player);
@@ -558,6 +604,8 @@ export function updatePlayer(
     attacked,
     dashStruck,
     dodged,
+    pounced,
+    pounceLanded,
     swingActive,
     swingX: player.x + Math.sin(player.attackYaw) * 1.1,
     swingZ: player.z + Math.cos(player.attackYaw) * 1.1,
@@ -614,6 +662,62 @@ function beginAttack(player: Player, dashStrike: boolean): void {
   player.comboQueue = false;
   player.attackYaw = player.yaw;
   player.hitIds.clear();
+}
+
+function beginPounce(player: Player, input: PlayerInput, mods: PlayerModifiers): void {
+  const len = Math.hypot(input.moveX, input.moveZ);
+  if (len > 0.1) {
+    player.dodgeX = input.moveX / len;
+    player.dodgeZ = input.moveZ / len;
+  } else {
+    player.dodgeX = Math.sin(player.yaw);
+    player.dodgeZ = Math.cos(player.yaw);
+  }
+  player.yaw = Math.atan2(player.dodgeX, player.dodgeZ);
+  player.state = 'pounce';
+  player.stateT = 0;
+  player.pounceCd = TUNE.pounce.time + TUNE.pounce.cooldown / Math.max(0.8, mods.speedMul);
+  player.iframes = Math.max(player.iframes, TUNE.pounce.iframes * mods.iFrameMul);
+  player.combo = 0;
+  player.comboQueue = false;
+  player.isDashStrike = false;
+  player.vx = 0;
+  player.vz = 0;
+}
+
+function ejectFromCircles(
+  player: Player,
+  dirX: number,
+  dirZ: number,
+  walls: readonly AABB[],
+  circles: readonly Circle[],
+): void {
+  if (!hits(player.x, player.z, TUNE.playerRadius, [], circles)) return;
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const dx = dirX / len;
+  const dz = dirZ / len;
+  const clear = (x: number, z: number) => !hits(x, z, TUNE.playerRadius, walls, circles);
+  for (let i = 1; i <= 28; i++) {
+    const nx = player.x + dx * 0.3 * i;
+    const nz = player.z + dz * 0.3 * i;
+    if (clear(nx, nz)) {
+      player.x = nx;
+      player.z = nz;
+      return;
+    }
+  }
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    for (let i = 1; i <= 18; i++) {
+      const nx = player.x + Math.sin(ang) * 0.35 * i;
+      const nz = player.z + Math.cos(ang) * 0.35 * i;
+      if (clear(nx, nz)) {
+        player.x = nx;
+        player.z = nz;
+        return;
+      }
+    }
+  }
 }
 
 function beginDodge(player: Player, input: PlayerInput, mods: PlayerModifiers): void {
@@ -788,11 +892,16 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
   auraMat.opacity = player.parryGlow > 0.05 ? 0.8 : blocking ? (player.parryTimer > 0 ? 0.58 : 0.36) : 0;
   player.shieldAura.scale.setScalar(1 + player.parryGlow * 0.45);
 
-  // Dodge tuck & somersault
+  // Dodge tuck & somersault, or a higher foxfire arc
   if (player.state === 'dodge') {
     const u = player.stateT / TUNE.rollTime;
     player.hips.rotation.x = u * Math.PI * 2;
     player.hips.position.y = 0.28 + Math.sin(u * Math.PI) * 0.24;
+  } else if (player.state === 'pounce') {
+    const u = Math.min(1, player.stateT / TUNE.pounce.time);
+    player.hips.rotation.x = -0.55 + Math.sin(u * Math.PI) * 0.35;
+    player.hips.position.y = 0.42 + Math.sin(u * Math.PI) * 0.72;
+    player.scarf.rotation.x = 1.05;
   } else {
     player.hips.rotation.x = 0;
     const strideBob = Math.abs(Math.sin(player.walkCycle)) * 0.08 * runRatio;

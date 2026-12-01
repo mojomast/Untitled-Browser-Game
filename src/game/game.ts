@@ -23,6 +23,7 @@ import {
   removeActor,
   spawnBeetle,
   spawnBoss,
+  spawnLurker,
   spawnProjectile,
   spawnSlime,
   spawnSprite,
@@ -33,7 +34,16 @@ import {
   type Projectile,
 } from './enemies';
 import { createPlayer, resetPlayer, updatePlayer } from './player';
-import { computeRank, ProgressionStore } from './progression';
+import {
+  computeRank,
+  MODIFIERS,
+  MOTE_GOAL,
+  RELIC_GOAL,
+  RUSH_PACE_SEC,
+  ProgressionStore,
+  type RunModifier,
+  type TouchMode,
+} from './progression';
 import { Sparks } from './vfx';
 import { TUNE } from './tune';
 import { applyMoodToWorld, buildWorld, createRng, resetWorld, type World } from './world';
@@ -47,10 +57,11 @@ export interface Pilot {
   setMood: (id: MoodId) => void;
   snapshot: () => PilotSnapshot;
   project: (x: number, z: number) => { x: number; y: number };
+  teleport: (x: number, z: number, yaw?: number) => void;
 }
 
 export interface PilotSnapshot {
-  mode: 'title' | 'play' | 'charm' | 'recap';
+  mode: 'title' | 'play' | 'charm' | 'recap' | 'pause';
   renderer: string;
   quality: QualityTier;
   mood: MoodId;
@@ -67,6 +78,12 @@ export interface PilotSnapshot {
   combo: number;
   shards: number;
   relics: number;
+  motes: number;
+  bell: number;
+  braziers: number;
+  quest: boolean;
+  pounce: boolean;
+  modifier: RunModifier;
   charms: CharmId[];
   synergies: string[];
   gate: number;
@@ -75,6 +92,7 @@ export interface PilotSnapshot {
 }
 
 function zoneNameAt(x: number, z: number): string {
+  if (z > 16.15) return 'Lantern Fen';
   if (x < -8.6) return 'West Charm Grove';
   if (x > 8.6 && z > 8) return 'East Blossom Alcove';
   if (x > 8.6) return 'East Watchtower Ruins';
@@ -116,7 +134,9 @@ export function createPilot(
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
-  let mode: 'title' | 'play' | 'charm' | 'recap' = 'title';
+  let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' = 'title';
+  let modifier: RunModifier = store.data.lastModifier;
+  let needsFresh = false;
   let won = false;
   let splitTold = false;
   let blossomHint = false;
@@ -133,27 +153,53 @@ export function createPilot(
   let parriesCount = 0;
   let damageTaken = 0;
   let relicsFound = 0;
+  let motesFound = 0;
+  let questDone = false;
+  let paceWarned = false;
+  let relicGateTold = false;
+  let movedDist = 0;
+  let attackedOnce = false;
+  let dodgedOnce = false;
   let activeAltarId: number | null = null;
   let last = performance.now();
   let fpsSmooth = 60;
   let compassTimer = 0;
 
+  function motionScale(): number {
+    return store.data.settings.reducedMotion ? 0.15 : 1;
+  }
+
+  function wantsTouch(modeSetting: TouchMode): boolean {
+    if (modeSetting === 'on') return true;
+    if (modeSetting === 'off') return false;
+    return window.matchMedia?.('(pointer: coarse)').matches === true;
+  }
+
   function applySettings(): void {
     const s = store.data.settings;
-    feel.reduced = s.reducedShake;
-    sparks.reducedFlash = s.reducedFlash;
-    pipeline.setReducedFlash(s.reducedFlash);
+    feel.reduced = s.reducedShake || s.reducedMotion;
+    sparks.reducedFlash = s.reducedFlash || s.reducedMotion;
+    pipeline.setReducedFlash(s.reducedFlash || s.reducedMotion);
     atmo.highContrast.value = s.highContrast ? 1 : 0;
+    audio.setVolume(s.masterVolume);
     hud.syncSettings(s, pipeline.getQuality(), mood);
+    hud.setTouchVisible(wantsTouch(s.touchControls));
+    refreshAmbient();
+  }
+
+  function refreshAmbient(): void {
+    const tier = pipeline.getQuality();
+    const partRatio = tier === 'ultra' ? 1.0 : tier === 'high' ? 0.8 : tier === 'medium' ? 0.55 : 0.3;
+    const motionCut = store.data.settings.reducedMotion ? 0.35 : 1;
+    ambientParticles.setDensityRatio(partRatio * motionCut);
   }
 
   function applyQuality(tier: QualityTier): void {
     pipeline.setQuality(tier);
     const grassRatio = tier === 'ultra' ? 1.0 : tier === 'high' ? 0.82 : tier === 'medium' ? 0.55 : 0.28;
-    const partRatio = tier === 'ultra' ? 1.0 : tier === 'high' ? 0.8 : tier === 'medium' ? 0.55 : 0.3;
     world.grass.setDensityRatio(grassRatio);
-    ambientParticles.setDensityRatio(partRatio);
     world.sun.castShadow = tier !== 'low';
+    refreshAmbient();
     store.data.settings.quality = tier;
     store.save();
     hud.syncSettings(store.data.settings, tier, mood);
@@ -171,7 +217,15 @@ export function createPilot(
   }
 
   function startingMaxHp(): number {
+    if (modifier === 'glass') return 1;
     return TUNE.baseHearts + store.rank('vitality') + (store.data.settings.gentleMode ? 2 : 0);
+  }
+
+  function scoreMul(): number {
+    if (modifier === 'glass') return 1.4;
+    if (modifier === 'rush') return 1.15;
+    if (modifier === 'swarm') return 1.1;
+    return 1;
   }
 
   function addScore(basePoints: number, bumpCombo = true): void {
@@ -180,8 +234,22 @@ export function createPilot(
       if (combo > maxCombo) maxCombo = combo;
       comboTimer = TUNE.comboDecaySec;
     }
-    const mult = Math.max(1, combo) * (build.has('compass') ? 1.5 : 1);
+    const mult = Math.max(1, combo) * (build.has('compass') ? 1.5 : 1) * scoreMul();
     score += Math.round(basePoints * mult);
+  }
+
+  function runCompletion(): number {
+    const plates = world.plates.filter((p) => p.pressed).length / Math.max(1, world.plates.length);
+    const parts = [relicsFound / RELIC_GOAL, motesFound / MOTE_GOAL, plates, world.bell.cleared ? 1 : 0, questDone ? 1 : 0, won ? 1 : 0];
+    return parts.reduce((sum, n) => sum + n, 0) / parts.length;
+  }
+
+  function litBraziers(): number {
+    return world.braziers.filter((b) => b.lit).length;
+  }
+
+  function syncPounce(): void {
+    player.pounceEnabled = store.data.pounceUnlocked || litBraziers() >= world.braziers.length;
   }
 
   function addShards(amount: number): void {
@@ -194,7 +262,8 @@ export function createPilot(
     const bonusShards = victory ? 18 : 4;
     addShards(bonusShards);
     if (victory) addScore(600, false);
-    const rank = computeRank(victory, score, runTime, damageTaken, relicsFound);
+    if (modifier === 'rush' && victory && runTime <= RUSH_PACE_SEC) addScore(400, false);
+    const rank = computeRank(victory, score, runTime, damageTaken, relicsFound, modifier === 'relic');
     const rec = store.recordRun({
       won: victory,
       timeSec: runTime,
@@ -202,7 +271,18 @@ export function createPilot(
       maxCombo,
       shardsEarned,
       relicsFound,
+      modifier,
+      motesFound,
+      questCleared: questDone,
     });
+    const paceNote =
+      modifier === 'rush'
+        ? runTime <= RUSH_PACE_SEC
+          ? 'Inside the 3:00 Dusk Rush pace.'
+          : 'Past the 3:00 pace.'
+        : modifier === 'relic' && relicsFound < RELIC_GOAL
+          ? 'Relic Hunt incomplete, so the clear stays at B or below.'
+          : '';
     hud.showRecap(
       {
         won: victory,
@@ -215,9 +295,14 @@ export function createPilot(
         kills: killsCount,
         parries: parriesCount,
         relics: relicsFound,
+        motes: motesFound,
+        questDone,
+        modifier,
+        completion: runCompletion(),
         shardsEarned,
-        newBestTime: rec.newBestTime,
-        newBestScore: rec.newBestScore,
+        newBestTime: rec.newBestTime || rec.newModifierTime,
+        newBestScore: rec.newBestScore || rec.newModifierScore,
+        paceNote,
       },
       store,
     );
@@ -246,8 +331,10 @@ export function createPilot(
     },
     onDie: (actor) => {
       killsCount++;
-      addScore(actor.kind === 'boss' ? 400 : actor.kind === 'beetle' ? 140 : actor.kind === 'sprite' ? 120 : 65);
-      addShards(actor.kind === 'boss' ? 15 : actor.kind === 'beetle' ? 4 : actor.kind === 'sprite' ? 3 : 2);
+      addScore(
+        actor.kind === 'boss' ? 400 : actor.kind === 'beetle' ? 140 : actor.kind === 'lurker' ? 110 : actor.kind === 'sprite' ? 120 : 65,
+      );
+      addShards(actor.kind === 'boss' ? 15 : actor.kind === 'beetle' ? 4 : actor.kind === 'lurker' || actor.kind === 'sprite' ? 3 : 2);
       if (build.has('thornbloom') && player.hp < player.maxHp && runRng() < 0.28) {
         player.hp = Math.min(player.maxHp, player.hp + 1);
         audio.heal();
@@ -409,7 +496,7 @@ export function createPilot(
         } else if (mode === 'recap') {
           hud.say('Blessing unlocked for your next run!');
           // Refresh recap shop state
-          const rank = computeRank(won, score, runTime, damageTaken, relicsFound);
+          const rank = computeRank(won, score, runTime, damageTaken, relicsFound, modifier === 'relic');
           hud.showRecap(
             {
               won,
@@ -422,9 +509,14 @@ export function createPilot(
               kills: killsCount,
               parries: parriesCount,
               relics: relicsFound,
+              motes: motesFound,
+              questDone,
+              modifier,
+              completion: runCompletion(),
               shardsEarned,
               newBestTime: false,
               newBestScore: false,
+              paceNote: '',
             },
             store,
           );
@@ -433,26 +525,69 @@ export function createPilot(
     },
     onNewRun: () => restart(true),
     onReplaySeed: () => restart(false),
+    onResume: () => resume(),
+    onAbandon: () => abandonToTitle(),
+    onModifier: (id) => {
+      modifier = id;
+      store.data.lastModifier = id;
+      store.save();
+      hud.renderTitleMeta(store);
+    },
+    onDismissHint: (id) => store.noteHint(id),
   });
+  hud.attachInput(input);
 
   function spawnInitial(): void {
     for (const spot of world.enemySpawns) {
       if (spot.kind === 'slime') actors.push(spawnSlime(scene, selected, spot.x, spot.z, 0, atmo));
       else if (spot.kind === 'beetle') actors.push(spawnBeetle(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'lurker') actors.push(spawnLurker(scene, selected, spot.x, spot.z, atmo));
       else actors.push(spawnSprite(scene, selected, spot.x, spot.z, atmo));
+    }
+    if (modifier === 'swarm') {
+      actors.push(spawnSlime(scene, selected, 1.6, 10.4, 0, atmo));
+      actors.push(spawnSprite(scene, selected, 4.4, 2.4, atmo));
+      actors.push(spawnLurker(scene, selected, 1.7, 23.48, atmo));
     }
     actors.push(spawnBoss(scene, selected, world.bossSpawn.x, world.bossSpawn.z, atmo));
   }
 
+  function resume(): void {
+    if (mode !== 'pause') return;
+    hud.showPause(false);
+    hud.showHelp(false);
+    mode = 'play';
+  }
+
+  function abandonToTitle(): void {
+    mode = 'title';
+    needsFresh = true;
+    hud.clearOverlays();
+    hud.showTitle(true, store);
+  }
+
+  function openPause(): void {
+    if (mode !== 'play') return;
+    mode = 'pause';
+    hud.showPause(true);
+  }
+
   function start(): void {
-    if (mode === 'play') return;
+    if (mode === 'play' || mode === 'pause' || mode === 'charm') return;
+    if (needsFresh || mode === 'recap') {
+      needsFresh = false;
+      restart(true);
+      return;
+    }
     audio.unlock();
     audio.setMood(mood.id);
     mode = 'play';
     player.maxHp = startingMaxHp();
     player.hp = player.maxHp;
+    syncPounce();
     hud.showTitle(false);
-    hud.say(`${mood.name} · Explore the wings or head north!`, 3.0);
+    const modName = MODIFIERS.find((m) => m.id === modifier)?.name ?? 'Standard';
+    hud.say(`${mood.name} · ${modName}. South arch leads to the fen.`, 3.2);
   }
 
   function restart(newSeed = true): void {
@@ -484,7 +619,16 @@ export function createPilot(
     parriesCount = 0;
     damageTaken = 0;
     relicsFound = 0;
+    motesFound = 0;
+    questDone = false;
+    paceWarned = false;
+    relicGateTold = false;
+    movedDist = 0;
+    attackedOnce = false;
+    dodgedOnce = false;
     activeAltarId = null;
+    needsFresh = false;
+    syncPounce();
     feel.hitstopLeft = 0;
     feel.trauma = 0;
     rig.snapped = false;
@@ -505,14 +649,171 @@ export function createPilot(
   function activeWalls() {
     const list = world.walls.slice();
     if (world.gate.t < 0.72) list.push(world.gateBox);
+    if (world.fenGate.t < 0.72) list.push(world.fenGate.box);
     for (const b of world.breakables) {
       if (!b.broken && b.wallBox) list.push(b.wallBox);
     }
     return list;
   }
 
+  function updateFen(): boolean {
+    for (const brazier of world.braziers) {
+      if (brazier.lit) continue;
+      if (Math.hypot(player.x - brazier.x, player.z - brazier.z) < 1.15) {
+        brazier.lit = true;
+        brazier.flame.visible = true;
+        audio.brazier();
+        sparks.burst(brazier.x, 0.7, brazier.z, 10, '#ffd27a');
+        addScore(90);
+        const lit = litBraziers();
+        if (lit >= world.braziers.length) {
+          store.data.pounceUnlocked = true;
+          store.save();
+          syncPounce();
+          audio.quest();
+          triggerFocusPull(rig, 0, 21.05, 1.05, 0.55);
+          hud.say('The moth lends you Foxfire Pounce. Face the water and press Q.', 3.6);
+          hud.showCoach(
+            'pounce',
+            'Foxfire Pounce',
+            'Hold the direction you want to leap, then press Q, F, or Leap. You sail over the blackwater. It is saved for later runs.',
+            store.seenHint('pounce'),
+          );
+        } else {
+          hud.say(`Brazier lit (${lit}/${world.braziers.length}).`, 1.8);
+        }
+      }
+    }
+
+    for (const mote of world.motes) {
+      if (mote.taken) continue;
+      if (mote.id === 2 && !world.bell.cleared) continue;
+      if (Math.hypot(player.x - mote.x, player.z - mote.z) < 1.15) {
+        mote.taken = true;
+        mote.mesh.visible = false;
+        motesFound++;
+        addScore(140);
+        addShards(6);
+        audio.shard();
+        sparks.burst(mote.x, 0.6, mote.z, 12, '#9ae7ff');
+        hud.say(`Dew mote ${motesFound}/${MOTE_GOAL}.`, 1.8);
+      }
+    }
+
+    if (!world.keeper.greeted && Math.hypot(player.x - world.keeper.x, player.z - world.keeper.z) < 1.45) {
+      world.keeper.greeted = true;
+      audio.page();
+      hud.say(
+        store.data.pounceUnlocked
+          ? 'Mothkeeper: You still carry foxfire. Kindle the braziers, leap the water, ring the bell.'
+          : 'Mothkeeper: Kindle three braziers. I will teach you to leap the blackwater.',
+        4.2,
+      );
+      hud.showCoach(
+        'fen',
+        'Lantern Fen',
+        'Stand on each brazier. When all three burn, Foxfire Pounce unlocks. Leap south across the dark water.',
+        store.seenHint('fen'),
+      );
+    }
+
+    if (!world.bell.cleared && world.bell.lock <= 0 && player.state !== 'dead') {
+      const swingNear = player.swingPulse > 0.35 && Math.hypot(player.x - world.bell.x, player.z - world.bell.z) < 2.05;
+      if (swingNear) {
+        world.bell.hits += 1;
+        world.bell.lock = 0.34;
+        audio.bell();
+        feel.shake(0.16);
+        sparks.ring(world.bell.x, world.bell.z, 1.6, '#ffe7a0', 0.28);
+        for (const actor of actors) {
+          if (actor.alive && actor.kind === 'lurker') {
+            actor.state = 'stunned';
+            actor.stateT = 0;
+          }
+        }
+        if (world.bell.hits >= 3) {
+          world.bell.cleared = true;
+          const heart = world.relics.find((r) => r.id === 3);
+          if (heart) heart.mesh.visible = true;
+          audio.gate();
+          triggerFocusPull(rig, 0, 25.2, 1.1, 0.6);
+          addScore(220);
+          hud.say('The reed gate lifts. The Lantern Heart is yours to take.', 3.2);
+        } else {
+          hud.say(`Fen bell ${world.bell.hits}/3. The lurkers flinch.`, 1.6);
+        }
+      }
+    }
+
+    if (
+      !world.keeper.thanked &&
+      motesFound >= MOTE_GOAL &&
+      relicsFound >= 1 &&
+      world.relics.some((r) => r.id === 3 && r.taken) &&
+      Math.hypot(player.x - world.keeper.x, player.z - world.keeper.z) < 1.5
+    ) {
+      world.keeper.thanked = true;
+      questDone = true;
+      store.data.pounceUnlocked = true;
+      store.save();
+      syncPounce();
+      addShards(14);
+      addScore(320, false);
+      audio.quest();
+      sparks.burst(world.keeper.x, 1.2, world.keeper.z, 16, '#fff1c4');
+      hud.say('Mothkeeper: The fen rite is complete. Foxfire stays with you.', 3.8);
+    }
+
+    if (modifier === 'rush' && runTime > RUSH_PACE_SEC && !paceWarned) {
+      paceWarned = true;
+      hud.say('Dusk Rush pace slipped past 3:00. The garden is still worth finishing.', 2.8);
+    }
+    return false;
+  }
+
+  function objectiveLine(): string {
+    if (mode === 'title') return '';
+    if (player.z > 16.15) {
+      const lit = litBraziers();
+      if (lit < world.braziers.length) return `Kindle the fen braziers (${lit}/${world.braziers.length})`;
+      if (!world.bell.cleared) return `Ring the fen bell (${world.bell.hits}/3)`;
+      if (motesFound < MOTE_GOAL) return `Gather dew motes (${motesFound}/${MOTE_GOAL})`;
+      if (!questDone) return 'Return to the mothkeeper with the dew and the Lantern Heart';
+      return 'Fen rite complete. The Sun-Stones wait to the north.';
+    }
+    if (!world.platesDone) {
+      const pressed = world.plates.filter((p) => p.pressed).length;
+      if (modifier === 'relic' && pressed === world.plates.length && relicsFound < 1) {
+        return 'Relic Hunt: find a secret relic to lift the gate';
+      }
+      return `Sun-Stones lit (${pressed}/${world.plates.length})`;
+    }
+    if (!won) return 'The Moss Warden waits through the northern gate';
+    return '';
+  }
+
+  function coachTick(): void {
+    if (movedDist < 0.8) {
+      hud.showCoach('move', 'Move the fox', 'WASD, arrows, or the left stick. The south arch opens onto the Lantern Fen.', store.seenHint('move'));
+      return;
+    }
+    if (!attackedOnce) {
+      hud.showCoach('attack', 'Strike', 'Click or press J. Three hits finish the combo. Attack just after a dodge for a Dash-Strike.', store.seenHint('attack'));
+      return;
+    }
+    if (!dodgedOnce) {
+      hud.showCoach('dodge', 'Dodge', 'Space, Shift, or K rolls with a short invincible window. You can cancel the end of a swing into a dodge.', store.seenHint('dodge'));
+      return;
+    }
+    const nearFoe = actors.some((a) => a.alive && a.kind !== 'boss' && Math.hypot(a.x - player.x, a.z - player.z) < 5.5);
+    if (nearFoe && parriesCount === 0) {
+      hud.showCoach('parry', 'Parry', 'Hold block (right click or L) just before a hit. A parry staggers the attacker and can swat spore orbs aside.', store.seenHint('parry'));
+    }
+  }
+
   function step(dt: number): void {
     runTime += dt;
+    movedDist += player.moveSpeed * dt;
     if (combo > 0) {
       comboTimer -= dt;
       if (comboTimer <= 0) combo = 0;
@@ -547,17 +848,20 @@ export function createPilot(
         attack: feel.peekAttack(),
         attackHeld: input.attackHeld,
         dodge: feel.peekDodge(),
+        pounce: feel.peekPounce(),
         block: input.blockHeld,
         blockEdge: input.blockEdge,
       },
       walls,
       world.blocks,
+      world.water,
       targets,
       mods,
       build,
     );
 
     if (stepped.attacked) {
+      attackedOnce = true;
       feel.takeAttack();
       if (stepped.dashStruck) {
         audio.dashStrike();
@@ -583,7 +887,42 @@ export function createPilot(
       }
     }
 
+    if (stepped.pounced) {
+      feel.takePounce();
+      audio.pounce();
+      sparks.burst(player.x, 0.4, player.z, 8, '#ffe7a8');
+    }
+    if (stepped.pounceLanded) {
+      audio.pounceLand();
+      feel.shake(0.22);
+      sparks.ring(player.x, player.z, TUNE.pounce.landRadius, '#ffe08a', 0.32);
+      for (const actor of actors) {
+        if (!actor.alive) continue;
+        if (Math.hypot(actor.x - player.x, actor.z - player.z) > TUNE.pounce.landRadius + actor.r) continue;
+        const res = applyDamageToActor(
+          actor,
+          TUNE.pounce.landDamage,
+          actor.x - player.x,
+          actor.z - player.z,
+          actors,
+          [],
+          scene,
+          selected,
+          hooks,
+          atmo,
+          '#ffe08a',
+        );
+        if (res.bossDead && !won) {
+          won = true;
+          audio.win();
+          finishRun(true);
+          return;
+        }
+      }
+    }
+
     if (stepped.dodged) {
+      dodgedOnce = true;
       feel.takeDodge();
       audio.dodge();
       sparks.burst(player.x, 0.25, player.z, 5, '#e8f4ff');
@@ -664,7 +1003,7 @@ export function createPilot(
       projectiles,
       player,
       walls,
-      world.blocks,
+      world.blocks.concat(world.water),
       dt,
       input.blockHeld,
       scene,
@@ -728,11 +1067,16 @@ export function createPilot(
         }
       }
 
-      if (!world.platesDone && world.plates.every((p) => p.pressed)) {
+      const platesReady = world.plates.every((p) => p.pressed);
+      const relicGateReady = modifier !== 'relic' || relicsFound >= 1;
+      if (!world.platesDone && platesReady && relicGateReady) {
         world.platesDone = true;
         audio.gate();
         triggerFocusPull(rig, 0, -11.25, 1.15, 0.65);
         hud.say('The northern gate rises!', 2.6);
+      } else if (!world.platesDone && platesReady && !relicGateReady && !relicGateTold) {
+        relicGateTold = true;
+        hud.say('Relic Hunt: find a secret relic before the gate will rise.', 3.2);
       }
 
       if (!world.manual.taken && Math.hypot(player.x - world.manual.x, player.z - world.manual.z) < 0.92) {
@@ -785,7 +1129,7 @@ export function createPilot(
           audio.relic();
           sparks.burst(relic.x, 0.65, relic.z, 18, '#ffe27a');
           sparks.ring(relic.x, relic.z, 2.4, '#ffe27a', 0.45);
-          hud.say(`Secret Relic Found: ${relic.name} (${relicsFound}/3)!`, 3.0);
+          hud.say(`Secret Relic Found: ${relic.name} (${relicsFound}/${RELIC_GOAL})!`, 3.0);
         } else if (build.has('compass') && d < 6.5) {
           compassTimer += dt;
           if (compassTimer > 1.8) {
@@ -795,15 +1139,22 @@ export function createPilot(
         }
       }
 
-      // Pond footsteps ripple
-      if (player.moveSpeed > 2.0 && Math.hypot(player.x + 2.65, player.z - 3.6) < 2.6 && atmo.rippleTime.value > 0.7) {
+      // Pond and fen footsteps ripple
+      const nearPond = Math.hypot(player.x + 2.65, player.z - 3.6) < 2.6;
+      const nearFen = Math.abs(player.z - 21.05) < 3.1 && Math.abs(player.x) < 6.2;
+      if (player.moveSpeed > 2.0 && (nearPond || nearFen) && atmo.rippleTime.value > 0.7) {
         atmo.rippleCenter.value.set(player.x, 0, player.z);
         atmo.rippleTime.value = 0;
       }
+
+      if (updateFen()) return;
     }
 
     world.gate.t = world.platesDone ? Math.min(1, world.gate.t + dt / 0.9) : 0;
     world.gate.bars.position.y = world.gate.t * 2.6;
+    if (world.bell.cleared) world.fenGate.t = Math.min(1, world.fenGate.t + dt / 0.8);
+    world.fenGate.bars.position.y = world.fenGate.t * 2.5;
+    world.bell.lock = Math.max(0, world.bell.lock - dt);
 
     if (player.state !== 'dead' && !world.platesDone && player.z < -9.4 && Math.abs(player.x) < 2.2) {
       if (!world.gate.announced) {
@@ -835,11 +1186,24 @@ export function createPilot(
       const idx = MOODS.findIndex((m) => m.id === mood.id);
       applyMood(MOODS[(idx + 1) % MOODS.length].id, true);
     }
-    if (input.settingsEdge) hud.toggleSettings();
+    if (input.menuEdge) {
+      if (mode === 'play') openPause();
+      else if (mode === 'pause') {
+        if (hud.helpOpen()) hud.showHelp(false);
+        else if (!document.querySelector('#settings-drawer')?.hasAttribute('hidden')) hud.toggleSettings(false);
+        else resume();
+      } else if (mode === 'title' && !input.startEdge) {
+        if (hud.helpOpen()) hud.showHelp(false);
+        else hud.toggleSettings();
+      }
+    }
 
     if (mode === 'title' && input.startEdge) start();
+    else if (mode === 'pause' && input.startEdge) resume();
     else if (mode === 'charm' && input.choiceEdge !== null) hud.pickOfferIndex(input.choiceEdge);
     else if (mode === 'play' && input.restartEdge) restart(true);
+
+    if (input.pounceEdge) feel.notePounce();
 
     const simTime = mode === 'play' ? feel.consume(realDt) : 0;
     acc += simTime;
@@ -880,7 +1244,7 @@ export function createPilot(
     );
     pipeline.setFocus(camRes.focus, camRes.bokehBoost);
     followSun(world, rig);
-    animateWorldProps(world, clock);
+    animateWorldProps(world, clock, motionScale());
     sparks.update(simTime > 0 ? simTime : realDt * 0.35);
 
     if (manualLeft > 0) {
@@ -894,15 +1258,23 @@ export function createPilot(
     const boss = actors.find((a) => a.kind === 'boss' && a.alive);
     hud.setHearts(player.hp, player.maxHp);
     hud.setBoss(boss && boss.aggro ? 'Moss Warden' : null, boss ? boss.hp / boss.maxHp : 0);
+    const pounceReady = player.pounceEnabled && player.pounceCd <= 0 && player.state === 'free';
     hud.setRunStats({
       timeSec: runTime,
       score,
       shards: store.data.shards + shardsEarned,
       relics: relicsFound,
+      motes: motesFound,
       combo,
       zone: zoneNameAt(player.x, player.z),
       moodName: mood.name,
+      objective: objectiveLine(),
+      modifier,
+      rushLate: modifier === 'rush' && runTime > RUSH_PACE_SEC,
+      pounce: !player.pounceEnabled ? 'hidden' : pounceReady ? 'ready' : 'cooling',
+      pounceRatio: player.pounceCd,
     });
+    if (mode === 'play') coachTick();
     hud.setPerf(fpsSmooth, input.gamepadConnected, seed);
     hud.tick();
     feel.decayShake(realDt);
@@ -920,8 +1292,13 @@ export function createPilot(
     return { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
   }
 
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) openPause();
+  });
+
   // Initial setup
   spawnInitial();
+  syncPounce();
   applyQuality(initialQuality);
   applySettings();
   hud.showTitle(true, store);
@@ -943,6 +1320,14 @@ export function createPilot(
         y: (-v.y * 0.5 + 0.5) * window.innerHeight,
       };
     },
+    teleport: (x: number, z: number, yaw?: number) => {
+      player.x = x;
+      player.z = z;
+      if (yaw !== undefined) player.yaw = yaw;
+      player.root.position.set(x, 0, z);
+      player.yawPivot.rotation.y = player.yaw;
+      player.iframes = 3;
+    },
     snapshot: () => ({
       mode,
       renderer: rendererLabel,
@@ -961,6 +1346,12 @@ export function createPilot(
       combo,
       shards: store.data.shards + shardsEarned,
       relics: relicsFound,
+      motes: motesFound,
+      bell: world.bell.hits,
+      braziers: litBraziers(),
+      quest: questDone,
+      pounce: player.pounceEnabled,
+      modifier,
       charms: Array.from(build.charms),
       synergies: Array.from(build.synergies),
       gate: world.gate.t,
@@ -992,28 +1383,41 @@ function followSun(world: World, rig: Rig): void {
   sun.shadow.camera.updateProjectionMatrix();
 }
 
-function animateWorldProps(world: World, t: number): void {
+function animateWorldProps(world: World, t: number, motion = 1): void {
+  const bob = motion;
   if (!world.manual.taken) {
-    world.manual.mesh.position.y = 0.22 + Math.sin(t * 2.3) * 0.06;
-    world.manual.mesh.rotation.y = Math.sin(t * 0.75) * 0.35;
+    world.manual.mesh.position.y = 0.22 + Math.sin(t * 2.3) * 0.06 * bob;
+    world.manual.mesh.rotation.y = Math.sin(t * 0.75) * 0.35 * bob;
   }
   if (!world.blossom.taken) {
-    world.blossom.mesh.rotation.y = t * 0.55;
+    world.blossom.mesh.rotation.y = t * 0.55 * (bob > 0.5 ? 1 : 0.2);
   }
   for (const altar of world.altars) {
     if (!altar.used) {
-      altar.crystal.position.y = 1.28 + Math.sin(t * 2.5 + altar.id) * 0.1;
-      altar.crystal.rotation.y = t * 1.1;
+      altar.crystal.position.y = 1.28 + Math.sin(t * 2.5 + altar.id) * 0.1 * bob;
+      altar.crystal.rotation.y = t * 1.1 * (bob > 0.5 ? 1 : 0.15);
     }
   }
   for (const relic of world.relics) {
-    if (!relic.taken) {
-      relic.mesh.position.y = Math.sin(t * 2.8 + relic.id) * 0.08;
-      relic.mesh.rotation.y = t * 1.4;
+    if (!relic.taken && relic.mesh.visible) {
+      relic.mesh.position.y = Math.sin(t * 2.8 + relic.id) * 0.08 * bob;
+      relic.mesh.rotation.y = t * 1.4 * (bob > 0.5 ? 1 : 0.15);
     }
   }
+  for (const mote of world.motes) {
+    if (!mote.taken) mote.mesh.position.y = Math.sin(t * 2.4 + mote.id) * 0.08 * bob;
+  }
+  for (const brazier of world.braziers) {
+    if (brazier.lit) {
+      brazier.flame.position.y = 0.62 + Math.sin(t * 6 + brazier.id) * 0.04 * bob;
+      brazier.flame.rotation.y = t * 1.6;
+    }
+  }
+  world.keeper.bob.position.y = 1.15 + Math.sin(t * 2.2) * 0.12 * bob;
+  world.keeper.bob.rotation.y = Math.sin(t * 0.7) * 0.35 * bob;
+  if (!world.bell.cleared) world.bell.mesh.rotation.y = Math.sin(t * 1.4) * 0.08 * bob;
   for (const pad of world.lilyPads) {
-    pad.mesh.position.y = pad.baseY + Math.sin(t * 1.9 + pad.phase) * 0.018;
-    pad.mesh.rotation.y = Math.sin(t * 0.4 + pad.phase) * 0.25;
+    pad.mesh.position.y = pad.baseY + Math.sin(t * 1.9 + pad.phase) * 0.018 * bob;
+    pad.mesh.rotation.y = Math.sin(t * 0.4 + pad.phase) * 0.25 * bob;
   }
 }

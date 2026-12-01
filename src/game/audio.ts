@@ -7,6 +7,13 @@ export class AudioBus {
   private noise: AudioBuffer | null = null;
   private padOscs: OscillatorNode[] = [];
   private started = false;
+  /** 0–1. 0.7 restores the original 0.34 master gain. */
+  private volume = 0.7;
+
+  setVolume(volume: number): void {
+    this.volume = Math.min(1, Math.max(0, volume));
+    if (this.master) this.master.gain.value = 0.48 * this.volume;
+  }
 
   unlock(): void {
     const AC = window.AudioContext ?? window.webkitAudioContext;
@@ -14,7 +21,7 @@ export class AudioBus {
     if (!this.ctx) {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.34;
+      this.master.gain.value = 0.48 * this.volume;
       this.master.connect(this.ctx.destination);
       const n = Math.floor(this.ctx.sampleRate * 0.3);
       this.noise = this.ctx.createBuffer(1, n, this.ctx.sampleRate);
@@ -225,6 +232,33 @@ export class AudioBus {
   roar(): void {
     this.tone(86, 0.5, 'sawtooth', 0.058, 0.68);
     this.puff(0.35, 0.09, 600);
+  }
+
+  pounce(): void {
+    this.puff(0.12, 0.12, 1700);
+    this.tone(640, 0.12, 'sine', 0.05, 1.55);
+  }
+
+  pounceLand(): void {
+    this.puff(0.16, 0.14, 420);
+    this.tone(220, 0.14, 'triangle', 0.06, 0.7);
+  }
+
+  brazier(): void {
+    this.tone(392, 0.16, 'sine', 0.05, 1.1);
+    this.tone(523, 0.22, 'triangle', 0.04, 1, 0.06);
+  }
+
+  bell(): void {
+    this.tone(698, 0.28, 'sine', 0.06, 1);
+    this.tone(1046, 0.36, 'sine', 0.035, 1, 0.04);
+  }
+
+  quest(): void {
+    this.tone(440, 0.16, 'sine', 0.05, 1);
+    this.tone(554, 0.18, 'sine', 0.045, 1, 0.08);
+    this.tone(659, 0.22, 'triangle', 0.045, 1, 0.16);
+    this.tone(880, 0.32, 'sine', 0.04, 1, 0.24);
   }
 }
 

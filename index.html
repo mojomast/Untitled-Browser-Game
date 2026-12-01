@@ -58,8 +58,8 @@
         color: var(--ink);
       }
       #hud {
-        top: 14px;
-        left: 16px;
+        top: calc(14px + env(safe-area-inset-top));
+        left: calc(16px + env(safe-area-inset-left));
         transform-origin: top left;
         transform: scale(var(--hud-scale));
       }
@@ -147,7 +147,7 @@
       }
 
       #zone-pill {
-        top: 14px;
+        top: calc(14px + env(safe-area-inset-top));
         left: 50%;
         transform: translateX(-50%);
         background: var(--paper);
@@ -157,12 +157,29 @@
         font: 13px/1.2 Georgia, serif;
         letter-spacing: 0.03em;
         box-shadow: 0 4px 14px rgba(39, 32, 51, 0.09);
+        max-width: calc(100vw - 220px);
+        text-align: center;
+      }
+      #objective {
+        position: fixed;
+        top: calc(48px + env(safe-area-inset-top));
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: min(460px, calc(100vw - 32px));
+        background: rgba(39, 32, 51, 0.88);
+        color: #fff8ee;
+        border-radius: 12px;
+        padding: 7px 12px;
+        font: 600 13px/1.35 ui-sans-serif, system-ui, sans-serif;
+        text-align: center;
+        pointer-events: none;
+        z-index: 12;
       }
 
       #top-controls {
         position: fixed;
-        top: 14px;
-        right: 16px;
+        top: calc(14px + env(safe-area-inset-top));
+        right: calc(16px + env(safe-area-inset-right));
         display: flex;
         gap: 6px;
         z-index: 15;
@@ -181,6 +198,13 @@
       }
       .mini-btn:hover {
         background: #fff;
+      }
+      .mini-btn:focus-visible,
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #272033;
+        outline-offset: 2px;
       }
 
       #settings-drawer {
@@ -218,8 +242,13 @@
         color: var(--ink);
       }
       .set-row input[type='checkbox'] {
-        width: 16px;
-        height: 16px;
+        width: 18px;
+        height: 18px;
+        accent-color: var(--ink);
+        cursor: pointer;
+      }
+      .set-row input[type='range'] {
+        width: 120px;
         accent-color: var(--ink);
         cursor: pointer;
       }
@@ -236,10 +265,10 @@
         box-shadow: 0 8px 24px rgba(39, 32, 51, 0.12);
       }
       #toast {
-        bottom: 64px;
+        bottom: calc(72px + env(safe-area-inset-bottom));
         opacity: 0;
         transition: opacity 0.2s linear;
-        z-index: 12;
+        z-index: 22;
       }
       #toast.show {
         opacity: 1;
@@ -250,8 +279,9 @@
       }
 
       #hint {
-        left: 16px;
-        bottom: 12px;
+        left: calc(16px + env(safe-area-inset-left));
+        bottom: calc(12px + env(safe-area-inset-bottom));
+        max-width: min(640px, calc(100vw - 140px));
         font: 11.5px/1.4 ui-sans-serif, system-ui, sans-serif;
         color: rgba(39, 32, 51, 0.82);
         background: rgba(255, 248, 238, 0.72);
@@ -301,9 +331,20 @@
         background: radial-gradient(circle at center, rgba(39, 32, 51, 0.16), rgba(39, 32, 51, 0.42));
         backdrop-filter: blur(3px);
         z-index: 20;
+        overflow: auto;
+        padding: 18px 12px;
+      }
+      #pause {
+        z-index: 28;
+      }
+      #help {
+        z-index: 32;
+      }
+      #settings-drawer {
+        z-index: 36;
       }
       .card {
-        width: min(520px, calc(100% - 32px));
+        width: min(560px, calc(100% - 24px));
         background: var(--paper);
         color: var(--ink);
         border-radius: 20px;
@@ -311,6 +352,8 @@
         box-shadow: 0 22px 60px rgba(30, 22, 42, 0.28);
         text-align: center;
         border: 1px solid rgba(39, 32, 51, 0.12);
+        max-height: calc(100vh - 36px);
+        overflow: auto;
       }
       .card.wide {
         width: min(720px, calc(100% - 32px));
@@ -356,7 +399,8 @@
         background: var(--ink);
         color: var(--paper-solid);
         border-radius: 999px;
-        padding: 10px 20px;
+        padding: 12px 20px;
+        min-height: 44px;
         font-size: 15px;
       }
       button.primary:hover {
@@ -370,7 +414,8 @@
         background: rgba(255, 255, 255, 0.72);
         color: var(--ink);
         border-radius: 999px;
-        padding: 9px 16px;
+        padding: 10px 16px;
+        min-height: 44px;
         font-size: 14px;
       }
       button.secondary:hover {
@@ -517,6 +562,158 @@
         margin-top: 3px;
       }
 
+      .mod-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        justify-content: center;
+        margin: 8px 0 12px;
+      }
+      .mod-chip {
+        appearance: none;
+        border: 1px solid rgba(39, 32, 51, 0.2);
+        background: rgba(255, 255, 255, 0.76);
+        color: var(--ink);
+        border-radius: 12px;
+        padding: 8px 10px;
+        min-height: 44px;
+        max-width: 150px;
+        cursor: pointer;
+        text-align: left;
+      }
+      .mod-chip strong {
+        display: block;
+        font: 700 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+      }
+      .mod-chip span {
+        display: block;
+        margin-top: 2px;
+        font: 11px/1.3 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink-soft);
+      }
+      .mod-chip[aria-pressed='true'] {
+        background: var(--ink);
+        color: var(--paper-solid);
+        border-color: var(--ink);
+      }
+      .mod-chip[aria-pressed='true'] span {
+        color: rgba(255, 248, 238, 0.82);
+      }
+      .help-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+        font: 13px/1.35 ui-sans-serif, system-ui, sans-serif;
+        margin: 8px 0 12px;
+      }
+      .help-table th,
+      .help-table td {
+        padding: 6px 4px;
+        border-bottom: 1px solid rgba(39, 32, 51, 0.1);
+        vertical-align: top;
+      }
+      #coach {
+        position: fixed;
+        left: calc(16px + env(safe-area-inset-left));
+        bottom: calc(58px + env(safe-area-inset-bottom));
+        width: min(340px, calc(100% - 32px));
+        background: var(--paper);
+        color: var(--ink);
+        border-radius: 16px;
+        padding: 14px 16px 12px;
+        box-shadow: 0 16px 40px rgba(39, 32, 51, 0.2);
+        z-index: 18;
+        text-align: left;
+        border: 1px solid rgba(39, 32, 51, 0.12);
+      }
+      #coach h3 {
+        margin: 0 0 4px;
+        font-size: 18px;
+        font-weight: normal;
+      }
+      #coach p {
+        margin: 0 0 10px;
+        font: 13.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+      }
+      #hearts .pop {
+        animation: heart-pop 0.28s ease;
+      }
+      @keyframes heart-pop {
+        50% { transform: scale(1.28); }
+      }
+      body.touch-on #hint,
+      body.touch-on #badge {
+        bottom: calc(168px + env(safe-area-inset-bottom));
+      }
+      #touch-ui {
+        position: fixed;
+        inset: auto 0 0 0;
+        height: 168px;
+        z-index: 16;
+        pointer-events: none;
+        padding: 0 12px calc(10px + env(safe-area-inset-bottom));
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+      }
+      .stick {
+        width: 112px;
+        height: 112px;
+        border-radius: 50%;
+        background: rgba(255, 248, 238, 0.42);
+        border: 2px solid rgba(39, 32, 51, 0.28);
+        position: relative;
+        pointer-events: auto;
+        touch-action: none;
+      }
+      #stick-knob {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        background: rgba(39, 32, 51, 0.78);
+        position: absolute;
+        left: 32px;
+        top: 32px;
+      }
+      .touch-actions {
+        display: flex;
+        gap: 10px;
+        align-items: flex-end;
+        pointer-events: auto;
+      }
+      .touch-btn {
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        border: 0;
+        background: rgba(39, 32, 51, 0.86);
+        color: #fff8ee;
+        font: 700 11px/1.1 ui-sans-serif, system-ui, sans-serif;
+        cursor: pointer;
+        touch-action: none;
+      }
+      .touch-btn.wide {
+        border-radius: 16px;
+        width: 64px;
+      }
+      #timer-pill.late {
+        background: rgba(255, 214, 214, 0.96);
+        border-color: rgba(180, 40, 40, 0.45);
+        color: #7a1d1d;
+      }
+      .pill.ready {
+        background: rgba(214, 255, 232, 0.96);
+        border-color: rgba(40, 140, 90, 0.4);
+      }
+      body.reduced-motion #hearts .pop {
+        animation: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #hearts .pop {
+          animation: none;
+        }
+      }
+
       [hidden] {
         display: none !important;
       }
@@ -529,7 +726,10 @@
         <span class="pill" id="timer-pill">0:00</span>
         <span class="pill" id="score-pill">0 pts</span>
         <span class="pill gold" id="shard-pill">✦ 0</span>
-        <span class="pill" id="relic-pill">◈ 0/3</span>
+        <span class="pill" id="relic-pill">◈ 0/4</span>
+        <span class="pill" id="mote-pill">dew 0/3</span>
+        <span class="pill" id="pounce-pill" hidden>Pounce</span>
+        <span class="pill" id="mod-pill" hidden>Standard</span>
         <span class="pill combo" id="combo-pill" hidden>x1</span>
       </div>
       <div id="charm-strip"></div>
@@ -540,6 +740,7 @@
     </div>
 
     <div id="zone-pill">Sunlit Courtyard · Morning Glade</div>
+    <div id="objective" hidden></div>
 
     <div id="top-controls">
       <button id="mood-btn" class="mini-btn" type="button" title="Cycle Time-of-Day / Weather (M)">☀ Mood</button>
@@ -587,6 +788,22 @@
         <label for="opt-gentle">Gentle Mode (+2 ♥, +40% i-frames)</label>
         <input id="opt-gentle" type="checkbox" />
       </div>
+      <div class="set-row">
+        <label for="opt-motion">Reduced motion</label>
+        <input id="opt-motion" type="checkbox" />
+      </div>
+      <div class="set-row">
+        <label for="opt-volume">Volume <span id="vol-readout">70%</span></label>
+        <input id="opt-volume" type="range" min="0" max="100" value="70" />
+      </div>
+      <div class="set-row">
+        <label for="opt-touch">Touch controls</label>
+        <select id="opt-touch">
+          <option value="auto">Auto</option>
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
     </div>
 
     <div id="toast"></div>
@@ -596,13 +813,13 @@
       <h2>Page I — The Garden Ruins</h2>
       <p>
         Step on both <strong>Sun-Stones</strong> to raise the northern bars. <strong>Right-click / LB</strong> just before
-        a blow to <strong>Parry</strong> and deflect spore orbs. Cracked eastern stone hides a blossom and relic; charm
-        shrines wait in the west and east wings.
+        a blow to <strong>Parry</strong>. The south arch leads to the <strong>Lantern Fen</strong>: light three braziers,
+        then <strong>Q</strong> to Foxfire Pounce across the blackwater. Cracked eastern stone hides a blossom.
       </p>
     </div>
 
     <div id="hint">
-      WASD/Stick move · Mouse/R-Stick aim · Click/J attack · Space dodge (then attack = Dash-Strike) · Right-click parry · M mood · R restart
+      WASD move · Click/J attack · Space dodge · Right-click parry · Q pounce · Esc pause · M mood · R restart
     </div>
     <div id="badge">Loading…</div>
 
@@ -611,15 +828,16 @@
         <p class="kicker">Pilot B2 · Gemini Neon Pass · Proposal</p>
         <h1>Little Fox Diorama</h1>
         <p>
-          Explore four connected garden wings, shatter hidden walls, combine verb-socketed Charms into Duo Synergies,
-          and defeat the Moss Warden.
+          Explore the garden wings and the Lantern Fen, kindle the braziers, combine Charms, and defeat the Moss Warden.
         </p>
+        <div id="modifier-row" class="mod-row" role="group" aria-label="Run modifier"></div>
         <p class="fine" id="title-meta"></p>
         <div id="title-blessings" class="blessing-list"></div>
         <div class="btn-row">
           <button id="start" class="primary" type="button">Step into the garden</button>
+          <button id="title-help" class="secondary" type="button">How to play</button>
         </div>
-        <p class="fine" style="margin-top: 10px">Keyboard + Mouse or Gamepad · Click or press Enter</p>
+        <p class="fine" style="margin-top: 10px">Keyboard, mouse, gamepad, or touch · Enter to start</p>
       </div>
     </div>
 
@@ -629,6 +847,69 @@
         <h2>Attune a Garden Charm</h2>
         <p class="fine">Click a card, press 1 / 2 / 3, or use Gamepad D-pad + A</p>
         <div id="charm-cards" class="charm-grid"></div>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="card">
+        <p class="kicker">Run paused</p>
+        <h2 id="pause-title">Paused</h2>
+        <p class="fine">The garden holds still. Resume when you are ready. Esc or Start also resumes.</p>
+        <div class="btn-row">
+          <button id="resume" class="primary" type="button">Resume</button>
+          <button id="pause-help" class="secondary" type="button">How to play</button>
+          <button id="pause-settings" class="secondary" type="button">Settings</button>
+          <button id="pause-restart" class="secondary" type="button">Restart run</button>
+          <button id="abandon" class="secondary" type="button">Return to title</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="help" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <div class="card wide">
+        <p class="kicker">Replay any time</p>
+        <h2 id="help-title">How to play</h2>
+        <table class="help-table">
+          <thead>
+            <tr><th>Action</th><th>Keyboard / mouse</th><th>Gamepad</th><th>Touch</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Move</td><td>WASD or arrows</td><td>Left stick</td><td>Left stick</td></tr>
+            <tr><td>Aim</td><td>Mouse</td><td>Right stick</td><td>Last move facing</td></tr>
+            <tr><td>Attack</td><td>Click or J</td><td>A, X, RB, or RT</td><td>Attack</td></tr>
+            <tr><td>Dodge, then attack</td><td>Space, then attack</td><td>B or LT, then attack</td><td>Dodge, then Attack</td></tr>
+            <tr><td>Block / parry</td><td>Right click or L</td><td>LB or Y</td><td>Block</td></tr>
+            <tr><td>Foxfire Pounce</td><td>Q or F, toward your move</td><td>Right stick click</td><td>Leap</td></tr>
+            <tr><td>Pause</td><td>Esc</td><td>Start</td><td>Pause</td></tr>
+          </tbody>
+        </table>
+        <p class="fine">
+          Light the three fen braziers to learn Foxfire Pounce. It is saved on this browser. Leap south across the
+          blackwater, ring the bell three times, and bring three dew motes back to the mothkeeper. Charms are chosen
+          with 1 / 2 / 3. Sun Shards stay with you when a run ends.
+        </p>
+        <div class="btn-row">
+          <button id="help-close" class="primary" type="button">Back</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="coach" hidden>
+      <h3 id="coach-title">Move</h3>
+      <p id="coach-body">WASD or the left stick.</p>
+      <button id="coach-ok" class="primary" type="button">Got it</button>
+    </div>
+
+    <div id="touch-ui" hidden>
+      <div id="stick" class="stick" aria-label="Move stick">
+        <div id="stick-knob"></div>
+      </div>
+      <div class="touch-actions">
+        <button id="touch-pause" class="touch-btn" type="button">Pause</button>
+        <button id="touch-block" class="touch-btn" type="button">Block</button>
+        <button id="touch-dodge" class="touch-btn" type="button">Dodge</button>
+        <button id="touch-pounce" class="touch-btn wide" type="button">Leap</button>
+        <button id="touch-attack" class="touch-btn" type="button">Attack</button>
       </div>
     </div>
 

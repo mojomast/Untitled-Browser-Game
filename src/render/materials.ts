@@ -198,7 +198,14 @@ export function groundMaterial(atmo: AtmosphereUniforms): THREE.MeshToonNodeMate
  * Stylized TSL water with animated dual-layer Voronoi caustics, radial depth ramp,
  * shoreline foam rings, Fresnel sky sheen, sun sparkles, and reactive proximity/rain ripples.
  */
-export function waterMaterial(atmo: AtmosphereUniforms, centerX: number, centerZ: number, radius: number): THREE.MeshStandardNodeMaterial {
+export function waterMaterial(
+  atmo: AtmosphereUniforms,
+  centerX: number,
+  centerZ: number,
+  radius: number,
+  /** Shore gradient in mesh-local XZ so one material can be shared by several pools. */
+  localShore = false,
+): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
     roughness: 0.14,
@@ -206,8 +213,8 @@ export function waterMaterial(atmo: AtmosphereUniforms, centerX: number, centerZ
     depthWrite: false,
   });
 
-  const relX = positionWorld.x.sub(float(centerX));
-  const relZ = positionWorld.z.sub(float(centerZ));
+  const relX = localShore ? positionLocal.x : positionWorld.x.sub(float(centerX));
+  const relZ = localShore ? positionLocal.z : positionWorld.z.sub(float(centerZ));
   const radial = clamp(relX.mul(relX).add(relZ.mul(relZ)).sqrt().div(float(radius)), float(0), float(1));
 
   // Gentle vertex wave displacement

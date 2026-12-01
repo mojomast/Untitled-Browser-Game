@@ -107,6 +107,7 @@ window.__FOX_PILOT__ = {
   setMood: (m: MoodId) => pilot.setMood(m),
   start: () => pilot.start(),
   restart: (newSeed?: boolean) => pilot.restart(newSeed),
+  teleport: (x: number, z: number, yaw?: number) => pilot.teleport(x, z, yaw),
 };
 
 declare global {
@@ -119,6 +120,7 @@ declare global {
       setMood: (m: MoodId) => void;
       start: () => void;
       restart: (newSeed?: boolean) => void;
+      teleport: (x: number, z: number, yaw?: number) => void;
     };
   }
 }
