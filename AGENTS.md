@@ -43,7 +43,7 @@ A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser
 1. One character, one room, attack, one enemy, death and restart.
 2. Human playtest before any more systems.
 
-The slice is already split into modules under `src/` (`game.ts`, `rooms.ts`, `player.ts`, `enemy.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules. The codemap is [docs/pixel-knight/ARCHITECTURE.md](docs/pixel-knight/ARCHITECTURE.md).
+The slice is already split into modules under `src/` (`game.ts`, `rooms.ts`, `player.ts`, `enemy.ts`, `billboard.ts`, `post.ts`, and the rest). Keep new work in modules. The codemap is [docs/pixel-knight/ARCHITECTURE.md](docs/pixel-knight/ARCHITECTURE.md). Every file in `src/` belongs to a layer (core, content, ports, render, platform, ui, mixed, app). Rules and content must stay free of three.js and browser APIs, and `scripts/check-boundaries.mjs` enforces that in `npm test`. Read [docs/pixel-knight/MODULARITY.md](docs/pixel-knight/MODULARITY.md) before adding a file.
 
 ## Commands
 
@@ -57,6 +57,7 @@ npm run typecheck  # tsc --noEmit
 npm test           # node --experimental-strip-types --test tests/*.test.mjs
 node --experimental-strip-types --test tests/pk-quest.test.mjs   # one file
 node docs/pixel-knight/check-links.mjs   # docs path check
+npm run check:boundaries                 # layer rules (also part of npm test)
 ```
 
 Requires Node 20+. `tsconfig.json` has `"strict": true`, `noUnusedLocals`, and `noUnusedParameters`. Do not weaken those flags to make a change compile.

@@ -18,14 +18,16 @@ Engine-neutral game codebases have a lot in common, and the patterns below are t
 
 ## 2. Target layers
 
+Paths in *italics* don't exist yet; the slice that creates them is in section 4. When a slice lands, its paths go back into code formatting so `docs/pixel-knight/check-links.mjs` checks them.
+
 | Layer | Folder | What it holds | May import |
 | --- | --- | --- | --- |
-| `content` | `src/content/` | Plain data tables: areas, quests, foes, stock, side quests, set pieces, story lines. JSON-serialisable, no functions. | `content`, plus `import type` from `core` |
-| `core` | `src/core/` and the pure root modules | Rules and state: combat maths, ability gates, quest and side-quest state, economy, map fog, settings model, save serialisation, RNG. | `core`, `content` |
-| `ports` | `src/ports/` | Interfaces the core needs from the platform: `KeyValueStore`, clock, audio cues, input actions, view. Types only, plus tiny in-memory test doubles. | `ports`, `core`, `content` |
-| `render` | `src/adapters/three/` and the three.js root modules | three.js scene, sprites, materials, particles, post-processing. | `render`, `ports`, `core`, `content` |
-| `platform` | `src/adapters/` (other) and `input.ts`, `pad.ts`, `audio.ts` | Keyboard, gamepad, touch, Web Audio, `localStorage`. | `platform`, `ports`, `core`, `content` |
-| `ui` | `src/adapters/dom/` and the DOM root modules | HUD, dialogue, journal, menus, minimap, shop and end screens. | `ui`, `ports`, `core`, `content` |
+| `content` | *src/content/* | Plain data tables: areas, quests, foes, stock, side quests, set pieces, story lines. JSON-serialisable, no functions. | `content`, plus `import type` from `core` |
+| `core` | *src/core/* and the pure root modules | Rules and state: combat maths, ability gates, quest and side-quest state, economy, map fog, settings model, save serialisation, RNG. | `core`, `content` |
+| `ports` | *src/ports/* | Interfaces the core needs from the platform: `KeyValueStore`, clock, audio cues, input actions, view. Types only, plus tiny in-memory test doubles. | `ports`, `core`, `content` |
+| `render` | *src/adapters/three/* and the three.js root modules | three.js scene, sprites, materials, particles, post-processing. | `render`, `ports`, `core`, `content` |
+| `platform` | *src/adapters/* (other) and `input.ts`, `pad.ts`, `audio.ts` | Keyboard, gamepad, touch, Web Audio, `localStorage`. | `platform`, `ports`, `core`, `content` |
+| `ui` | *src/adapters/dom/* and the DOM root modules | HUD, dialogue, journal, menus, minimap, shop and end screens. | `ui`, `ports`, `core`, `content` |
 | `mixed` | `player.ts`, `enemy.ts`, `projectiles.ts`, `rooms.ts` | Entities whose simulation is still fused with their three.js view. Each is due to be split into a core system plus a view. No new files may join this layer. | `mixed`, `render`, `ports`, `core`, `content` |
 | `app` | `game.ts`, `main.ts` | The composition root: builds the adapters, wires them to the core and runs the frame loop. | anything |
 
@@ -37,7 +39,7 @@ Pure modules also have to run under `node --experimental-strip-types`, which our
 
 `scripts/check-boundaries.mjs` holds the whole manifest:
 
-- A file in `src/core/`, `src/content/`, `src/ports/`, `src/adapters/three/`, `src/adapters/dom/` or another `src/adapters/` folder gets its layer from the folder.
+- A file in *src/core/*, *src/content/*, *src/ports/*, *src/adapters/three/*, *src/adapters/dom/* or another *src/adapters/* folder gets its layer from the folder.
 - Each older file in the `src/` root is listed in `LEGACY_LAYER`. We keep those files where they are because the approved wiring tests check that `game.ts` imports them by their current path (`from './shop'`). New code goes in the layer folders, and an old module may become a thin re-export of its new home.
 - A new file that is in neither place fails the check as `UNCLASSIFIED`.
 
@@ -51,7 +53,7 @@ Pure modules also have to run under `node --experimental-strip-types`, which our
 - **Adding content** (an area, a foe, a shop item, a quest step): add a data row in `content`, then run the content validator test. Code should not need to change unless the content needs a new kind of behaviour.
 - **Adding something you see or hear**: put it in `render`, `ui` or `platform`, and drive it from core state or events. Don't put rules in a view.
 - **Touching the browser**: only adapters and `app` may. If core code needs storage, time or input, it takes a port as a parameter.
-- **Types shared across layers** live in the lowest layer that needs them (`src/core/types.ts` or the `content` schema), not in a three.js or DOM module.
+- **Types shared across layers** live in the lowest layer that needs them (*src/core/types.ts* or the `content` schema), not in a three.js or DOM module.
 
 ## 4. Migration plan (small, behaviour-preserving slices)
 
@@ -60,16 +62,18 @@ Every slice keeps gameplay the same. Each comes with an approved test that fails
 | Slice | What moves | Debt removed | Status |
 | --- | --- | --- | --- |
 | S0 | Boundary check, layer manifest and this plan | n/a (baseline: 55 files, 10 known violations) | Done |
-| S1 | Shared types (`RoomKind`, `QualityTier`, `Grade`, `TouchAction`, input actions) move to `src/core/types.ts` and `src/core/actions.ts`; old modules re-export them | type-only imports from `region`, `meta`, `hud` into render and platform modules | Planned |
-| S2 | Content kit: `src/core/contentcheck.ts` validates every cross-reference (quest targets, links, foes, stock, side-quest givers, set-piece areas), and `scripts/export-content.mjs` writes all content as one engine-neutral JSON file with a schema version | n/a (new capability) | Planned |
-| S3 | Storage port: `src/ports/storage.ts` (`KeyValueStore`), `src/adapters/storage-local.ts`, an in-memory store; `meta`, `runmods`, `coach`, `pad` and `game.ts` stop calling `localStorage` directly | `meta`/`runmods` use `localStorage` | Planned |
-| S4 | Content tables move to `src/content/` (areas, quests, bestiary, shop stock, side quests, set pieces, story); old modules re-export them | n/a (content becomes one folder) | Planned |
+| S1 | Shared types (`RoomKind`, `QualityTier`, `Grade`, `TouchAction`, input actions) move to *src/core/types.ts* and *src/core/actions.ts*; old modules re-export them | type-only imports from `region`, `meta`, `hud` into render and platform modules | Planned |
+| S2 | Content kit: *src/core/contentcheck.ts* validates every cross-reference (quest targets, links, foes, stock, side-quest givers, set-piece areas), and *scripts/export-content.mjs* writes all content as one engine-neutral JSON file with a schema version | n/a (new capability) | Planned |
+| S3 | Storage port: *src/ports/storage.ts* (`KeyValueStore`), *src/adapters/storage-local.ts*, an in-memory store; `meta`, `runmods`, `coach`, `pad` and `game.ts` stop calling `localStorage` directly | `meta`/`runmods` use `localStorage` | Planned |
+| S4 | Content tables move to *src/content/* (areas, quests, bestiary, shop stock, side quests, set pieces, story); old modules re-export them | n/a (content becomes one folder) | Planned |
 | S5 | Clock: enemy strafing uses simulation time, not `performance.now()` | `enemy.ts` uses `performance` | Planned |
 | S6 | HUD icon URLs come from a ui-side helper, not the three.js asset module | `hud.ts -> assets.ts` | Planned |
-| S7 | Audio and input ports: `src/ports/audio.ts` (the cue methods `game.ts` calls) and `src/ports/input.ts` (actions and edges), with null implementations for headless runs | n/a | Planned |
+| S7 | Audio and input ports: *src/ports/audio.ts* (the cue methods `game.ts` calls) and *src/ports/input.ts* (actions and edges), with null implementations for headless runs | n/a | Planned |
 | S8 | Split `mixed` entities: player movement, projectile flight and enemy AI become core systems over plain records; three.js views subscribe | shrinks `mixed` | Later |
 | S9 | Carve `game.ts` into systems (combat resolution, quest and pickup flow, room transitions, save) behind small interfaces | n/a | Later |
 | S10 | Fixed-step simulation (accumulator with render interpolation), after a playtest confirms the feel | n/a | Later |
+
+The coupling hotspots listed in [ARCHITECTURE.md](ARCHITECTURE.md#coupling-hotspots) map onto these slices: the `createGame` closure is S9; `buildRoom`/`spawnFoe`, `Enemy`/`updateEnemy`, `Player`/`SpriteRig` and the vfx and projectile hit volumes are S8; the `region.ts` to `rooms.ts` cycle and the `QualityTier`/`Grade` leaks are S1; `pxUrl` beside `three/webgpu` is S6. The other renderer-free tables (`LORE`, `TUNE`, `DIFFICULTIES`) follow S4 the same way.
 
 Slices that touch different files run in parallel. Slices that share a file run in order. S1 goes first because S3, S4 and S6 build on the shared types.
 
