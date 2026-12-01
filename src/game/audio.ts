@@ -649,6 +649,19 @@ export class AudioBus {
     };
   }
 
+  uiMove(): void {
+    this.playUi(620, 0.045, 'sine', 0.022);
+  }
+
+  uiConfirm(): void {
+    this.playUi(740, 0.07, 'triangle', 0.032);
+    this.playUi(990, 0.08, 'sine', 0.022, 0.035);
+  }
+
+  uiBack(): void {
+    this.playUi(420, 0.075, 'triangle', 0.028);
+  }
+
   swing(combo = 0): void {
     this.fxNoise(0.09, 0.09, 900 + combo * 180, 1.4);
     this.fxTone(520 + combo * 80, 0.08, 'triangle', 0.05, 0.6);

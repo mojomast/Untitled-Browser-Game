@@ -33,6 +33,7 @@ export type JournalOpenData = {
 };
 
 type JournalTab = 'lore' | 'bestiary' | 'stats';
+type JournalSound = 'move' | 'confirm' | 'back';
 
 const TABS: readonly [JournalTab, string][] = [
   ['lore', 'Lore'],
@@ -325,9 +326,11 @@ export class JournalPanel {
   private bestiaryIndex = 0;
   private stylesHeld = false;
   private readonly onClose: (() => void) | undefined;
+  private readonly onSound: ((kind: JournalSound) => void) | undefined;
 
-  constructor(opts?: { onClose?: () => void }) {
+  constructor(opts?: { onClose?: () => void; onSound?: (kind: JournalSound) => void }) {
     this.onClose = opts?.onClose;
+    this.onSound = opts?.onSound;
   }
 
   open(data: JournalOpenData): void {
@@ -342,11 +345,13 @@ export class JournalPanel {
     if (!wasOpen) document.addEventListener('keydown', this.handleKeyDown);
     this.render();
     this.closeButton?.focus();
+    if (!wasOpen) this.onSound?.('confirm');
   }
 
   close(): void {
     if (!this.openState) return;
     this.openState = false;
+    this.onSound?.('back');
     if (this.root) this.root.hidden = true;
     document.removeEventListener('keydown', this.handleKeyDown);
     if (this.onClose) this.onClose();
@@ -379,7 +384,10 @@ export class JournalPanel {
       }
     }
 
-    if (stepX !== 0 || stepY !== 0) this.render();
+    if (stepX !== 0 || stepY !== 0) {
+      this.render();
+      this.onSound?.('move');
+    }
   }
 
   dispose(): void {
@@ -454,6 +462,7 @@ export class JournalPanel {
       button.addEventListener('click', () => {
         this.tabIndex = index;
         this.render();
+        this.onSound?.('confirm');
       });
       tabs.appendChild(button);
       this.tabButtons.push(button);
@@ -521,6 +530,7 @@ export class JournalPanel {
       entry.addEventListener('click', () => {
         this.loreIndex = index;
         this.render();
+        this.onSound?.('confirm');
       });
       list.appendChild(entry);
     });
@@ -572,6 +582,7 @@ export class JournalPanel {
       entry.addEventListener('click', () => {
         this.bestiaryIndex = index;
         this.render();
+        this.onSound?.('confirm');
       });
       list.appendChild(entry);
     });

@@ -13,10 +13,11 @@ import {
   type RunModifier,
   type TouchMode,
 } from './progression';
-import { hintLine, MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
+import { MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
 import type { NavDir } from '../input';
 import type { QuestStep } from './quests';
 import type { CodexSave } from './storyflow';
+import type { Rect } from './mapfog';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -29,6 +30,11 @@ export interface HudCallbacks {
   onDifficultyChange: (id: CodexSave['difficulty']) => void;
   onTextSpeedChange: (speed: CodexSave['textSpeed']) => void;
   onJournal: () => void;
+  onFullSettings: () => void;
+  onPauseMap: () => void;
+  onDropMarker: () => void;
+  onRemoveMarker: () => void;
+  onUiSound: (kind: 'move' | 'confirm' | 'back') => void;
   onAchievements: () => void;
   onCharmPick: (id: CharmId) => void;
   onBuyBlessing: (id: BlessingId) => void;
@@ -160,6 +166,9 @@ export class Hud {
   private sideQuestCount = 0;
   private mainQuestActive = false;
   private questCompact = false;
+  private questEnabled = true;
+  private glyph: (action: string) => string = (action) => action;
+  private glyphScheme: 'keyboard' | 'xbox' | 'playstation' = 'keyboard';
   private reducedMotion = false;
   private questPingUntil = 0;
   private questToastQueue: { title: string; sub: string }[] = [];
@@ -253,8 +262,10 @@ export class Hud {
     this.questArrowHead = must('#quest-arrow-head');
     this.questDistance = must('#quest-distance');
     this.bossName = must('#boss-name');
+    this.minimap.hidden = true;
+    this.mapCanvas.hidden = true;
 
-    must('#settings-btn').addEventListener('click', () => this.toggleSettings());
+    must('#settings-btn').addEventListener('click', () => this.callbacks?.onFullSettings());
     this.moodBtn.addEventListener('click', () => {
       const order: MoodId[] = ['morning', 'dusk', 'moonlit', 'sunshower'];
       const cur = this.optMood.value as MoodId;
@@ -337,7 +348,15 @@ export class Hud {
     must('#resume').addEventListener('click', () => this.callbacks?.onResume());
     must('#abandon').addEventListener('click', () => this.callbacks?.onAbandon());
     must('#pause-restart').addEventListener('click', () => this.callbacks?.onNewRun());
-    must('#pause-settings').addEventListener('click', () => this.toggleSettings(true));
+    must('#pause-settings').addEventListener('click', () => this.callbacks?.onFullSettings());
+    must('#pause-graphics').addEventListener('click', () => this.toggleSettings(true));
+    must('#pause-journal').addEventListener('click', () => this.callbacks?.onJournal());
+    must('#pause-map').addEventListener('click', () => this.callbacks?.onPauseMap());
+    must('#map-drop-pin').addEventListener('click', () => this.callbacks?.onDropMarker());
+    must('#map-remove-pin').addEventListener('click', () => this.callbacks?.onRemoveMarker());
+    this.pause.addEventListener('click', (event) => {
+      if (event.target instanceof HTMLElement && event.target.closest('button')) this.callbacks?.onUiSound('confirm');
+    });
     must('#title-help').addEventListener('click', (event) => {
       event.stopPropagation();
       this.showHelp(true);
@@ -564,7 +583,8 @@ export class Hud {
   }
 
   setQuest(step: QuestStep | null, index: number, total: number, device: PromptDevice): void {
-    const key = step ? `${step.id}|${index}|${total}|${device}` : `done|${device}`;
+    const promptKey = `${this.glyphScheme}|${this.glyph('questTracker')}|${this.glyph('questPing')}|${this.glyph('map')}`;
+    const key = step ? `${step.id}|${index}|${total}|${device}|${promptKey}` : `done|${device}|${promptKey}`;
     if (key === this.questKey) return;
     this.questKey = key;
     this.mainQuestActive = step !== null;
@@ -581,8 +601,11 @@ export class Hud {
     this.questStepLabel.textContent = `Objective ${index + 1}/${total}`;
     this.questTitle.textContent = step.title;
     this.questHint.textContent = step.hint;
-    this.questControls.textContent =
-      device === 'pad' ? 'Hold L3 to re-ping · Back opens the map' : device === 'touch' ? 'Map shows the current objective' : 'O compact · P re-ping · Tab map';
+    this.questControls.textContent = device === 'touch'
+      ? 'Map shows the current objective'
+      : this.glyphScheme === 'keyboard'
+        ? `${this.glyph('questTracker')} compact · ${this.glyph('questPing')} re-ping · ${this.glyph('map')} map`
+        : `${this.glyph('questPing')} re-ping · ${this.glyph('map')} map`;
     this.mapObjective.textContent = `Objective ${index + 1}/${total}: ${step.title} — ${step.hint}`;
   }
 
@@ -603,7 +626,12 @@ export class Hud {
   }
 
   private updateQuestVisibility(): void {
-    this.questTracker.hidden = !this.mainQuestActive && this.sideQuestCount === 0;
+    this.questTracker.hidden = !this.questEnabled || (!this.mainQuestActive && this.sideQuestCount === 0);
+  }
+
+  setQuestTrackerVisible(visible: boolean): void {
+    this.questEnabled = visible;
+    this.updateQuestVisibility();
   }
 
   toggleQuestCompact(): boolean {
@@ -743,10 +771,25 @@ export class Hud {
     }
   }
 
-  setHint(device: PromptDevice, layout: PadLayout): void {
-    const questControls = device === 'pad' ? ' · hold L3 quest ping' : device === 'key' ? ' · O objective · P quest ping' : '';
-    const journalControls = device === 'pad' ? ' · D-pad Up journal' : device === 'key' ? ' · B journal' : ' · Journal button';
-    const line = hintLine(device, layout) + questControls + journalControls;
+  setHint(
+    device: PromptDevice,
+    layout: PadLayout,
+    glyph?: (action: string) => string,
+    scheme: 'keyboard' | 'xbox' | 'playstation' = 'keyboard',
+  ): void {
+    if (glyph) this.glyph = glyph;
+    this.glyphScheme = scheme;
+    const g = this.glyph;
+    let line: string;
+    if (device === 'touch') {
+      line = 'Stick move · Light · Heavy · Dodge · Block · Leap · Burrow · Sight · Glide · Map · Pause · Journal button';
+    } else if (scheme === 'keyboard') {
+      line = `${g('moveUp')}/${g('moveLeft')}/${g('moveDown')}/${g('moveRight')} move · ${g('attack')} light · ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('block')} parry · ${g('pounce')} pounce · ${g('burrow')} burrow · ${g('sight')} sight · ${g('glide')} glide · ${g('interact')} interact · ${g('map')} map · ${g('journal')} journal · ${g('pause')} pause`;
+    } else {
+      const sight = layout === 'garden' ? g('sight') : scheme === 'playstation' ? 'L1' : 'LB';
+      const block = layout === 'garden' ? g('block') : scheme === 'playstation' ? '△' : 'Y';
+      line = `Stick move · ${g('attack')}/${g('interact')} light · ${g('heavy')} heavy · ${g('dodge')} dodge · ${block} block · ${g('burrow')} burrow · ${sight} sight · ${g('glide')} glide · ${g('pounce')} pounce · ${g('map')} map · ${g('pause')} pause · ${g('questPing')} quest ping`;
+    }
     if (this.hint.textContent !== line) this.hint.textContent = line;
   }
 
@@ -780,6 +823,25 @@ export class Hud {
     this.markFocus(must('#map-close'));
   }
 
+  setMapStatus(text: string, customCount: number): void {
+    this.mapObjective.textContent = text;
+    must('#map-custom-count').textContent = `${customCount}/8 pins`;
+  }
+
+  hudRects(includeMapPanel = false): Rect[] {
+    const selectors = ['#hud', '#zone-pill', '#objective', '#quest-tracker', '#top-controls', '#hint', '#badge', '#manual', '#coach'];
+    if (includeMapPanel) selectors.push('#map-screen .card');
+    const rects: Rect[] = [];
+    for (const selector of selectors) {
+      const element = document.querySelector(selector);
+      if (!(element instanceof HTMLElement) || element.hidden || element.getClientRects().length === 0) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      rects.push({ x: rect.left, y: rect.top, w: rect.width, h: rect.height });
+    }
+    return rects;
+  }
+
   paintMap(cells: Set<number>, x: number, z: number, lit: readonly string[]): void {
     this.drawMap(this.minimap, cells, x, z, lit);
     if (!this.mapScreen.hidden) this.drawMap(this.mapCanvas, cells, x, z, lit);
@@ -800,6 +862,7 @@ export class Hud {
     const next = dir === 'up' || dir === 'left' ? nodes[(index - 1 + nodes.length) % nodes.length] : nodes[(index + 1) % nodes.length];
     next.focus();
     this.markFocus(next);
+    this.callbacks?.onUiSound('move');
   }
 
   activateFocus(): void {
@@ -818,6 +881,7 @@ export class Hud {
   }
 
   cancelTop(): void {
+    this.callbacks?.onUiSound('back');
     if (!this.help.hidden) {
       this.showHelp(false);
       return;

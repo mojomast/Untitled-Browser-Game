@@ -1,17 +1,21 @@
 import { ACHIEVEMENTS, CREDITS, rank, statsRows } from './achievements';
 import type { Achievement, RunStats } from './achievements';
+import { HoldSkip } from './qol';
+import { HoldRing } from './qolui';
 
 export type Screen = {
   press(): void;
   done: Promise<void>;
   dispose(): void;
   move?(direction: -1 | 1): void;
+  hold?(held: boolean): void;
 };
 
 export type StatsChoice = 'ngplus' | 'title';
 
 type ScreenOptions = {
   clickToPress?: boolean;
+  holdToSkip?: boolean;
   onDispose?: () => void;
 };
 
@@ -342,6 +346,7 @@ const STYLE_TEXT = `
     padding: 20px;
   }
 }
+.lf-qol-hold { z-index: 72; }
 @media (prefers-reduced-motion: reduce) {
   .lf-ends-fade,
   .lf-ends-toast {
@@ -412,6 +417,13 @@ function makeScreen(
 ): Screen {
   const releaseStyle = acquireStyle();
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const holdSkip = options.holdToSkip ? new HoldSkip(1) : null;
+  const holdRing = options.holdToSkip ? new HoldRing() : null;
+  const heldKeys = new Set<string>();
+  let externalHeld = false;
+  let pointerHeld = false;
+  let holdFrame = 0;
+  let previousHoldTime = 0;
   let disposed = false;
   let resolveDone: () => void = () => undefined;
   const done = new Promise<void>((resolve) => {
@@ -421,8 +433,15 @@ function makeScreen(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    if (holdFrame !== 0) window.cancelAnimationFrame(holdFrame);
     root.removeEventListener('keydown', onKeyDown);
+    root.removeEventListener('keyup', onKeyUp);
+    root.removeEventListener('pointerdown', onPointerDown);
+    root.removeEventListener('pointerup', onPointerUp);
+    root.removeEventListener('pointercancel', onPointerUp);
     root.removeEventListener('click', onClick);
+    window.removeEventListener('blur', onBlur);
+    holdRing?.dispose();
     options.onDispose?.();
     root.remove();
     releaseStyle();
@@ -434,10 +453,12 @@ function makeScreen(
     if (!disposed) onPress(dismiss);
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    const skipKey = event.code === 'Escape' || event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space';
+    if (holdSkip && skipKey) heldKeys.add(event.code);
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      dispose();
+      if (!holdSkip) dispose();
       return;
     }
     if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) {
@@ -446,25 +467,71 @@ function makeScreen(
       press();
     }
   };
+  const onKeyUp = (event: KeyboardEvent) => {
+    heldKeys.delete(event.code);
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    if (!holdSkip || event.button !== 0) return;
+    pointerHeld = true;
+    root.setPointerCapture(event.pointerId);
+  };
+  const onPointerUp = () => {
+    pointerHeld = false;
+  };
+  const onBlur = () => {
+    heldKeys.clear();
+    pointerHeld = false;
+    externalHeld = false;
+  };
   const onClick = (event: MouseEvent) => {
     if (event.button === 0) press();
   };
 
   root.addEventListener('keydown', onKeyDown);
+  root.addEventListener('keyup', onKeyUp);
+  root.addEventListener('pointerdown', onPointerDown);
+  root.addEventListener('pointerup', onPointerUp);
+  root.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('blur', onBlur);
   if (options.clickToPress !== false) root.addEventListener('click', onClick);
   document.body.append(root);
   root.focus({ preventScroll: true });
-  return { press, done, dispose };
+  if (holdSkip && holdRing) {
+    const tick = (time: number) => {
+      if (disposed) return;
+      if (previousHoldTime === 0) previousHoldTime = time;
+      const dt = Math.min(0.05, Math.max(0, (time - previousHoldTime) / 1000));
+      previousHoldTime = time;
+      const fired = holdSkip.update(dt, externalHeld || pointerHeld || heldKeys.size > 0);
+      if (fired) {
+        dispose();
+        return;
+      }
+      if (holdSkip.progress > 0) holdRing.set(holdSkip.progress);
+      else holdRing.hide();
+      holdFrame = window.requestAnimationFrame(tick);
+    };
+    holdFrame = window.requestAnimationFrame(tick);
+  }
+  const screen: Screen = { press, done, dispose };
+  if (holdSkip) screen.hold = (held: boolean): void => {
+    externalHeld = held;
+  };
+  return screen;
 }
 
-function showSlides(lines: readonly string[], ending: boolean): Screen {
+function showSlides(lines: readonly string[], ending: boolean, holdToSkip: boolean): Screen {
   const root = makeOverlay(ending ? 'Ending' : 'Introduction', `lf-ends-slide-screen${ending ? ' lf-ends-ending' : ''}`);
   const card = makeElement('section', 'lf-ends-card lf-ends-slide-card');
   const kicker = makeElement('p', 'lf-ends-kicker', ending ? 'The garden rests' : 'Little Fox Neon');
   const text = makeElement('p', 'lf-ends-slide-text lf-ends-fade');
   text.setAttribute('aria-live', 'polite');
   const progress = makeElement('p', 'lf-ends-hint');
-  const hint = makeElement('p', 'lf-ends-hint', 'Enter, Space, or click to continue · Esc to skip');
+  const hint = makeElement(
+    'p',
+    'lf-ends-hint',
+    holdToSkip ? 'Press to continue · hold Enter, Space, A, or Esc for 1 second to skip' : 'Enter, Space, or click to continue · Esc to skip',
+  );
   card.append(kicker, text, progress, hint);
   root.append(card);
   let index = 0;
@@ -484,23 +551,26 @@ function showSlides(lines: readonly string[], ending: boolean): Screen {
     }
     index += 1;
     render();
-  });
+  }, { holdToSkip });
   if (lines.length === 0) queueMicrotask(screen.dispose);
   return screen;
 }
 
 /** Shows letterboxed introductory slides; Escape skips the entire sequence. */
-export function showIntro(lines: readonly string[]): Screen {
-  return showSlides(lines, false);
+export function showIntro(lines: readonly string[], options: { holdToSkip?: boolean } = {}): Screen {
+  return showSlides(lines, false, options.holdToSkip === true);
 }
 
 /** Shows the ending with the same controls and a warmer paper palette. */
-export function showEnding(lines: readonly string[]): Screen {
-  return showSlides(lines, true);
+export function showEnding(lines: readonly string[], options: { holdToSkip?: boolean } = {}): Screen {
+  return showSlides(lines, true, options.holdToSkip === true);
 }
 
 /** Scrolls credits slowly; presses accelerate the roll and Escape closes it. */
-export function showCredits(rows: readonly { role: string; name: string }[] = CREDITS): Screen {
+export function showCredits(
+  rows: readonly { role: string; name: string }[] = CREDITS,
+  options: { holdToSkip?: boolean } = {},
+): Screen {
   const root = makeOverlay('Credits');
   const card = makeElement('section', 'lf-ends-card lf-ends-credits-card');
   const title = makeElement('h2', 'lf-ends-title', 'Little Fox Neon');
@@ -515,7 +585,11 @@ export function showCredits(rows: readonly { role: string; name: string }[] = CR
     roll.append(credit);
   }
   viewport.append(roll);
-  const hint = makeElement('p', 'lf-ends-hint', 'Enter, Space, or click to scroll faster · Esc to finish');
+  const hint = makeElement(
+    'p',
+    'lf-ends-hint',
+    options.holdToSkip ? 'Press to scroll faster · hold confirm or Esc for 1 second to finish' : 'Enter, Space, or click to scroll faster · Esc to finish',
+  );
   const continueButton = makeButton('Continue', true);
   continueButton.hidden = true;
   const buttons = makeElement('div', 'lf-ends-button-row');
@@ -566,6 +640,7 @@ export function showCredits(rows: readonly { role: string; name: string }[] = CR
       hint.textContent = 'Scrolling faster · Press again for more speed · Esc to finish';
     },
     {
+      holdToSkip: options.holdToSkip === true,
       onDispose: () => {
         if (animationFrame !== 0) window.cancelAnimationFrame(animationFrame);
       },

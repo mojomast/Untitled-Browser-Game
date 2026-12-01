@@ -4,6 +4,7 @@
  * after the first button, which is what the Gamepad API specifies.
  */
 import type { PadLayout } from './game/metro';
+import { ACTIONS, defaultSettings } from './game/settings';
 
 export type InputDevice = 'key' | 'pad' | 'touch';
 export type NavDir = 'up' | 'down' | 'left' | 'right';
@@ -32,6 +33,13 @@ function radial(x: number, y: number, dead: number): { x: number; y: number } {
   return { x: x * scale, y: y * scale };
 }
 
+function freshBinds(): Record<string, string[]> {
+  const defaults = defaultSettings().binds;
+  const binds: Record<string, string[]> = {};
+  for (const action of ACTIONS) binds[action] = [...defaults[action]];
+  return binds;
+}
+
 export class Input {
   private held = new Set<string>();
   private pressed = new Set<string>();
@@ -39,6 +47,7 @@ export class Input {
   private navCooldown = 0;
   private warnedBare = false;
   private sim: SimPad | null = null;
+  private binds = freshBinds();
 
   mouseX = window.innerWidth * 0.5;
   mouseY = window.innerHeight * 0.5;
@@ -50,6 +59,7 @@ export class Input {
   stickAimX = 0;
   stickAimY = 0;
   gamepadConnected = false;
+  padId = '';
   device: InputDevice = 'key';
   /** Radial deadzone, written from the save each frame. */
   deadzone = 0.18;
@@ -71,6 +81,7 @@ export class Input {
   shakeEdge = false;
   moodEdge = false;
   menuEdge = false;
+  menuHeld = false;
   startEdge = false;
   confirmEdge = false;
   cancelEdge = false;
@@ -94,7 +105,7 @@ export class Input {
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
-      if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab') e.preventDefault();
+      if (e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'Tab' || this.binds.map.includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.held.add(e.code);
       this.pressed.add(e.code);
@@ -143,17 +154,34 @@ export class Input {
     });
   }
 
+  setBinds(binds: Record<string, string[]>): void {
+    const next = freshBinds();
+    for (const action of ACTIONS) {
+      const codes = binds[action];
+      if (Array.isArray(codes) && codes.length > 0) next[action] = [...codes];
+    }
+    this.binds = next;
+  }
+
+  private pressedAction(action: string): boolean {
+    const codes = this.binds[action] ?? [];
+    for (const code of codes) if (this.pressed.has(code)) return true;
+    return false;
+  }
+
+  private downAction(action: string): boolean {
+    const codes = this.binds[action] ?? [];
+    for (const code of codes) if (this.held.has(code)) return true;
+    return false;
+  }
+
   isDown(code: string): boolean {
     return this.held.has(code);
   }
 
   moveAxis(): { x: number; y: number } {
-    const kx =
-      (this.isDown('KeyD') || this.isDown('ArrowRight') ? 1 : 0) -
-      (this.isDown('KeyA') || this.isDown('ArrowLeft') ? 1 : 0);
-    const ky =
-      (this.isDown('KeyW') || this.isDown('ArrowUp') ? 1 : 0) -
-      (this.isDown('KeyS') || this.isDown('ArrowDown') ? 1 : 0);
+    const kx = (this.downAction('moveRight') ? 1 : 0) - (this.downAction('moveLeft') ? 1 : 0);
+    const ky = (this.downAction('moveUp') ? 1 : 0) - (this.downAction('moveDown') ? 1 : 0);
     let x = Math.abs(kx) > 0 ? kx : this.padMoveX;
     let y = Math.abs(ky) > 0 ? ky : this.padMoveY;
     if (Math.abs(x) < 0.01 && Math.abs(y) < 0.01) {
@@ -260,23 +288,22 @@ export class Input {
   }
 
   beginFrame(realDt = 1 / 60): void {
-    if (this.pressed.has('KeyJ')) this.attackEdge = true;
-    if (this.pressed.has('KeyH')) this.heavyEdge = true;
-    if (this.pressed.has('Space') || this.pressed.has('ShiftLeft') || this.pressed.has('ShiftRight') || this.pressed.has('KeyK')) {
-      this.dodgeEdge = true;
-    }
-    if (this.pressed.has('KeyQ') || this.pressed.has('KeyF')) this.pounceEdge = true;
-    if (this.pressed.has('KeyC')) this.burrowEdge = true;
-    if (this.pressed.has('KeyZ')) this.glideEdge = true;
-    if (this.pressed.has('KeyE')) this.interactEdge = true;
-    if (this.pressed.has('Tab')) this.mapEdge = true;
-    if (this.pressed.has('KeyB')) this.journalEdge = true;
-    if (this.pressed.has('KeyO')) this.questTrackerEdge = true;
-    this.questPingHeld = this.isDown('KeyP');
-    if (this.pressed.has('KeyR')) this.restartEdge = true;
-    if (this.pressed.has('KeyV')) this.shakeEdge = true;
-    if (this.pressed.has('KeyM')) this.moodEdge = true;
-    if (this.pressed.has('Escape')) this.menuEdge = true;
+    if (this.pressedAction('attack')) this.attackEdge = true;
+    if (this.pressedAction('heavy')) this.heavyEdge = true;
+    if (this.pressedAction('dodge')) this.dodgeEdge = true;
+    if (this.pressedAction('pounce')) this.pounceEdge = true;
+    if (this.pressedAction('burrow')) this.burrowEdge = true;
+    if (this.pressedAction('glide')) this.glideEdge = true;
+    if (this.pressedAction('interact')) this.interactEdge = true;
+    if (this.pressedAction('map')) this.mapEdge = true;
+    if (this.pressedAction('journal')) this.journalEdge = true;
+    if (this.pressedAction('questTracker')) this.questTrackerEdge = true;
+    this.questPingHeld = this.downAction('questPing');
+    if (this.pressedAction('restart')) this.restartEdge = true;
+    if (this.pressedAction('shake')) this.shakeEdge = true;
+    if (this.pressedAction('mood')) this.moodEdge = true;
+    if (this.pressedAction('pause')) this.menuEdge = true;
+    this.menuHeld = this.downAction('pause');
     if (this.pressed.has('Enter')) {
       this.startEdge = true;
       this.confirmEdge = true;
@@ -284,10 +311,10 @@ export class Input {
     if (this.pressed.has('Digit1')) this.choiceEdge = 0;
     if (this.pressed.has('Digit2')) this.choiceEdge = 1;
     if (this.pressed.has('Digit3')) this.choiceEdge = 2;
-    if (this.pressed.has('ArrowUp') || this.pressed.has('KeyW')) this.navEdge = this.navEdge ?? 'up';
-    if (this.pressed.has('ArrowDown') || this.pressed.has('KeyS')) this.navEdge = this.navEdge ?? 'down';
-    if (this.pressed.has('ArrowLeft') || this.pressed.has('KeyA')) this.navEdge = this.navEdge ?? 'left';
-    if (this.pressed.has('ArrowRight') || this.pressed.has('KeyD')) this.navEdge = this.navEdge ?? 'right';
+    if (this.pressedAction('moveUp')) this.navEdge = this.navEdge ?? 'up';
+    if (this.pressedAction('moveDown')) this.navEdge = this.navEdge ?? 'down';
+    if (this.pressedAction('moveLeft')) this.navEdge = this.navEdge ?? 'left';
+    if (this.pressedAction('moveRight')) this.navEdge = this.navEdge ?? 'right';
 
     const scheme = this.padLayout === 'shield' ? SHIELD : GARDEN;
     let padAttackHeld = false;
@@ -295,7 +322,7 @@ export class Input {
     let padBlockHeld = false;
     this.padMoveX = 0;
     this.padMoveY = 0;
-    this.sightHeld = this.isDown('KeyG') || this.virtualSight;
+    this.sightHeld = this.downAction('sight') || this.virtualSight;
 
     const real = this.livePads()[0];
     const sim = this.sim && this.sim.connected !== false ? this.sim : null;
@@ -330,6 +357,7 @@ export class Input {
         this.stickAimX = right.x;
         this.stickAimY = right.y; // screen-up (axes[3] < 0) aims away from the camera (-Z)
         this.device = 'pad';
+        this.padId = pad.id;
       } else if (Math.hypot(this.padMoveX, this.padMoveY) > 0.2 && this.aimMode === 'stick') {
         this.stickAimX = this.padMoveX;
         this.stickAimY = -this.padMoveY;
@@ -337,8 +365,12 @@ export class Input {
 
       const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
       const edge = (idx: number) => btn(idx) && !this.padPrev[idx];
-      const anyEdge = scheme.light.some(edge) || scheme.heavy.some(edge) || scheme.dodge.some(edge) || edge(9) || edge(8) || edge(10) || edge(11);
-      if (anyEdge || Math.hypot(left.x, left.y) > 0.2 || dpadX !== 0 || dpadY !== 0) this.device = 'pad';
+      const anyEdge = scheme.light.some(edge) || scheme.heavy.some(edge) || scheme.dodge.some(edge) || scheme.block.some(edge) ||
+        scheme.burrow.some(edge) || scheme.sight.some(edge) || scheme.glide.some(edge) || scheme.pounce.some(edge) || edge(9) || edge(8) || edge(10) || edge(11);
+      if (anyEdge || Math.hypot(left.x, left.y) > 0.2 || Math.hypot(right.x, right.y) > 0.2 || dpadX !== 0 || dpadY !== 0) {
+        this.device = 'pad';
+        this.padId = pad.id;
+      }
 
       padAttackHeld = scheme.light.some(btn);
       padHeavyHeld = scheme.heavy.some(btn);
@@ -360,6 +392,7 @@ export class Input {
         this.menuEdge = true;
         this.startEdge = true;
       }
+      this.menuHeld = this.menuHeld || btn(9);
       if (edge(8)) this.mapEdge = true;
       if (edge(12)) this.journalEdge = true;
       if (btn(10)) this.questPingHeld = true;
@@ -385,9 +418,9 @@ export class Input {
       this.padPrev = [];
     }
 
-    this.attackHeld = this.mouseLeft || this.isDown('KeyJ') || padAttackHeld || this.virtualAttack;
-    this.heavyHeld = this.mouseHeavy || this.isDown('KeyH') || padHeavyHeld || this.virtualHeavy;
-    this.blockHeld = this.mouseRight || this.isDown('KeyL') || padBlockHeld || this.virtualBlock;
+    this.attackHeld = this.mouseLeft || this.downAction('attack') || padAttackHeld || this.virtualAttack;
+    this.heavyHeld = this.mouseHeavy || this.downAction('heavy') || padHeavyHeld || this.virtualHeavy;
+    this.blockHeld = this.mouseRight || this.downAction('block') || padBlockHeld || this.virtualBlock;
     this.blockEdge = this.blockHeld && !this.prevBlock;
     this.prevBlock = this.blockHeld;
     this.pressed.clear();

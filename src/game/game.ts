@@ -82,6 +82,7 @@ import { difficulty, foeBudget, INTENSITY, ngPlus, REST_AREAS, restDuration } fr
 import {
   ACHIEVEMENTS,
   AREA_TOTAL,
+  CREDITS,
   emptyStats,
   evaluate,
   LORE_TOTAL,
@@ -115,6 +116,13 @@ import { ShopPanel } from './shopui';
 import { accept, emptySide, onEvent, SIDE_QUESTS, sideStatus, turnIn, type SideEvent, type SideQuest } from './sidequests';
 import { ArenaRun, SET_PIECES, type SetPiece } from './setpieces';
 import { effectPlan, EXTRA_KEY, KNOWN_ITEMS, parseExtra, serializeExtra, type ExtraSave } from './extrasave';
+import { keyLabel, PALETTES, parseSettings, serializeSettings, TEXT_SCALE, type Settings } from './settings';
+import { SettingsMenu } from './settingsui';
+import { FogGrid, MARKER_ICONS, MarkerSet } from './mapfog';
+import { canTravel, TRAVEL_NODES, unlockedNodes, type TravelNode } from './travel';
+import { Minimap, type MinimapArea, type MinimapState } from './minimap';
+import { AutoSave, DamageNumbers, detectScheme, glyphFor, type GlyphSchemeName } from './qol';
+import { DamageLayer, SaveIndicator, type DamagePalette } from './qolui';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -124,6 +132,9 @@ function audioVolume(value: number | undefined): number {
 }
 
 const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow', 'bellmead', 'saltglass', 'hush']);
+const SETTINGS_KEY = 'little-fox-neon-settings-v1';
+const FOG_KEY = 'little-fox-neon-fog-v1';
+const MARKERS_KEY = 'little-fox-neon-markers-v1';
 const QUEST_NAV_CELL = 1;
 const QUEST_IDS = QUESTS.map((quest) => quest.id);
 const SIDE_QUEST_BY_GIVER = new Map(SIDE_QUESTS.map((quest) => [quest.giver, quest] as const));
@@ -256,6 +267,45 @@ function readExtraSave(): ExtraSave {
   }
 }
 
+function readSettings(): Settings {
+  try {
+    return parseSettings(window.localStorage.getItem(SETTINGS_KEY));
+  } catch {
+    return parseSettings(null);
+  }
+}
+
+function hasStoredSettings(): boolean {
+  try {
+    return window.localStorage.getItem(SETTINGS_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function readFog(): FogGrid {
+  const args = [MAP_ORIGIN_X, MAP_ORIGIN_X + MAP_COLS * MAP_CELL, MAP_ORIGIN_Z, MAP_ORIGIN_Z + MAP_ROWS * MAP_CELL, MAP_CELL] as const;
+  try {
+    return FogGrid.parse(window.localStorage.getItem(FOG_KEY) ?? '', ...args);
+  } catch {
+    return new FogGrid(...args);
+  }
+}
+
+function readMarkers(): MarkerSet {
+  let markers: MarkerSet;
+  try {
+    markers = MarkerSet.parse(window.localStorage.getItem(MARKERS_KEY) ?? '');
+  } catch {
+    markers = new MarkerSet();
+  }
+  for (let index = markers.items.length - 1; index >= 0; index--) {
+    if (markers.items[index].kind !== 'custom') markers.items.splice(index, 1);
+  }
+  while (markers.items.length > 8) markers.items.splice(1, 1);
+  return markers;
+}
+
 export function createPilot(
   renderer: THREE.WebGPURenderer,
   input: Input,
@@ -264,6 +314,8 @@ export function createPilot(
   isWebGPU: boolean,
 ): Pilot {
   const store = new ProgressionStore();
+  let accessibility = readSettings();
+  input.setBinds(accessibility.binds as Record<string, string[]>);
   let codexSave = readCodexSave();
   let extra = readExtraSave();
   extra = { ...extra, wallet: { ...extra.wallet, shards: store.data.shards } };
@@ -271,8 +323,21 @@ export function createPilot(
   const questErrors = validateQuests(ZONES);
   if (questErrors.length > 0) throw new Error(questErrors.join(' '));
   const audioSettings = store.data.settings as AudioSettings;
-  audioSettings.musicVolume = audioVolume(audioSettings.musicVolume);
-  audioSettings.sfxVolume = audioVolume(audioSettings.sfxVolume);
+  if (!hasStoredSettings()) {
+    accessibility = {
+      ...accessibility,
+      master: store.data.settings.masterVolume,
+      music: audioVolume(audioSettings.musicVolume),
+      sfx: audioVolume(audioSettings.sfxVolume),
+      shake: !store.data.settings.reducedShake,
+      reducedMotion: store.data.settings.reducedMotion,
+    };
+  }
+  audioSettings.musicVolume = accessibility.music;
+  audioSettings.sfxVolume = accessibility.sfx;
+  store.data.settings.masterVolume = accessibility.master;
+  store.data.settings.reducedMotion = accessibility.reducedMotion;
+  store.data.settings.reducedShake = !accessibility.shake;
   const initialQuality: QualityTier = store.data.settings.quality ?? (isWebGPU ? 'high' : 'medium');
 
   let seed = 2028 + ((store.data.totalRuns * 137) % 8999);
@@ -295,6 +360,25 @@ export function createPilot(
   const sparks = new Sparks(scene, 56);
   const feel = new Feel();
   const audio = new AudioBus();
+  const damageNumbers = new DamageNumbers();
+  const damageLayer = new DamageLayer();
+  const saveIndicator = new SaveIndicator();
+  const autoSave = new AutoSave(20);
+  const damagePalette: DamagePalette = { hit: '#fff8ee', crit: '#eab954', heal: '#4fb890', player: '#e36a6e' };
+  const fog = readFog();
+  const mapMarkers = readMarkers();
+  const minimap = new Minimap({ size: 168, corner: 'tr' });
+  const minimapAreas: MinimapArea[] = ZONES.map((zone) => ({
+    id: zone.id,
+    name: zone.name,
+    minX: zone.rect.minX,
+    maxX: zone.rect.maxX,
+    minZ: zone.rect.minZ,
+    maxZ: zone.rect.maxZ,
+    visited: codexSave.areas.includes(zone.id),
+    current: false,
+  }));
+  const minimapState: MinimapState = { areas: minimapAreas, fog, player: { x: player.x, z: player.z, heading: player.yaw } };
   const dialogue = new DialoguePanel({
     speed: codexSave.textSpeed,
     onSound: (kind) => {
@@ -304,6 +388,7 @@ export function createPilot(
   const barks = new BarkScheduler(6);
   const journal = new JournalPanel({
     onClose: () => audio.setPaused(mode === 'pause'),
+    onSound: (kind) => uiSound(kind),
   });
   const dialogueQueue: (readonly Line[])[] = [];
   const newAchievements: string[] = [];
@@ -340,6 +425,13 @@ export function createPilot(
   const ndc = new THREE.Vector2();
 
   let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' | 'map' = 'title';
+  const settingsMenu = new SettingsMenu({
+    onChange: changeSettings,
+    onClose: settingsClosed,
+  });
+  let detectedScheme: GlyphSchemeName = 'keyboard';
+  let mapReturnMode: 'play' | 'pause' = 'play';
+  let travelPending = false;
   const shop = new ShopPanel({
     onBuy: purchaseStock,
     onClose: () => audio.setPaused(mode === 'pause' || dialogue.isOpen() || journal.isOpen()),
@@ -396,9 +488,76 @@ export function createPilot(
   const pacingActors = new Set<Actor>();
   const pacingZones = new WeakMap<Actor, string>();
   const questArrowPoint = { x: 0, y: 0, angle: 0, distance: 0 };
+  const damageProjection = new THREE.Vector3();
+  const damageScreenPoint = { x: 0, y: 0, visible: false };
+  const actorHpBefore = new WeakMap<Actor, number>();
+  const criticalTargetIds = new Set<number>();
+  let fogCellX = Number.NaN;
+  let fogCellZ = Number.NaN;
+  let fogDirty = false;
+  let fogSaveLeft = 0;
+  let questMarkerId: string | null = null;
+  let markerQuestStep = -1;
+  let staticMarkersReady = false;
+  let minimapShown: boolean | null = null;
+
+  function uiSound(kind: 'move' | 'confirm' | 'back'): void {
+    if (kind === 'move') audio.uiMove();
+    else if (kind === 'confirm') audio.uiConfirm();
+    else audio.uiBack();
+  }
+
+  function promptScheme(): GlyphSchemeName {
+    return accessibility.glyphs === 'auto' ? detectedScheme : accessibility.glyphs;
+  }
+
+  function promptGlyph(action: string): string {
+    const scheme = promptScheme();
+    const fallback = glyphFor(action, scheme);
+    if (scheme !== 'keyboard') return fallback;
+    const codes = accessibility.binds[action as keyof Settings['binds']];
+    return keyLabel(codes?.[0] ?? fallback);
+  }
+
+  function saveAccessibility(): void {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, serializeSettings(accessibility));
+    } catch {
+      return;
+    }
+  }
+
+  function changeSettings(next: Settings): void {
+    accessibility = next;
+    input.setBinds(accessibility.binds as Record<string, string[]>);
+    store.data.settings.masterVolume = accessibility.master;
+    store.data.settings.reducedMotion = accessibility.reducedMotion;
+    store.data.settings.reducedShake = !accessibility.shake;
+    audioSettings.musicVolume = accessibility.music;
+    audioSettings.sfxVolume = accessibility.sfx;
+    store.save();
+    saveAccessibility();
+    applySettings();
+  }
+
+  function settingsClosed(): void {
+    audio.setPaused(mode === 'pause' || dialogue.isOpen() || journal.isOpen() || shop.isOpen());
+  }
+
+  function openFullSettings(): void {
+    if (settingsMenu.isOpen() || activeScreen || dialogue.isOpen() || journal.isOpen() || shop.isOpen()) return;
+    if (mode === 'map') closeMap();
+    if (mode === 'play') openPause();
+    if (mode !== 'pause' && mode !== 'title') return;
+    if (!hud.settingsClosed()) hud.toggleSettings(false);
+    audio.unlock();
+    audio.setPaused(true);
+    uiSound('confirm');
+    settingsMenu.open(accessibility);
+  }
 
   function motionScale(): number {
-    return store.data.settings.reducedMotion ? 0.15 : 1;
+    return store.data.settings.reducedMotion || accessibility.reducedMotion ? 0.15 : 1;
   }
 
   function saveCodex(): void {
@@ -415,6 +574,248 @@ export function createPilot(
     } catch {
       return;
     }
+  }
+
+  function saveFog(): void {
+    if (!fogDirty) return;
+    try {
+      window.localStorage.setItem(FOG_KEY, fog.serialize());
+      fogDirty = false;
+      fogSaveLeft = 5;
+    } catch {
+      fogSaveLeft = 5;
+    }
+  }
+
+  function saveMapMarkers(): void {
+    try {
+      window.localStorage.setItem(MARKERS_KEY, mapMarkers.serialize());
+    } catch {
+      return;
+    }
+  }
+
+  function refreshMarkerList(): void {
+    minimap.setMarkers(mapMarkers.list(), MARKER_ICONS);
+  }
+
+  function syncStaticMarkers(): void {
+    if (staticMarkersReady) return;
+    staticMarkersReady = true;
+    mapMarkers.add('shop', world.merchant.x, world.merchant.z, MERCHANT.name);
+    for (const shrine of world.shrines) {
+      const travel = TRAVEL_NODES.some((node) => node.id === shrine.id);
+      mapMarkers.add(travel ? 'travel' : 'rest', shrine.x, shrine.z, shrine.name);
+    }
+    for (const page of world.lorePages) {
+      if (codexSave.lore.includes(page.id)) mapMarkers.add('lore', page.x, page.z, 'Lore found');
+    }
+    refreshMarkerList();
+  }
+
+  function syncQuestMarker(): void {
+    if (markerQuestStep === store.data.questStep) return;
+    markerQuestStep = store.data.questStep;
+    if (questMarkerId) mapMarkers.remove(questMarkerId);
+    questMarkerId = null;
+    const step = currentStep(store.data.questStep);
+    if (step) questMarkerId = mapMarkers.add('quest', step.target.x, step.target.z, step.title);
+    refreshMarkerList();
+  }
+
+  function updateFog(realDt: number): void {
+    const cellX = Math.floor((player.x - MAP_ORIGIN_X) / MAP_CELL);
+    const cellZ = Math.floor((player.z - MAP_ORIGIN_Z) / MAP_CELL);
+    if (cellX !== fogCellX || cellZ !== fogCellZ) {
+      fogCellX = cellX;
+      fogCellZ = cellZ;
+      fog.reveal(player.x, player.z, MAP_CELL * 3.2);
+      fogDirty = true;
+    }
+    if (!fogDirty) return;
+    fogSaveLeft -= realDt;
+    if (fogSaveLeft <= 0) saveFog();
+  }
+
+  function resizeMinimap(): void {
+    minimap.resize(
+      { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight },
+      hud.hudRects(mode === 'map'),
+    );
+  }
+
+  function updateMinimap(): void {
+    syncStaticMarkers();
+    syncQuestMarker();
+    const area = zoneAt(player.x, player.z);
+    for (const mapArea of minimapAreas) {
+      mapArea.visited = mapArea.id !== undefined && codexSave.areas.includes(mapArea.id);
+      mapArea.current = mapArea.id === area;
+    }
+    const mapPlayer = minimapState.player;
+    if (mapPlayer) {
+      mapPlayer.x = player.x;
+      mapPlayer.z = player.z;
+      mapPlayer.heading = Math.PI * 0.5 - player.yaw;
+    }
+    const step = currentStep(store.data.questStep);
+    if (step) minimapState.questTarget = step.target;
+    else delete minimapState.questTarget;
+    const show = (mode === 'play' || mode === 'map') && !activeScreen && !dialogue.isOpen() && !journal.isOpen() && !shop.isOpen() && !settingsMenu.isOpen();
+    if (show !== minimapShown) {
+      minimapShown = show;
+      minimap.setVisible(show);
+    }
+    if (show) minimap.draw(minimapState);
+  }
+
+  function customMarkerCount(): number {
+    let count = 0;
+    for (const marker of mapMarkers.items) if (marker.kind === 'custom') count++;
+    return count;
+  }
+
+  function currentTravelNode(): TravelNode | null {
+    for (const node of TRAVEL_NODES) {
+      if (!codexSave.areas.includes(node.area)) continue;
+      const shrine = world.shrines.find((entry) => entry.id === node.id);
+      if (shrine && Math.hypot(player.x - shrine.x, player.z - shrine.z) <= 2.5) return node;
+    }
+    return null;
+  }
+
+  function travelInCombat(): boolean {
+    if (activeArena) return true;
+    for (const actor of actors) {
+      if (actor.alive && actor.aggro && Math.hypot(actor.x - player.x, actor.z - player.z) < 18) return true;
+    }
+    return false;
+  }
+
+  function updateMapPanel(): void {
+    const from = currentTravelNode();
+    const text = from
+      ? `Fast travel from ${from.name}. Choose a discovered shrine, or manage up to 8 custom pins.`
+      : 'Stand beside an unlocked travel shrine to fast travel. Drop a pin at the fox or remove the nearest custom pin.';
+    hud.setMapStatus(text, customMarkerCount());
+  }
+
+  function openMap(fromPause = false): void {
+    if (mode !== 'play' && !(fromPause && mode === 'pause')) return;
+    if (activeScreen || dialogue.isOpen() || journal.isOpen() || shop.isOpen() || settingsMenu.isOpen()) return;
+    mapReturnMode = fromPause ? 'pause' : 'play';
+    if (fromPause) hud.showPause(false);
+    mode = 'map';
+    audio.setPaused(true);
+    document.body.classList.add('map-open');
+    const from = currentTravelNode();
+    const nodes = from ? unlockedNodes(codexSave.areas) : [];
+    hud.showMap(true, nodes.map((node) => ({ id: node.id, name: node.name, lit: true })));
+    updateMapPanel();
+    resizeMinimap();
+    minimap.setVisible(true);
+    minimap.setMode('full');
+    uiSound('confirm');
+  }
+
+  function closeMap(): void {
+    if (mode !== 'map') return;
+    mode = mapReturnMode;
+    document.body.classList.remove('map-open');
+    hud.showMap(false);
+    minimap.setMode('mini');
+    if (mode === 'pause') hud.showPause(true);
+    audio.setPaused(mode === 'pause' || dialogue.isOpen() || journal.isOpen() || shop.isOpen());
+  }
+
+  function travelTo(id: string): void {
+    if (mode !== 'map' || travelPending) return;
+    const from = currentTravelNode();
+    if (!from) {
+      hud.say('Stand beside an unlocked travel shrine first.');
+      uiSound('back');
+      return;
+    }
+    const check = canTravel(from.id, id, codexSave.areas, travelInCombat());
+    if (!check.ok) {
+      const message = check.reason === 'combat'
+        ? 'Fast travel is unavailable during combat.'
+        : check.reason === 'same'
+          ? 'You are already at this shrine.'
+          : check.reason === 'locked'
+            ? 'That shrine has not been discovered yet.'
+            : 'That travel shrine is unknown.';
+      hud.say(message);
+      uiSound('back');
+      return;
+    }
+    const node = TRAVEL_NODES.find((entry) => entry.id === id);
+    if (!node) return;
+    const shrine = world.shrines.find((entry) => entry.id === node.id);
+    const zone = ZONES.find((entry) => entry.id === node.area);
+    const x = shrine?.x ?? (zone ? (zone.rect.minX + zone.rect.maxX) * 0.5 : player.x);
+    const z = shrine ? shrine.z + 0.7 : zone ? (zone.rect.minZ + zone.rect.maxZ) * 0.5 : player.z;
+    travelPending = true;
+    autoSave.mark('travel');
+    uiSound('confirm');
+    const fade = document.getElementById('travel-fade');
+    fade?.classList.add('show');
+    window.setTimeout(() => {
+      placeAt(x, z);
+      fog.reveal(x, z, MAP_CELL * 3.2);
+      fogDirty = true;
+      mapReturnMode = 'play';
+      closeMap();
+      travelPending = false;
+      window.setTimeout(() => fade?.classList.remove('show'), accessibility.reducedMotion ? 0 : 180);
+    }, accessibility.reducedMotion ? 0 : 180);
+  }
+
+  function dropCustomMarker(): void {
+    if (mode !== 'map') return;
+    if (customMarkerCount() >= 8) {
+      hud.say('Eight custom pins are already placed. Remove one first.');
+      uiSound('back');
+      return;
+    }
+    mapMarkers.add('custom', player.x, player.z, `Pin ${customMarkerCount() + 1}`);
+    saveMapMarkers();
+    refreshMarkerList();
+    updateMapPanel();
+    uiSound('confirm');
+  }
+
+  function removeCustomMarker(): void {
+    if (mode !== 'map') return;
+    let nearest: string | null = null;
+    let best = Infinity;
+    for (const marker of mapMarkers.items) {
+      if (marker.kind !== 'custom') continue;
+      const distance = Math.hypot(marker.x - player.x, marker.z - player.z);
+      if (distance < best) {
+        best = distance;
+        nearest = marker.id;
+      }
+    }
+    if (!nearest) {
+      hud.say('No custom pins to remove.');
+      uiSound('back');
+      return;
+    }
+    mapMarkers.remove(nearest);
+    saveMapMarkers();
+    refreshMarkerList();
+    updateMapPanel();
+    uiSound('back');
+  }
+
+  function writeAutosave(): void {
+    persistStats();
+    saveCodex();
+    saveExtra();
+    saveFog();
+    saveMapMarkers();
+    saveIndicator.show();
   }
 
   function currentShards(): number {
@@ -446,6 +847,7 @@ export function createPilot(
     syncSideTracker();
     for (const quest of SIDE_QUESTS) {
       if (sideStatus(quest, next) === 'ready' && sideStatus(quest, previous) !== 'ready') {
+        autoSave.mark('quest');
         hud.questToast(`Ready: ${quest.title}`, `Return to ${SPEAKERS[quest.giver]?.name ?? quest.giver}.`);
       }
     }
@@ -515,7 +917,7 @@ export function createPilot(
   }
 
   function pumpDialogue(): void {
-    if (activeScreen || dialogue.isOpen() || journal.isOpen() || shop.isOpen()) return;
+    if (activeScreen || dialogue.isOpen() || journal.isOpen() || shop.isOpen() || settingsMenu.isOpen() || mode === 'pause' || mode === 'map') return;
     const next = dialogueQueue.shift();
     if (next) {
       playLines(next);
@@ -528,12 +930,12 @@ export function createPilot(
   }
 
   function openJournal(): void {
-    if (activeScreen || dialogue.isOpen()) return;
+    if (activeScreen || dialogue.isOpen() || settingsMenu.isOpen()) return;
     if (journal.isOpen()) {
       journal.close();
       return;
     }
-    if (mode !== 'play' && mode !== 'title') return;
+    if (mode !== 'play' && mode !== 'title' && mode !== 'pause') return;
     syncRunStats();
     const names: Record<string, string> = {};
     for (const entry of BESTIARY) names[entry.kind] = entry.name;
@@ -640,6 +1042,7 @@ export function createPilot(
     healFraction = Math.max(0, healFraction - whole);
     const healed = Math.min(whole, Math.max(0, player.maxHp - player.hp));
     player.hp += healed;
+    if (healed > 0) damageNumbers.spawn(healed, player.x, 1.35, player.z, 'heal', 'player');
     return healed;
   }
 
@@ -661,6 +1064,9 @@ export function createPilot(
       const selectedIndex = selected.indexOf(marker.mesh);
       if (selectedIndex >= 0) selected.splice(selectedIndex, 1);
       codexSave = addLore(codexSave, marker.id);
+      mapMarkers.add('lore', marker.x, marker.z, LORE.find((entry) => entry.id === marker.id)?.title ?? marker.id);
+      refreshMarkerList();
+      autoSave.mark('quest');
       saveCodex();
       sideEvent({ type: 'lore', id: marker.id });
       const page = LORE.find((entry) => entry.id === marker.id);
@@ -695,6 +1101,7 @@ export function createPilot(
     const id = zoneAt(player.x, player.z);
     if (id !== 'wild' && id !== lastSideArea) {
       lastSideArea = id;
+      autoSave.mark('area');
       sideEvent({ type: 'enter', area: id });
     }
     if (id === 'wild' || codexSave.areas.includes(id)) return;
@@ -761,6 +1168,7 @@ export function createPilot(
       if (status === 'offered') {
         playLines(sideLines(quest, 'offer'), () => {
           extra = { ...extra, side: accept(extra.side, quest.id) };
+          autoSave.mark('quest');
           saveExtra();
           syncSideTracker();
           hud.questToast(`Accepted: ${quest.title}`, `${quest.count} ${quest.kind === 'slay' ? 'targets' : 'steps'} to go.`);
@@ -773,6 +1181,7 @@ export function createPilot(
           const result = turnIn(extra.side, quest.id);
           if (!result.ok) return;
           extra = { ...extra, side: result.state };
+          autoSave.mark('quest');
           grantSideReward(quest);
           saveExtra();
           syncSideTracker();
@@ -805,6 +1214,10 @@ export function createPilot(
     store.save();
     modifier = store.data.lastModifier;
     explored.clear();
+    fog.bits.fill(0);
+    fogDirty = true;
+    fogCellX = Number.NaN;
+    fogCellZ = Number.NaN;
     if (shopBoons.revealMap) revealWholeMap(false);
     lastSideArea = '';
     loreCompassHintArea = '';
@@ -822,12 +1235,12 @@ export function createPilot(
     const epoch = flowEpoch;
     mode = 'recap';
     audio.setPaused(false);
-    const ending = showEnding(SCRIPTS.ending.map((line) => line.text));
+    const ending = showEnding(SCRIPTS.ending.map((line) => line.text), { holdToSkip: accessibility.holdToSkip });
     activeScreen = ending;
     await ending.done;
     if (epoch !== flowEpoch) return;
     if (activeScreen === ending) activeScreen = null;
-    const credits = showCredits();
+    const credits = showCredits(CREDITS, { holdToSkip: accessibility.holdToSkip });
     activeScreen = credits;
     await credits.done;
     if (epoch !== flowEpoch) return;
@@ -861,22 +1274,51 @@ export function createPilot(
 
   function applySettings(): void {
     const s = store.data.settings;
-    feel.reduced = s.reducedShake || s.reducedMotion;
-    sparks.reducedFlash = s.reducedFlash || s.reducedMotion;
-    pipeline.setReducedFlash(s.reducedFlash || s.reducedMotion);
+    const palette = PALETTES[accessibility.palette];
+    const root = document.documentElement;
+    root.style.setProperty('--danger', palette.danger);
+    root.style.setProperty('--ally', palette.ally);
+    root.style.setProperty('--pickup', palette.pickup);
+    root.style.setProperty('--telegraph', palette.telegraph);
+    root.style.setProperty('--quest', palette.quest);
+    root.style.setProperty('--rose', palette.danger);
+    root.style.setProperty('--mint', palette.ally);
+    root.style.setProperty('--gold', palette.pickup);
+    root.style.setProperty('--text-scale', String(TEXT_SCALE[accessibility.textSize]));
+    root.style.fontSize = `${16 * TEXT_SCALE[accessibility.textSize]}px`;
+    damagePalette.crit = palette.pickup;
+    damagePalette.heal = palette.ally;
+    damagePalette.player = palette.danger;
+    damageNumbers.enabled = accessibility.damageNumbers;
+    hud.setQuestTrackerVisible(accessibility.questTracker);
+    damageLayer.render(accessibility.damageNumbers ? damageNumbers.items() : [], projectDamage, damagePalette);
+    feel.reduced = !accessibility.shake || s.reducedShake || s.reducedMotion || accessibility.reducedMotion;
+    sparks.reducedFlash = s.reducedFlash || s.reducedMotion || accessibility.reducedMotion;
+    pipeline.setReducedFlash(s.reducedFlash || s.reducedMotion || accessibility.reducedMotion);
     atmo.highContrast.value = s.highContrast ? 1 : 0;
-    audio.setVolume(s.masterVolume);
-    audio.setMusicVolume(audioVolume(audioSettings.musicVolume));
-    audio.setSfxVolume(audioVolume(audioSettings.sfxVolume));
+    audio.setVolume(accessibility.master);
+    audio.setMusicVolume(accessibility.music);
+    audio.setSfxVolume(accessibility.sfx);
     hud.syncSettings(s, pipeline.getQuality(), mood);
     hud.setTouchVisible(wantsTouch(s.touchControls));
+    if (mode === 'map') resizeMinimap();
     refreshAmbient();
+  }
+
+  function projectDamage(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    damageProjection.set(x, y, z).project(rig.camera);
+    damageScreenPoint.x = (damageProjection.x * 0.5 + 0.5) * window.innerWidth;
+    damageScreenPoint.y = (-damageProjection.y * 0.5 + 0.5) * window.innerHeight;
+    damageScreenPoint.visible = damageProjection.z >= -1 && damageProjection.z <= 1 &&
+      damageScreenPoint.x >= -80 && damageScreenPoint.x <= window.innerWidth + 80 &&
+      damageScreenPoint.y >= -80 && damageScreenPoint.y <= window.innerHeight + 80;
+    return damageScreenPoint;
   }
 
   function refreshAmbient(): void {
     const tier = pipeline.getQuality();
     const partRatio = tier === 'ultra' ? 1.0 : tier === 'high' ? 0.8 : tier === 'medium' ? 0.55 : 0.3;
-    const motionCut = store.data.settings.reducedMotion ? 0.35 : 1;
+    const motionCut = store.data.settings.reducedMotion || accessibility.reducedMotion ? 0.35 : 1;
     ambientParticles.setDensityRatio(partRatio * motionCut);
   }
 
@@ -996,6 +1438,7 @@ export function createPilot(
       step = next;
     }
     if (completed.length === 0) return;
+    autoSave.mark('quest');
     store.save();
     questNavTimer = 1;
     if (!announce) return;
@@ -1083,6 +1526,8 @@ export function createPilot(
   function revealWholeMap(announce = true): void {
     for (const zone of ZONES) codexSave = addArea(codexSave, zone.id);
     for (let index = 0; index < MAP_COLS * MAP_ROWS; index++) explored.add(index);
+    fog.reveal((MAP_ORIGIN_X + MAP_ORIGIN_X + MAP_COLS * MAP_CELL) * 0.5, (MAP_ORIGIN_Z + MAP_ORIGIN_Z + MAP_ROWS * MAP_CELL) * 0.5, 200);
+    fogDirty = true;
     store.data.explored = formatExplored(explored);
     store.save();
     saveCodex();
@@ -1138,6 +1583,7 @@ export function createPilot(
     extra = { ...extra, wallet: result.state };
     rebuildShopBoons();
     applyEffectPlan(item.effect);
+    autoSave.mark('shop');
     saveExtra();
     audio.charm();
     merchantSpeak(MERCHANT.thanks);
@@ -1323,11 +1769,11 @@ export function createPilot(
         syncAbilities();
         audio.ability();
         audio.stinger('ability');
-        hud.say('The Keeper drops a gale feather. Stand on the launch stone and press Z to glide.', 3.8);
+        hud.say(`The Keeper drops a gale feather. Stand on the launch stone and press ${promptGlyph('glide')} to glide.`, 3.8);
         hud.showCoach(
           'glide',
           'Glide',
-          'Z, or LT, only works on a launch stone. You cross the gale gap. Throw the far switch to leave a bridge.',
+          `${promptGlyph('glide')} only works on a launch stone. You cross the gale gap. Throw the far switch to leave a bridge.`,
           store.seenHint('glide'),
         );
       }
@@ -1344,6 +1790,7 @@ export function createPilot(
     onBossHit: () => {},
     onPlayerDamage: (amount) => {
       if (shopShield > 0) return;
+      damageNumbers.spawn(amount, player.x, 1.35, player.z, 'player', 'player');
       damageTaken += amount;
       runStats.damageTaken += amount;
       if (finalBossStarted && actors.some((actor) => actor.kind === 'boss' && actor.alive)) runStats.perfectBoss = false;
@@ -1469,22 +1916,38 @@ export function createPilot(
     onMoodChange: (m) => applyMood(m, true),
     onSettingsChange: (patch) => {
       Object.assign(store.data.settings, patch);
+      accessibility = {
+        ...accessibility,
+        master: patch.masterVolume ?? accessibility.master,
+        shake: patch.reducedShake === undefined ? accessibility.shake : !patch.reducedShake,
+        reducedMotion: patch.reducedMotion ?? accessibility.reducedMotion,
+      };
       store.save();
+      saveAccessibility();
       applySettings();
     },
     onSetMusicVolume: (v) => {
-      audioSettings.musicVolume = audioVolume(v);
+      accessibility = { ...accessibility, music: audioVolume(v) };
+      audioSettings.musicVolume = accessibility.music;
       store.save();
+      saveAccessibility();
       applySettings();
     },
     onSetSfxVolume: (v) => {
-      audioSettings.sfxVolume = audioVolume(v);
+      accessibility = { ...accessibility, sfx: audioVolume(v) };
+      audioSettings.sfxVolume = accessibility.sfx;
       store.save();
+      saveAccessibility();
       applySettings();
     },
     onDifficultyChange: (id) => setDifficulty(id),
     onTextSpeedChange: (speed) => setTextSpeed(speed),
     onJournal: () => openJournal(),
+    onFullSettings: () => openFullSettings(),
+    onPauseMap: () => openMap(true),
+    onDropMarker: () => dropCustomMarker(),
+    onRemoveMarker: () => removeCustomMarker(),
+    onUiSound: (kind) => uiSound(kind),
     onAchievements: () => openAchievements(),
     onCharmPick: (id) => {
       if (mode !== 'charm') return;
@@ -1569,13 +2032,8 @@ export function createPilot(
     },
     onDismissHint: (id) => store.noteHint(id),
     onContinue: () => continueFromShrine(),
-    onWarp: (id) => warpTo(id),
-    onMapClose: () => {
-      if (mode === 'map') {
-        mode = 'play';
-        hud.showMap(false);
-      }
-    },
+    onWarp: (id) => travelTo(id),
+    onMapClose: () => closeMap(),
   });
   hud.attachInput(input);
 
@@ -1622,6 +2080,8 @@ export function createPilot(
   }
 
   function abandonToTitle(): void {
+    if (settingsMenu.isOpen()) settingsMenu.close();
+    if (mode === 'map') closeMap();
     resetArena();
     if (shop.isOpen()) shop.close();
     mode = 'title';
@@ -1662,7 +2122,7 @@ export function createPilot(
       }
     }
     if (!codexSave.seenIntro) {
-      const intro = showIntro(SCRIPTS.intro.map((line) => line.text));
+      const intro = showIntro(SCRIPTS.intro.map((line) => line.text), { holdToSkip: accessibility.holdToSkip });
       activeScreen = intro;
       void intro.done.then(() => {
         codexSave = { ...codexSave, seenIntro: true };
@@ -1675,6 +2135,8 @@ export function createPilot(
   }
 
   function restart(newSeed = true): void {
+    if (settingsMenu.isOpen()) settingsMenu.close();
+    if (mode === 'map') closeMap();
     const carriedShards = currentShards();
     flowEpoch++;
     resetArena();
@@ -1779,22 +2241,12 @@ export function createPilot(
     placeAt(shrine.x, shrine.z + 0.75);
   }
 
-  function warpTo(id: string): void {
-    if (mode !== 'map' || !store.data.shrinesLit.includes(id)) return;
-    const shrine = world.shrines.find((s) => s.id === id);
-    if (!shrine) return;
-    resetArena();
-    placeAt(shrine.x, shrine.z + 0.7);
-    mode = 'play';
-    hud.showMap(false);
-    hud.say(shrine.name, 1.6);
-  }
-
   function lightShrine(id: string): void {
     if (!store.data.shrinesLit.includes(id)) store.data.shrinesLit.push(id);
     store.data.lastShrine = id;
     if (id === 'root') store.data.soilOpen = true;
     applyShortcuts(world, shortcutFlags());
+    autoSave.mark('checkpoint');
     store.save();
     hud.setContinue(store.data.lastShrine);
   }
@@ -1824,11 +2276,11 @@ export function createPilot(
       syncAbilities();
       audio.ability();
       audio.stinger('ability');
-      hud.say('The mound gives way. Hold a direction and press C to burrow.', 3.4);
+      hud.say(`The mound gives way. Hold a direction and press ${promptGlyph('burrow')} to burrow.`, 3.4);
       hud.showCoach(
         'burrow',
         'Burrow',
-        'C, or X, dives through soft soil. You are invincible while underground. The shortcut stays on later runs.',
+        `${promptGlyph('burrow')} dives through soft soil. You are invincible while underground. The shortcut stays on later runs.`,
         store.seenHint('burrow'),
       );
       questEvent('burrow');
@@ -1840,11 +2292,11 @@ export function createPilot(
       syncAbilities();
       audio.ability();
       audio.stinger('ability');
-      hud.say('The root tender lends Foxfire Sight. Hold G to reveal what the garden hides.', 3.6);
+      hud.say(`The root tender lends Foxfire Sight. Hold ${promptGlyph('sight')} to reveal what the garden hides.`, 3.6);
       hud.showCoach(
         'sight',
         'Foxfire Sight',
-        'Hold G, or Y. It slows you, opens the north bars, unveils a dew mote, and staggers the Gloam Keeper.',
+        `Hold ${promptGlyph('sight')}. It slows you, opens the north bars, unveils a dew mote, and staggers the Gloam Keeper.`,
         store.seenHint('sight'),
       );
       questEvent('sight');
@@ -1867,6 +2319,7 @@ export function createPilot(
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
     fitRig(rig.camera, aspect);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    resizeMinimap();
   }
 
   function spawnArenaActor(kind: string, x: number, z: number): Actor {
@@ -1987,6 +2440,7 @@ export function createPilot(
         addShards(event.reward.shards);
         if (event.reward.item) grantItem(event.reward.item);
         sideEvent({ type: 'arena', id: `arena:${current.definition.area}` });
+        autoSave.mark('checkpoint');
         saveExtra();
         arenaFoes.clear();
         activeArena = null;
@@ -2027,11 +2481,11 @@ export function createPilot(
           audio.stinger('clear');
           if (pounceLearned) audio.stinger('ability');
           triggerFocusPull(rig, 0, 21.05, 1.05, 0.55);
-          hud.say('The moth lends you Foxfire Pounce. Face the water and press Q.', 3.6);
+          hud.say(`The moth lends you Foxfire Pounce. Face the water and press ${promptGlyph('pounce')}.`, 3.6);
           hud.showCoach(
             'pounce',
             'Foxfire Pounce',
-            'Hold the direction you want to leap, then press Q, F, or Leap. You sail over the blackwater. It is saved for later runs.',
+            `Hold the direction you want to leap, then press ${promptGlyph('pounce')}. You sail over the blackwater. It is saved for later runs.`,
             store.seenHint('pounce'),
           );
           questEvent('pounce');
@@ -2181,25 +2635,25 @@ export function createPilot(
 
   function coachTick(): void {
     if (movedDist < 0.8) {
-      hud.showCoach('move', 'Move the fox', 'WASD, arrows, or the left stick. The south arch opens onto the Lantern Fen.', store.seenHint('move'));
+      hud.showCoach('move', 'Move the fox', `${promptGlyph('moveUp')}/${promptGlyph('moveLeft')}/${promptGlyph('moveDown')}/${promptGlyph('moveRight')} or the left stick. The south arch opens onto the Lantern Fen.`, store.seenHint('move'));
       return;
     }
     if (!attackedOnce) {
       hud.showCoach(
         'attack',
         'Strike',
-        'Light is click or J. Heavy is H or middle click. LLL, light-light-heavy, and heavy-heavy each end a string. Dodge, burrow, or pounce can cancel the recovery.',
+        `Light is ${promptGlyph('attack')}. Heavy is ${promptGlyph('heavy')}. LLL, light-light-heavy, and heavy-heavy each end a string. Dodge, burrow, or pounce can cancel the recovery.`,
         store.seenHint('attack'),
       );
       return;
     }
     if (!dodgedOnce) {
-      hud.showCoach('dodge', 'Dodge', 'Space, Shift, or K rolls with a short invincible window. You can cancel the end of a swing into a dodge.', store.seenHint('dodge'));
+      hud.showCoach('dodge', 'Dodge', `${promptGlyph('dodge')} rolls with a short invincible window. You can cancel the end of a swing into a dodge.`, store.seenHint('dodge'));
       return;
     }
     const nearFoe = actors.some((a) => a.alive && a.kind !== 'boss' && Math.hypot(a.x - player.x, a.z - player.z) < 5.5);
     if (nearFoe && parriesCount === 0) {
-      hud.showCoach('parry', 'Parry', 'Hold block (right click or L) just before a hit. A parry staggers the attacker and can swat spore orbs aside.', store.seenHint('parry'));
+      hud.showCoach('parry', 'Parry', `Hold ${promptGlyph('block')} just before a hit. A parry staggers the attacker and can swat spore orbs aside.`, store.seenHint('parry'));
     }
   }
 
@@ -2256,6 +2710,8 @@ export function createPilot(
   }
 
   function step(dt: number): void {
+    criticalTargetIds.clear();
+    for (const actor of actors) if (actor.alive) actorHpBefore.set(actor, actor.hp);
     runTime += dt;
     runStats.time += dt;
     statsSaveLeft -= dt;
@@ -2335,6 +2791,7 @@ export function createPilot(
         if (runRng() < shopBoons.crit) {
           hit.damage *= 2;
           critical = true;
+          criticalTargetIds.add(hit.id);
         }
       }
       if (critical) sparks.ring(player.x, player.z, 1.5, '#fff0a8', 0.24);
@@ -2514,6 +2971,11 @@ export function createPilot(
       }
       scaleActor(extra);
       actors.push(extra);
+    }
+    for (const actor of actors) {
+      const before = actorHpBefore.get(actor);
+      if (before === undefined || actor.hp >= before) continue;
+      damageNumbers.spawn(before - actor.hp, actor.x, actor.r + 0.65, actor.z, criticalTargetIds.has(actor.id) ? 'crit' : 'hit', String(actor.id));
     }
 
     if (stepped.hits.length > 0) {
@@ -2858,13 +3320,30 @@ export function createPilot(
     input.deadzone = store.data.settings.deadzone;
     input.padLayout = store.data.settings.padLayout;
     input.beginFrame(realDt);
+    if (input.device === 'pad') detectedScheme = detectScheme(input.padId);
+    else if (input.device === 'key') detectedScheme = 'keyboard';
     dialogue.update(realDt);
     pumpDialogue();
     const shopWasOpen = shop.isOpen();
     const screen = activeScreen;
-    if (screen) {
-      if (input.menuEdge || input.cancelEdge) screen.dispose();
-      else if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) screen.press();
+    if (settingsMenu.isOpen()) {
+      if (input.navEdge) {
+        settingsMenu.nav(input.navEdge === 'left' ? -1 : input.navEdge === 'right' ? 1 : 0, input.navEdge === 'up' ? -1 : input.navEdge === 'down' ? 1 : 0);
+        uiSound('move');
+      }
+      if (input.menuEdge || input.cancelEdge) {
+        settingsMenu.back();
+        uiSound('back');
+      } else if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) {
+        settingsMenu.press();
+        uiSound('confirm');
+      }
+      input.endFrame();
+    } else if (screen) {
+      screen.hold?.(input.attackHeld || input.menuHeld);
+      if (input.menuEdge || input.cancelEdge) {
+        if (!screen.hold) screen.dispose();
+      } else if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) screen.press();
       if (input.navEdge && screen.move) screen.move(input.navEdge === 'left' || input.navEdge === 'up' ? -1 : 1);
       input.endFrame();
     } else if (dialogue.isOpen()) {
@@ -2878,15 +3357,21 @@ export function createPilot(
       }
       input.endFrame();
     } else if (shopWasOpen) {
-      if (input.menuEdge || input.cancelEdge) shop.close();
-      else {
+      if (input.menuEdge || input.cancelEdge) {
+        shop.close();
+        uiSound('back');
+      } else {
         if (input.navEdge) {
           shop.nav(input.navEdge === 'left' ? -1 : input.navEdge === 'right' ? 1 : 0, input.navEdge === 'up' ? -1 : input.navEdge === 'down' ? 1 : 0);
+          uiSound('move');
         }
-        if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) shop.press();
+        if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) {
+          shop.press();
+          uiSound('confirm');
+        }
       }
       input.endFrame();
-    } else if (input.journalEdge && (mode === 'play' || mode === 'title')) {
+    } else if (input.journalEdge && (mode === 'play' || mode === 'title' || mode === 'pause')) {
       openJournal();
       input.endFrame();
     }
@@ -2898,7 +3383,9 @@ export function createPilot(
     if (!shopWasOpen && input.pounceEdge) feel.notePounce();
     if (input.shakeEdge) {
       store.data.settings.reducedShake = !store.data.settings.reducedShake;
+      accessibility = { ...accessibility, shake: !store.data.settings.reducedShake };
       store.save();
+      saveAccessibility();
       applySettings();
       hud.say(store.data.settings.reducedShake ? 'Screen shake softened.' : 'Full screen shake enabled.');
     }
@@ -2917,11 +3404,10 @@ export function createPilot(
         else if (!document.querySelector('#settings-drawer')?.hasAttribute('hidden')) hud.toggleSettings(false);
         else resume();
       } else if (mode === 'map') {
-        mode = 'play';
-        hud.showMap(false);
+        closeMap();
       } else if (mode === 'title' && !input.startEdge) {
         if (hud.helpOpen()) hud.showHelp(false);
-        else hud.toggleSettings();
+        else openFullSettings();
       }
     }
 
@@ -2930,16 +3416,8 @@ export function createPilot(
     if (!shopWasOpen && mode === 'charm' && input.confirmEdge) hud.activateFocus();
     if (!shopWasOpen && mode !== 'play' && input.cancelEdge) hud.cancelTop();
     if (!shopWasOpen && input.mapEdge) {
-      if (mode === 'play') {
-        mode = 'map';
-        hud.showMap(
-          true,
-          world.shrines.map((s) => ({ id: s.id, name: s.name, lit: store.data.shrinesLit.includes(s.id) })),
-        );
-      } else if (mode === 'map') {
-        mode = 'play';
-        hud.showMap(false);
-      }
+      if (mode === 'play') openMap();
+      else if (mode === 'map') closeMap();
     }
 
     const focused = document.activeElement;
@@ -2950,7 +3428,7 @@ export function createPilot(
     else if (mode === 'charm' && input.choiceEdge !== null) hud.pickOfferIndex(input.choiceEdge);
     else if (!shopWasOpen && mode === 'play' && input.restartEdge) restart(true);
 
-    const worldFrozen = dialogue.isOpen() || journal.isOpen() || shop.isOpen() || activeScreen !== null;
+    const worldFrozen = dialogue.isOpen() || journal.isOpen() || shop.isOpen() || settingsMenu.isOpen() || activeScreen !== null;
     const simTime = mode === 'play' && !worldFrozen ? feel.consume(realDt) : 0;
     acc += simTime;
     let steps = 0;
@@ -3024,6 +3502,13 @@ export function createPilot(
     world.dressing.critters.update(clock);
 
     const shake = feel.offset();
+    if (!accessibility.shake) {
+      shake.x = 0;
+      shake.y = 0;
+    } else if (accessibility.reducedMotion) {
+      shake.x *= 0.15;
+      shake.y *= 0.15;
+    }
     const camRes = updateRig(
       rig,
       player.x,
@@ -3039,6 +3524,8 @@ export function createPilot(
     updateQuestGuidance(realDt);
     animateWorldProps(world, clock, motionScale());
     sparks.update(simTime > 0 ? simTime : realDt * 0.35);
+    damageNumbers.update(realDt);
+    updateFog(realDt);
 
     if (manualLeft > 0) {
       manualLeft -= realDt;
@@ -3079,12 +3566,14 @@ export function createPilot(
       pounceRatio: player.pounceCd,
     });
     if (mode === 'play' && !worldFrozen) coachTick();
-    hud.setHint(input.device, input.padLayout);
-    hud.paintMap(explored, player.x, player.z, store.data.shrinesLit);
+    hud.setHint(input.device, input.padLayout, promptGlyph, promptScheme());
+    updateMinimap();
+    if (accessibility.damageNumbers) damageLayer.render(damageNumbers.items(), projectDamage);
     applyZoneLight();
     hud.setPerf(fpsSmooth, input.gamepadConnected, seed);
     hud.tick();
     feel.decayShake(realDt);
+    if (autoSave.tick(clock)) writeAutosave();
     input.endFrame();
     pipeline.render();
   }
@@ -3099,6 +3588,22 @@ export function createPilot(
     return { x: origin.x + dir.x * t, z: origin.z + dir.z * t };
   }
 
+  document.addEventListener('keydown', (event) => {
+    if (!settingsMenu.isOpen()) return;
+    if (event.code.startsWith('Arrow')) uiSound('move');
+    else if (event.code === 'Escape') uiSound('back');
+    else if (event.code === 'Enter' || event.code === 'NumpadEnter' || event.code === 'Space') uiSound('confirm');
+  }, true);
+  document.addEventListener('click', (event) => {
+    if (!settingsMenu.isOpen() || event.detail === 0 || !(event.target instanceof HTMLElement) || !event.target.closest('.settingsui-backdrop')) return;
+    if (event.target.closest('.settingsui-close')) uiSound('back');
+    else if (event.target.closest('button, select, input')) uiSound('confirm');
+  }, true);
+  document.addEventListener('click', (event) => {
+    if (!shop.isOpen() || event.detail === 0 || !(event.target instanceof HTMLElement) || !event.target.closest('.shopui-backdrop')) return;
+    if (event.target.closest('.shopui-close')) uiSound('back');
+    else if (event.target.closest('.shopui-item')) uiSound('confirm');
+  }, true);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) openPause();
   });
