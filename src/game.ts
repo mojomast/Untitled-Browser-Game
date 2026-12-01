@@ -1069,7 +1069,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     saveExtra();
     for (const quest of SIDE_QUESTS) {
       if (sideStatus(quest, previous) !== 'ready' && sideStatus(quest, next) === 'ready') {
-        hud.questToast('SIDE QUEST READY', quest.title, `Return to ${SPEAKERS[quest.giver]?.name ?? quest.giver} in ${areaById(quest.area).title}.`, '');
+        hud.questToast('SIDE QUEST READY', quest.title, `Return to ${SPEAKERS[quest.giver]?.name ?? quest.giver} in ${ALL_AREA_IDS.has(quest.area as AreaId) ? areaById(quest.area as AreaId).title : quest.area}.`, '');
       }
     }
   };
