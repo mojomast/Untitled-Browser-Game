@@ -1,12 +1,15 @@
 import {
   BoxGeometry,
   Color,
+  ConeGeometry,
   CylinderGeometry,
   Group,
   Mesh,
   MeshStandardNodeMaterial,
   PlaneGeometry,
   PointLight,
+  TorusGeometry,
+  type BufferGeometry,
   type Scene,
 } from 'three/webgpu';
 import type { Bank } from './assets';
@@ -16,7 +19,11 @@ import { createEnemy, type BossVariant, type Enemy, type EnemyKind } from './ene
 import { attachFoeModel } from './foemodels';
 import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
 import type { QualityTier } from './particles';
-import type { SeededRng } from './rng';
+import { buildPropLayer, type PropLayer } from './propkit';
+import { areaById, type AreaId } from './region';
+import { hashSeed, type SeededRng } from './rng';
+import { roomExtent } from './roomsize';
+import { kitFor, scatter } from './scatter';
 import { createFlipbook, createPortalPad, type Flipbook } from './vfx';
 
 export type RoomKind = 'courtyard' | 'crypt' | 'forge' | 'puzzle' | 'sanctuary' | 'elite' | 'boss' | 'well';
@@ -103,6 +110,7 @@ export type BuiltRoom = {
   wave: number;
   ambush: boolean;
   props: SpriteRig[];
+  propLayer: PropLayer | null;
   torches: TorchRig[];
   godRays: Mesh[];
   exits: RoomExit[];
@@ -189,9 +197,98 @@ export function makeBlueprint(index: number, kind: RoomKind, rng: SeededRng, ash
   };
 }
 
+type LandmarkSet = { group: Group; half: number };
+
+function buildLandmark(label: string, accentHex: number, scale: number): LandmarkSet {
+  const text = label.toLowerCase();
+  const kind = /tower|spire|bell/.test(text) ? 'tower'
+    : /statue|knight/.test(text) ? 'statue'
+      : /tree/.test(text) ? 'tree'
+        : /forge|anvil|cinder/.test(text) ? 'furnace'
+          : /pool|well|water|drowned/.test(text) ? 'pool'
+            : 'obelisk';
+  const group = new Group();
+  group.name = `landmark:${label}`;
+  const stone = new MeshStandardNodeMaterial({ color: 0x858894, roughness: 0.9, flatShading: true });
+  const dark = new MeshStandardNodeMaterial({ color: 0x3c414d, roughness: 0.94, flatShading: true });
+  const metal = new MeshStandardNodeMaterial({ color: 0xb3924f, roughness: 0.46, metalness: 0.58, flatShading: true });
+  const wood = new MeshStandardNodeMaterial({ color: 0x594233, roughness: 0.96, flatShading: true });
+  const glow = new MeshStandardNodeMaterial({
+    color: accentHex,
+    emissive: new Color(accentHex),
+    emissiveIntensity: 1.35,
+    roughness: 0.42,
+    flatShading: true,
+  });
+  const addPart = (geometry: BufferGeometry, material: MeshStandardNodeMaterial, x: number, y: number, z: number): Mesh => {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+
+  if (kind === 'tower') {
+    addPart(new CylinderGeometry(1.6, 1.85, 0.6, 8), dark, 0, 0.3, 0);
+    addPart(new CylinderGeometry(1.15, 1.45, 4.2, 8), stone, 0, 2.5, 0);
+    addPart(new BoxGeometry(0.24, 1.4, 0.24), stone, -1.05, 5.2, 0);
+    addPart(new BoxGeometry(0.24, 1.4, 0.24), stone, 1.05, 5.2, 0);
+    addPart(new CylinderGeometry(1.55, 1.55, 0.45, 8), dark, 0, 5.95, 0);
+    addPart(new CylinderGeometry(0.42, 0.7, 0.85, 12), metal, 0, 5.15, 0);
+    addPart(new ConeGeometry(2, 2.1, 8), dark, 0, 7.25, 0);
+  } else if (kind === 'statue') {
+    addPart(new BoxGeometry(3, 0.5, 2.4), dark, 0, 0.25, 0);
+    addPart(new BoxGeometry(0.42, 1.4, 0.5), stone, -0.45, 1.2, 0);
+    addPart(new BoxGeometry(0.42, 1.4, 0.5), stone, 0.45, 1.2, 0);
+    addPart(new BoxGeometry(1.5, 1.65, 0.85), stone, 0, 2.45, 0);
+    addPart(new BoxGeometry(2, 0.35, 1), dark, 0, 3.15, 0);
+    addPart(new CylinderGeometry(0.46, 0.52, 0.75, 8), stone, 0, 3.75, 0);
+    addPart(new BoxGeometry(0.16, 2.7, 0.16), metal, 1.05, 2.05, 0.55);
+    addPart(new BoxGeometry(0.65, 0.16, 0.22), metal, 1.05, 1.45, 0.55);
+  } else if (kind === 'tree') {
+    addPart(new CylinderGeometry(0.95, 1.1, 0.35, 7), dark, 0, 0.18, 0);
+    addPart(new CylinderGeometry(0.48, 0.85, 4.8, 7), wood, 0, 2.4, 0);
+    const left = addPart(new CylinderGeometry(0.18, 0.32, 3.3, 6), wood, -0.9, 4.25, 0);
+    left.rotation.z = -0.75;
+    const right = addPart(new CylinderGeometry(0.16, 0.3, 3.1, 6), wood, 0.95, 3.75, 0.2);
+    right.rotation.z = 0.85;
+    right.rotation.x = 0.25;
+    const back = addPart(new CylinderGeometry(0.13, 0.25, 2.7, 6), wood, 0, 4.5, -0.75);
+    back.rotation.x = -0.8;
+  } else if (kind === 'furnace') {
+    addPart(new BoxGeometry(3.8, 0.5, 3), dark, 0, 0.25, 0);
+    addPart(new BoxGeometry(3.4, 3.3, 2.5), stone, 0, 2, 0);
+    addPart(new BoxGeometry(1.3, 2.6, 1.3), dark, 0, 4.8, -0.3);
+    addPart(new BoxGeometry(1.8, 1.25, 0.12), glow, 0, 1.55, 1.31);
+    addPart(new BoxGeometry(2.25, 0.2, 0.28), metal, 0, 2.28, 1.31);
+    const hood = addPart(new ConeGeometry(2.2, 1.4, 4), dark, 0, 3.9, 0);
+    hood.rotation.y = Math.PI / 4;
+  } else if (kind === 'pool') {
+    addPart(new CylinderGeometry(2.35, 2.5, 0.35, 24), dark, 0, 0.18, 0);
+    addPart(new CylinderGeometry(1.92, 1.92, 0.16, 24), glow, 0, 0.38, 0);
+    const ring = addPart(new TorusGeometry(2.15, 0.24, 8, 32), stone, 0, 0.47, 0);
+    ring.rotation.x = Math.PI / 2;
+  } else {
+    addPart(new BoxGeometry(2.4, 0.45, 2.4), dark, 0, 0.23, 0);
+    addPart(new BoxGeometry(1.75, 0.45, 1.75), stone, 0, 0.68, 0);
+    addPart(new CylinderGeometry(0.48, 0.78, 4.2, 4), stone, 0, 2.93, 0);
+    addPart(new ConeGeometry(0.65, 1.1, 4), dark, 0, 5.55, 0);
+    addPart(new BoxGeometry(0.11, 1.25, 0.06), glow, 0, 3.05, 0.61);
+    addPart(new BoxGeometry(0.65, 0.11, 0.06), glow, 0, 3.28, 0.61);
+    addPart(new BoxGeometry(0.42, 0.09, 0.06), glow, 0, 2.73, 0.61);
+  }
+
+  group.scale.setScalar(scale);
+  const half = (kind === 'pool' ? 2.5 : kind === 'furnace' || kind === 'tree' ? 2.2 : kind === 'tower' ? 2 : kind === 'statue' ? 1.65 : 1.35) * scale;
+  return { group, half };
+}
+
 export function disposeRoom(scene: Scene, room: BuiltRoom | null): void {
   if (!room) return;
   scene.remove(room.group);
+  room.propLayer?.dispose();
+  room.propLayer = null;
   for (const e of room.enemies) {
     e.model?.dispose();
     e.model = null;
@@ -202,6 +299,10 @@ export function disposeRoom(scene: Scene, room: BuiltRoom | null): void {
   for (const t of room.torches) {
     scene.remove(t.flame.mesh);
   }
+}
+
+export function updateRoomProps(room: BuiltRoom | null, t: number): void {
+  room?.propLayer?.update(t);
 }
 
 const NEUTRAL_RULES: RoomRules = { swarm: false, thickShell: false, ashWarden: false };
@@ -277,11 +378,21 @@ export function buildRoom(
   scene.add(group);
 
   const kind = blueprint.kind;
-  const halfW = kind === 'boss' ? 12.2 : 11.4;
-  const halfD = kind === 'boss' ? 10.8 : 9.8;
+  const area = blueprint.areaId ? areaById(blueprint.areaId as AreaId) : null;
+  const extent = roomExtent(area?.size ?? 'normal', kind);
+  const halfW = extent.halfW;
+  const halfD = extent.halfD;
+  const baseHalfW = kind === 'boss' ? 12.2 : 11.4;
+  const baseHalfD = kind === 'boss' ? 10.8 : 9.8;
+  const spawnScaleX = halfW / baseHalfW;
+  const spawnScaleZ = halfD / baseHalfD;
   const bounds: AABB = { minX: -halfW + 0.8, maxX: halfW - 0.8, minZ: -halfD + 0.8, maxZ: halfD - 0.8 };
 
   const solids: AABB[] = [];
+  const reserved: AABB[] = [];
+  const reserve = (x: number, z: number, halfX: number, halfZ = halfX): void => {
+    reserved.push({ minX: x - halfX, maxX: x + halfX, minZ: z - halfZ, maxZ: z + halfZ });
+  };
   const lavaZones: AABB[] = [];
   const blocks: PushBlock[] = [];
   const props: SpriteRig[] = [];
@@ -523,6 +634,7 @@ export function buildRoom(
   };
 
   const addWaterPool = (x: number, z: number, w: number, d: number, blocking = false) => {
+    reserve(x, z, w / 2, d / 2);
     const mat = createWaterMaterial(Math.max(1, w / 2), Math.max(1, d / 2));
     const mesh = new Mesh(new PlaneGeometry(w, d), mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -535,6 +647,7 @@ export function buildRoom(
   };
 
   const addLavaChannel = (x: number, z: number, w: number, d: number) => {
+    reserve(x, z, w / 2, d / 2);
     const mat = createLavaMaterial(Math.max(1, w / 2), Math.max(1, d / 2));
     const mesh = new Mesh(new PlaneGeometry(w, d), mat);
     mesh.rotation.x = -Math.PI / 2;
@@ -558,6 +671,7 @@ export function buildRoom(
     rig.mesh.position.set(x, 0, z);
     group.add(rig.mesh);
     props.push(rig);
+    reserve(x, z, Math.max(0.45, w * 0.5));
     if (opts?.solid) {
       const r = opts.solid;
       solids.push({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
@@ -570,6 +684,7 @@ export function buildRoom(
   const maxShadowTorches = quality === 'low' ? 0 : quality === 'medium' ? 1 : 2;
 
   const addTorch = (x: number, z: number, hex = 0xff8c38, intensity = 11) => {
+    reserve(x, z, 0.55);
     const stick = new Mesh(new CylinderGeometry(0.11, 0.15, 1.15, 6), stickMat);
     stick.position.set(x, 0.58, z);
     stick.castShadow = true;
@@ -614,6 +729,14 @@ export function buildRoom(
   addTorch(halfW - 1.4, -halfD + 1.6, kind === 'elite' ? 0xd178ff : 0xff8c38, 12);
   addTorch(-halfW + 1.4, -halfD + 1.6, 0xff8c38, 10);
   addTorch(halfW - 1.4, halfD - 1.5, 0xff8c38, 10);
+  if (area?.size === 'large' || area?.size === 'grand') {
+    addTorch(-halfW + 1.4, -halfD * 0.12, kind === 'crypt' ? 0x5cc4ff : 0xff8c38, 10);
+    addTorch(halfW - 1.4, halfD * 0.12, kind === 'elite' ? 0xd178ff : 0xff8c38, 10);
+  }
+  if (area?.size === 'grand') {
+    addTorch(-halfW * 0.45, -halfD + 1.6, 0xff8c38, 10);
+    addTorch(halfW * 0.45, halfD - 1.5, kind === 'crypt' ? 0x5cc4ff : 0xff8c38, 10);
+  }
 
   // Interactive room features
   let plate: Mesh | null = null;
@@ -628,7 +751,7 @@ export function buildRoom(
   // Room-specific architecture, hazards, swaying foliage, volumetric rays & enemy squads
   const spawnEnemy = (ek: EnemyKind, x: number, z: number, isElite = false) => {
     const hpScale = (1 + blueprint.index * 0.14) * (rules.thickShell ? 1.35 : 1);
-    spawnFoe(scene, bank, { bounds, enemies, blueprint }, ek, x, z, {
+    spawnFoe(scene, bank, { bounds, enemies, blueprint }, ek, x * spawnScaleX, z * spawnScaleZ, {
       elite: isElite,
       hpScale,
       variant: ek === 'boss' && rules.ashWarden ? 'warden' : 'sovereign',
@@ -813,6 +936,10 @@ export function buildRoom(
     interactPos = { x: 0, z: -1.6, kind: 'well' };
   }
 
+  if (area?.size === 'grand' && (kind === 'courtyard' || kind === 'forge')) {
+    spawnMitePack(5.4, 2.6);
+  }
+
   if (blueprint.squad === 'seneschal' || blueprint.squad === 'empty') {
     for (const foe of enemies.splice(0, enemies.length)) {
       foe.model?.dispose();
@@ -831,6 +958,60 @@ export function buildRoom(
     const extra: EnemyKind = rng.next() < 0.5 ? 'shade' : 'moth';
     spawnEnemy(extra, rng.range(-2.2, 2.2), -6.1, kind === 'elite');
   }
+
+  if (area) {
+    const landmarkScale = area.size === 'grand' ? 1.22 : area.size === 'large' ? 1.1 : 1;
+    const landmark = buildLandmark(area.landmark, theme.ember, landmarkScale);
+    let landmarkX = halfW * 0.55;
+    if (exits.some((ex) => ex.z < 0 && Math.abs(ex.x - landmarkX) < landmark.half + 1.8)) {
+      landmarkX = -halfW * 0.55;
+    }
+    const landmarkZ = -halfD + 1.2 + landmark.half;
+    landmark.group.position.set(landmarkX, 0, landmarkZ);
+    group.add(landmark.group);
+    solids.push({
+      minX: landmarkX - landmark.half,
+      maxX: landmarkX + landmark.half,
+      minZ: landmarkZ - landmark.half,
+      maxZ: landmarkZ + landmark.half,
+    });
+  }
+
+  reserve(0, halfD - 4, 2);
+  reserve(-6.4, 5.4, 1.6);
+  reserve(0.2, 6.1, 1.6);
+  reserve(6.6, 5.2, 1.6);
+  if (kind === 'puzzle') {
+    reserve(5.2, -0.2, 3.5, 1.8);
+    reserve(7.2, -4.4, 1.4);
+  } else if (kind === 'sanctuary') {
+    reserve(0, -1.2, 3.7, 1.8);
+  } else if (kind === 'well') {
+    reserve(0, -1.6, 2.2);
+  }
+  for (const enemy of enemies) reserve(enemy.x, enemy.z, Math.max(0.8, enemy.r + 0.45));
+  for (const ex of exits) {
+    if (ex.dir === 'e' || ex.dir === 'w') {
+      reserve(ex.x / 2, ex.z, Math.abs(ex.x) / 2, 1.5);
+      reserve(0, ex.z / 2, 1.5, Math.abs(ex.z) / 2);
+    } else {
+      reserve(ex.x, ex.z / 2, 1.5, Math.abs(ex.z) / 2);
+      reserve(ex.x / 2, 0, Math.abs(ex.x) / 2, 1.5);
+    }
+  }
+
+  const dressingId = area?.id ?? `legacy:${blueprint.index}:${kind}`;
+  const dressingSeed = hashSeed(`${dressingId}:${rng.next()}`);
+  const placements = scatter({
+    bounds: { minX: -halfW + 1.2, maxX: halfW - 1.2, minZ: -halfD + 1.2, maxZ: halfD - 1.2 },
+    keepOut: [...reserved, ...solids],
+    kinds: kitFor(kind),
+    seed: dressingSeed,
+    edgeBias: 0.58,
+  });
+  const propLayer = buildPropLayer(placements, { tint: floorTint, quality });
+  group.add(propLayer.group);
+  solids.push(...propLayer.solids);
 
   return {
     group,
@@ -851,6 +1032,7 @@ export function buildRoom(
     wave: 0,
     ambush: false,
     props,
+    propLayer,
     torches,
     godRays,
     exits,
