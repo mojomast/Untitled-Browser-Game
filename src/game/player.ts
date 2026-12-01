@@ -14,7 +14,7 @@ export interface Target {
   r: number;
   alive: boolean;
   grace: number;
-  kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
+  kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
 }
 
 export type SwingWeight = 'light' | 'heavy' | 'charged' | 'glide' | 'upper' | 'dash';

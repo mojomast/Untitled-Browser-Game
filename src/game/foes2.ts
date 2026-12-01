@@ -128,7 +128,6 @@ function foeMaterial(hex: string, rig: FoeRig, atmo: AtmosphereUniforms, rim = 0
     rim,
     atmo,
   });
-  mat.flatShading = true;
   return mat;
 }
 
@@ -292,7 +291,6 @@ export function spawnThornling(scene: THREE.Scene, selected: THREE.Object3D[], x
   const hide = foeMaterial(tintHex(rig.spec), rig, atmo, 0.38);
   const thorn = foeMaterial('#56374c', rig, atmo, 0.24);
   const glow = emissiveCrystalMaterial('#ffd6a0', '#ff8066', 3.2);
-  glow.flatShading = true;
   const bulb = shade(new THREE.Mesh(thornBulbGeometry, hide), false);
   bulb.position.y = 0.48;
   bulb.scale.y = 1.15;
@@ -374,7 +372,6 @@ export function spawnGlowcap(scene: THREE.Scene, selected: THREE.Object3D[], x: 
   const capMat = foeMaterial(tintHex(rig.spec), rig, atmo, 0.45);
   const stemMat = foeMaterial('#d8d2b5', rig, atmo, 0.24);
   const spotMat = emissiveCrystalMaterial('#d9fff1', '#83f5ce', 2.8);
-  spotMat.flatShading = true;
   const stem = shade(new THREE.Mesh(glowStemGeometry, stemMat), false);
   stem.position.y = 0.32;
   const cap = shade(new THREE.Mesh(glowCapGeometry, capMat), false);
@@ -573,7 +570,7 @@ function updateStag(actor: Actor, dt: number, ctx: NewFoeContext): boolean {
     let hit = false;
     if (!actor.struck && Math.hypot(ctx.player.x - actor.x, ctx.player.z - actor.z) < actor.r + 0.48) {
       hit = ctx.strike(actor, ctx.player, ctx.blocking, 1, ctx.hooks, ctx.iFrameMul);
-      if (actor.state === 'stunned') return hit;
+      if ((actor.state as string) === 'stunned') return hit;
     }
     if (actor.stateT >= 0.85) {
       actor.state = 'recover';
