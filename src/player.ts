@@ -4,7 +4,7 @@ import type { SpriteRig } from './billboard';
 import type { BuildStats } from './relics';
 import { TUNE, WEAPONS, type WeaponId } from './tune';
 
-export type Buffers = { attack: number; dodge: number; spin: number; javelin: number };
+export type Buffers = { attack: number; heavy: number; dodge: number; spin: number; javelin: number };
 
 export type Attack = {
   damage: number;
@@ -18,6 +18,12 @@ export type Attack = {
   isFinisher: boolean;
   isSpin: boolean;
   isDashStrike: boolean;
+  kind: 'light' | 'heavy' | 'spin';
+  charged: boolean;
+  launch: boolean;
+  stagger: number;
+  /** Short name shown when this swing is a route finisher. */
+  finisher: string;
 };
 
 export type Player = {
@@ -33,11 +39,16 @@ export type Player = {
   facingZ: number;
   vx: number;
   vz: number;
-  state: 'idle' | 'attack' | 'spin' | 'dodge' | 'hurt' | 'dead';
+  state: 'idle' | 'attack' | 'charge' | 'spin' | 'dodge' | 'hurt' | 'dead';
   stateT: number;
   swing: 1 | 2 | 3;
   swingDur: number;
   comboQueued: boolean;
+  /** Next swing waiting at the end of this one. One slot, newest wins. */
+  queued: 'light' | 'heavy' | null;
+  /** Route so far: L, LL, LLL, LLH, H, HL, HH, D, DH, C. */
+  route: string;
+  chargeT: number;
   hitCounter: number;
   dashStrikeT: number;
   hasteT: number;
@@ -83,6 +94,9 @@ export function createPlayer(rig: SpriteRig, stats: BuildStats): Player {
     swing: 1,
     swingDur: WEAPONS.sword.swingDur[0],
     comboQueued: false,
+    queued: null,
+    route: '',
+    chargeT: 0,
     hitCounter: 0,
     dashStrikeT: 0,
     hasteT: 0,
@@ -122,6 +136,9 @@ export function resetPlayerForRun(p: Player, stats: BuildStats, x = 0, z = 9): v
   p.stateT = 0;
   p.swing = 1;
   p.comboQueued = false;
+  p.queued = null;
+  p.route = '';
+  p.chargeT = 0;
   p.hitCounter = 0;
   p.dashStrikeT = 0;
   p.hasteT = 0;
@@ -170,16 +187,71 @@ function face(p: Player, x: number, z: number): void {
   }
 }
 
-function beginSwing(p: Player, which: 1 | 2 | 3): void {
-  const spec = WEAPONS[p.weapon];
+type StrikeProfile = {
+  dur: number;
+  damage: number;
+  range: number;
+  arc: number;
+  knock: number;
+  stagger: number;
+  launch: boolean;
+  finisher: string;
+  dash: boolean;
+};
+
+/** Placeholder timings. Not locked. Halberd adds reach and a point of damage at the call site. */
+function profileFor(route: string): StrikeProfile {
+  const table: Record<string, StrikeProfile> = {
+    L: { dur: 0.3, damage: 1, range: 1.4, arc: 2.05, knock: 1, stagger: 1, launch: false, finisher: '', dash: false },
+    LL: { dur: 0.28, damage: 1, range: 1.5, arc: 2.15, knock: 1.05, stagger: 1, launch: false, finisher: '', dash: false },
+    LLL: { dur: 0.44, damage: 2, range: 1.78, arc: 2.7, knock: 1.45, stagger: 2, launch: false, finisher: 'CRESCENT', dash: false },
+    LLH: { dur: 0.5, damage: 3, range: 1.72, arc: 1.55, knock: 1.7, stagger: 4, launch: true, finisher: 'LAUNCH', dash: false },
+    H: { dur: 0.46, damage: 2, range: 1.9, arc: 1.5, knock: 1.65, stagger: 3, launch: false, finisher: '', dash: false },
+    HL: { dur: 0.3, damage: 2, range: 1.55, arc: 2.2, knock: 1.2, stagger: 2, launch: false, finisher: 'CRUSH', dash: false },
+    HH: { dur: 0.56, damage: 4, range: 2.05, arc: 2.35, knock: 2.1, stagger: 4, launch: false, finisher: 'SLAM', dash: false },
+    D: { dur: 0.26, damage: 2, range: 1.72, arc: 1.85, knock: 1.25, stagger: 2, launch: false, finisher: 'DASH', dash: true },
+    DH: { dur: 0.42, damage: 3, range: 1.95, arc: 1.5, knock: 1.8, stagger: 4, launch: true, finisher: 'DIVE', dash: true },
+    C: { dur: 0.58, damage: 4, range: 2.2, arc: 1.7, knock: 2.2, stagger: 5, launch: true, finisher: 'CHARGE', dash: false },
+  };
+  return table[route] ?? table.L;
+}
+
+function extendRoute(route: string, kind: 'light' | 'heavy', charged: boolean, fromDash: boolean): string {
+  if (charged) return 'C';
+  if (fromDash && route === '') return kind === 'heavy' ? 'DH' : 'D';
+  if (route === '') return kind === 'light' ? 'L' : 'H';
+  if (route === 'L' && kind === 'light') return 'LL';
+  if (route === 'LL' && kind === 'light') return 'LLL';
+  if (route === 'LL' && kind === 'heavy') return 'LLH';
+  if (route === 'H' && kind === 'light') return 'HL';
+  if (route === 'H' && kind === 'heavy') return 'HH';
+  if (route === 'D' && kind === 'heavy') return 'DH';
+  return kind === 'light' ? 'L' : 'H';
+}
+
+function canFollow(route: string, want: 'light' | 'heavy'): boolean {
+  if (route === 'L' && want === 'light') return true;
+  if (route === 'LL') return true;
+  if (route === 'H') return true;
+  if (route === 'D' && want === 'heavy') return true;
+  return false;
+}
+
+function beginStrike(p: Player, kind: 'light' | 'heavy', charged: boolean, fromDash: boolean): void {
+  const route = extendRoute(fromDash ? '' : p.route, kind, charged, fromDash);
+  const prof = profileFor(route);
+  const pole = p.weapon === 'halberd' ? 1 : 0;
+  p.route = route;
   p.state = 'attack';
   p.stateT = 0;
-  p.swing = which;
-  const hasteFactor = p.hasteT > 0 ? 0.82 : 1;
-  p.swingDur = spec.swingDur[which - 1] * hasteFactor;
+  p.swing = route === 'LLL' || route === 'HH' || route === 'LLH' ? 3 : route === 'LL' || route === 'HL' ? 2 : 1;
+  p.swingDur = (prof.dur + pole * 0.05) * (p.hasteT > 0 ? 0.82 : 1);
+  p.queued = null;
   p.comboQueued = false;
+  p.chargeT = 0;
   p.hitIds.clear();
-  p.cue = which === 3 || p.weapon === 'halberd' ? 'heavy' : 'swing';
+  p.cue = kind === 'heavy' || charged ? 'heavy' : 'swing';
+  p.attack = null;
 }
 
 function beginSpin(p: Player, stats: BuildStats): void {
@@ -219,6 +291,7 @@ export function updatePlayer(
   control: boolean,
   stats: BuildStats,
   phaseDash = false,
+  heavyHeld = false,
 ): void {
   p.cue = null;
   p.iframes = Math.max(0, p.iframes - dt);
@@ -252,10 +325,16 @@ export function updatePlayer(
   }
 
   const canCancelToDodge = p.state === 'idle'
-    || (p.state === 'attack' && p.stateT > p.swingDur * 0.45)
+    || p.state === 'charge'
+    || (p.state === 'attack' && p.stateT > p.swingDur * 0.42)
     || (p.state === 'hurt' && p.stateT > 0.08);
 
-  const lateAttack = p.state === 'attack' && p.stateT > p.swingDur * 0.56;
+  const lateAttack = p.state === 'attack' && p.stateT > p.swingDur * 0.34;
+  const want: 'light' | 'heavy' | null = buffers.heavy > 0 && buffers.heavy >= buffers.attack
+    ? 'heavy'
+    : buffers.attack > 0
+      ? 'light'
+      : null;
 
   // Javelin cast works cleanly from idle or late attack recovery
   if ((p.state === 'idle' || lateAttack) && buffers.javelin > 0 && p.javelinCd <= 0) {
@@ -264,52 +343,82 @@ export function updatePlayer(
     p.cue = 'javelin';
   } else if (canCancelToDodge && buffers.dodge > 0 && p.dodgeCd <= 0) {
     buffers.dodge = 0;
+    p.queued = null;
+    p.route = '';
     beginDodge(p, wishX, wishZ, stats);
   } else if ((p.state === 'idle' || lateAttack) && buffers.spin > 0 && p.spinCd <= 0) {
     buffers.spin = 0;
+    p.route = '';
     beginSpin(p, stats);
-  } else if (p.state === 'idle' && buffers.attack > 0) {
+  } else if (p.state === 'idle' && want === 'heavy') {
+    buffers.heavy = 0;
     buffers.attack = 0;
-    beginSwing(p, 1);
-  } else if (lateAttack && buffers.attack > 0 && p.swing < 3) {
+    p.state = 'charge';
+    p.stateT = 0;
+    p.chargeT = 0;
+    p.attack = null;
+  } else if (p.state === 'idle' && want === 'light') {
     buffers.attack = 0;
-    p.comboQueued = true;
+    beginStrike(p, 'light', false, p.dashStrikeT > 0);
+  } else if (lateAttack && want && canFollow(p.route, want)) {
+    buffers.attack = 0;
+    buffers.heavy = 0;
+    p.queued = want;
   }
 
   p.stateT += dt;
   const spec = WEAPONS[p.weapon];
 
-  if (p.state === 'attack') {
-    const idx = p.swing - 1;
-    const startFrac = p.swing === 3 ? 0.24 : 0.22;
-    const endFrac = p.swing === 3 ? 0.68 : 0.62;
+  if (p.state === 'charge') {
+    p.chargeT += dt;
+    p.rig.emissive.value.set(0.85, 0.45, 0.08);
+    const release = !heavyHeld || p.chargeT >= 0.9;
+    if (release) {
+      const charged = p.chargeT >= 0.28;
+      beginStrike(p, 'heavy', charged, p.dashStrikeT > 0 && !charged);
+    }
+  } else if (p.state === 'attack') {
+    const prof = profileFor(p.route);
+    const pole = p.weapon === 'halberd' ? 1 : 0;
+    const startFrac = prof.finisher ? 0.28 : 0.2;
+    const endFrac = prof.finisher ? 0.7 : 0.6;
     const active = p.stateT >= p.swingDur * startFrac && p.stateT <= p.swingDur * endFrac;
     if (active) {
-      const isDash = p.dashStrikeT > 0;
-      const isFinisher = p.swing === 3;
+      const isDash = prof.dash || p.dashStrikeT > 0;
+      const isFinisher = prof.finisher !== '';
       p.attack = {
-        damage: spec.damage[idx] + (isFinisher ? stats.finisherBonusDmg : 0) + (isDash ? 1 : 0),
-        range: spec.range[idx] + (isDash ? 0.25 : 0),
-        arc: spec.arc[idx],
+        damage: prof.damage + pole + (isFinisher ? stats.finisherBonusDmg : 0) + (isDash && p.route === 'D' ? 1 : 0),
+        range: prof.range + pole * 0.48 + (isDash ? 0.2 : 0),
+        arc: prof.arc,
         ox: p.x + p.facingX * 0.36,
         oz: p.z + p.facingZ * 0.36,
         fx: p.facingX,
         fz: p.facingZ,
-        knockback: spec.knockback * stats.knockbackMult * (isFinisher ? 1.35 : 1),
+        knockback: spec.knockback * stats.knockbackMult * prof.knock,
         isFinisher,
         isSpin: false,
         isDashStrike: isDash,
+        kind: p.route === 'H' || p.route === 'HH' || p.route === 'LLH' || p.route === 'DH' || p.route === 'C' ? 'heavy' : 'light',
+        charged: p.route === 'C',
+        launch: prof.launch,
+        stagger: prof.stagger + (pole && isFinisher ? 1 : 0),
+        finisher: prof.finisher,
       };
-      const lungeSpeed = spec.lunge * (isDash ? 1.45 : 1);
+      const lungeSpeed = spec.lunge * (isDash ? 1.45 : p.route === 'H' || p.route === 'C' ? 0.7 : 1);
       const step = moveCircle(p.x, p.z, p.r, p.facingX * lungeSpeed * dt, p.facingZ * lungeSpeed * dt, solids);
       p.x = step.x;
       p.z = step.z;
     }
     if (p.stateT >= p.swingDur) {
-      if (p.comboQueued && p.swing < 3) {
-        beginSwing(p, (p.swing + 1) as 2 | 3);
+      const follow = p.queued ?? (buffers.heavy > 0 ? 'heavy' : buffers.attack > 0 ? 'light' : null);
+      if (follow && canFollow(p.route, follow)) {
+        buffers.attack = 0;
+        buffers.heavy = 0;
+        beginStrike(p, follow, false, false);
       } else {
+        p.queued = null;
         p.state = 'idle';
+        p.stateT = 0;
       }
     }
   } else if (p.state === 'spin') {
@@ -326,6 +435,11 @@ export function updatePlayer(
         isFinisher: true,
         isSpin: true,
         isDashStrike: false,
+        kind: 'spin',
+        charged: false,
+        launch: false,
+        stagger: 2,
+        finisher: '',
       };
     }
     if (p.stateT >= TUNE.spinTime) p.state = 'idle';
@@ -343,6 +457,7 @@ export function updatePlayer(
     p.z = step.z;
     if (p.stateT >= TUNE.hurtTime) p.state = 'idle';
   } else {
+    if (p.stateT > 0.45) p.route = '';
     const len = Math.hypot(wishX, wishZ) || 1;
     const scale = Math.hypot(wishX, wishZ) > 1 ? 1 / len : 1;
     const hasteMult = p.hasteT > 0 ? 1.28 : 1;
@@ -365,7 +480,9 @@ export function updatePlayer(
   p.rig.walking.value = p.state === 'idle' && Math.hypot(wishX, wishZ) > 0.15 ? 1 : 0;
 
   // Subtle cyan/gold aura when Haste or Guaranteed Crit is active
-  if (p.guaranteedCrit) {
+  if (p.state === 'charge') {
+    p.rig.emissive.value.set(0.9, 0.42, 0.05);
+  } else if (p.guaranteedCrit) {
     p.rig.emissive.value.set(0.55, 0.42, 0.08);
   } else if (p.hasteT > 0) {
     p.rig.emissive.value.set(0.12, 0.45, 0.65);
@@ -374,6 +491,7 @@ export function updatePlayer(
   }
 
   buffers.attack = Math.max(0, buffers.attack - dt);
+  buffers.heavy = Math.max(0, buffers.heavy - dt);
   buffers.dodge = Math.max(0, buffers.dodge - dt);
   buffers.spin = Math.max(0, buffers.spin - dt);
   buffers.javelin = Math.max(0, buffers.javelin - dt);
@@ -414,6 +532,9 @@ export function hurtPlayer(
   p.vz = dirZ * knock;
   p.rig.flash.value = 1;
   p.attack = null;
+  p.route = '';
+  p.queued = null;
+  p.chargeT = 0;
   if (p.hp <= 0) {
     p.alive = false;
     p.state = 'dead';

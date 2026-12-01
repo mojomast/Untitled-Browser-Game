@@ -3,10 +3,11 @@
  * Placeholder defaults, not locked in SPEC.md.
  */
 
-const BIND_KEY = 'pixel_knight_neon_binds_v1';
+const BIND_KEY = 'pixel_knight_neon_binds_v2';
 
 export type Action =
   | 'attack'
+  | 'heavy'
   | 'dodge'
   | 'spin'
   | 'javelin'
@@ -23,11 +24,12 @@ export type Binds = {
 };
 
 export const ACTIONS: readonly Action[] = [
-  'attack', 'dodge', 'spin', 'javelin', 'swap', 'riposte', 'grapple', 'map', 'pause', 'confirm',
+  'attack', 'heavy', 'dodge', 'spin', 'javelin', 'swap', 'riposte', 'grapple', 'map', 'pause', 'confirm',
 ];
 
 export const ACTION_LABEL: Record<Action, string> = {
-  attack: 'Attack',
+  attack: 'Light attack',
+  heavy: 'Heavy attack',
   dodge: 'Dodge',
   spin: 'Spin',
   javelin: 'Javelin',
@@ -43,8 +45,9 @@ export function defaultBinds(): Binds {
   return {
     keys: {
       attack: 'KeyJ',
+      heavy: 'KeyK',
       dodge: 'Space',
-      spin: 'KeyK',
+      spin: 'KeyC',
       javelin: 'KeyE',
       swap: 'Tab',
       riposte: 'KeyQ',
@@ -54,16 +57,18 @@ export function defaultBinds(): Binds {
       confirm: 'Enter',
     },
     pads: {
-      attack: 2, // X
-      dodge: 0, // A
+      // Shoulders carry the verbs you hit every second. Face buttons are the rest.
+      attack: 7, // RT light
+      heavy: 5, // RB heavy, hold to charge
+      dodge: 4, // LB
+      riposte: 6, // LT
       spin: 1, // B
       javelin: 3, // Y
-      swap: 4, // LB
-      riposte: 5, // RB
-      grapple: 10, // L3
+      grapple: 2, // X
+      confirm: 0, // A
+      swap: 10, // L3
       map: 8, // View
       pause: 9, // Menu
-      confirm: 0, // A
     },
   };
 }

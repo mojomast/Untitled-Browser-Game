@@ -506,7 +506,7 @@
 
       <div id="coach" hidden><span id="coach-text"></span></div>
       <div id="objective">Preparing the dungeon…</div>
-      <p id="help">WASD move · Mouse aim · Click / J attack · Right click spin · Space dodge · E javelin · Q riposte · Tab weapon · Esc pause</p>
+      <p id="help">WASD move · Mouse aim · Click / J light · Right click / K heavy · Space dodge · Q riposte · C spin · E javelin · Esc pause</p>
 
       <div id="room-toast" hidden>
         <div id="room-toast-title"></div>
@@ -611,10 +611,10 @@
             <h3>Controls</h3>
             <ul>
               <li>Move: WASD, arrows, left stick, or the on-screen stick. Aim: mouse or right stick.</li>
-              <li>Attack: click or J (X / RT). Spin: right click or K (B / LT). Javelin: E (Y). Swap: Tab (LB).</li>
-              <li>Dodge: Space (A). Riposte: Q (RB) when the meter is full. Grapple: F (L3). Map: M (View).</li>
-              <li>Pause: Esc or Start. Menus: stick or d-pad, A or Enter confirms. Prompts follow the last device you used.</li>
-              <li>Rebind any action in Settings. Escape always pauses and never gets swallowed.</li>
+              <li>Light: click or J, or RT. Heavy: right click or K, or RB. Hold the heavy to charge a launcher. Spin: C or B. Javelin: E or Y.</li>
+              <li>Dodge: Space or LB. It cancels a swing. Riposte: Q or LT when the meter is full. It also cancels, and it fills poise. Grapple: F or X. Swap: Tab or L3. Map: M or View. Confirm: Enter or A.</li>
+              <li>Pause: Esc or Menu. Menus: stick or d-pad, A or Enter confirms. Prompts follow the last device you used.</li>
+              <li>Rebind any action in Settings. Escape always pauses and never gets swallowed. Shoulders are the verbs you use every second. Face buttons are the rest.</li>
             </ul>
             <h3>How to read an attack</h3>
             <div class="legend">
@@ -622,7 +622,9 @@
               <span><i class="swatch-disc"></i>Disc — stand outside it. Boss slams are safe in the center.</span>
               <span><i class="swatch-hc"></i>High contrast swaps those marks to cyan.</span>
             </div>
-            <p>A Crypt Shade blinks behind you. A Lantern Moth leaves its disc on the ground. A Bulwark only takes hits from behind, or from a spin, javelin, or riposte. A Lancer's thrust is a long lane — sidestep, then hit the recovery. A Chanter's ring must be interrupted or it silences your riposte. The Chain Seneschal yanks; riposte the yank.</p>
+            <h3>Strings and poise</h3>
+            <p>Three routes finish: light-light-light (Crescent), light-light-heavy (Launch), and heavy then light (Crush). A second heavy is a Slam. A dash into a light is a Dash, and a dash into a heavy is a Dive. The combo counter and the score multiplier climb together, and oaths still scale that score. Every foe has a poise meter. Lights chip it. Heavies, charged swings, and a riposte fill it. BREAK is the punish window: they flash, the pad rumbles, and hits hurt more. A launch pops them up. The landing bounces.</p>
+            <p>A Crypt Shade blinks behind you; a dash hit catches it. A Lantern Moth leaves its disc on the ground and hates the javelin. A Bulwark blocks lights from the front. A heavy, spin, javelin, or riposte gets through. A Lancer's thrust is a long lane. Sidestep, then a heavy during the recovery. A Chanter's ring must be interrupted or it silences your riposte. The Chain Seneschal yanks; riposte the yank. Golems and bosses take a charged heavy before their poise breaks.</p>
             <h3>Hints</h3>
             <p>Short prompts appear during a run and go away once you do the action. You can see them again.</p>
             <button id="reset-coach" class="secondary pad-target" type="button">Show hints again</button>
@@ -669,7 +671,8 @@
         <div id="touch-pad">
           <button type="button" data-act="riposte">Q</button>
           <button type="button" data-act="javelin">E</button>
-          <button type="button" data-act="attack" class="primary-touch">ATK</button>
+          <button type="button" data-act="attack" class="primary-touch">LIGHT</button>
+          <button type="button" data-act="heavy">HVY</button>
           <button type="button" data-act="spin">SPIN</button>
           <button type="button" data-act="dodge">DODGE</button>
         </div>

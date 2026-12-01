@@ -7,6 +7,7 @@ export type CaptureEvent = { kind: 'key'; code: string } | { kind: 'pad'; index:
 
 export type Buttons = {
   attack: boolean;
+  heavy: boolean;
   dodge: boolean;
   spin: boolean;
   javelin: boolean;
@@ -35,7 +36,7 @@ export type Buttons = {
   pick4: boolean;
 };
 
-export type TouchAction = 'attack' | 'dodge' | 'spin' | 'javelin' | 'riposte' | 'pause';
+export type TouchAction = 'attack' | 'heavy' | 'dodge' | 'spin' | 'javelin' | 'riposte' | 'pause';
 
 export class Input {
   private held = new Set<string>();
@@ -57,6 +58,7 @@ export class Input {
   aimFresh = 0;
   leftEdge = false;
   rightEdge = false;
+  rightHeld = false;
   midEdge = false;
   gamepadConnected = false;
   gpAimX = 0;
@@ -65,6 +67,7 @@ export class Input {
 
   private virt = {
     attack: false,
+    heavy: false,
     dodge: false,
     spin: false,
     javelin: false,
@@ -100,9 +103,18 @@ export class Input {
   promptLine(): string {
     const g = (action: Action) => actionGlyph(action, this.device, this.mappingStandard, this.binds);
     if (this.device === 'pad') {
-      return `Stick move · Right stick aim · ${g('attack')} attack · ${g('spin')} spin · ${g('dodge')} dodge · ${g('javelin')} javelin · ${g('riposte')} riposte · ${g('grapple')} grapple · ${g('map')} map · ${g('pause')} pause`;
+      return `Stick move · Right stick aim · ${g('attack')} light · ${g('heavy')} heavy (hold) · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · ${g('pause')} pause`;
     }
-    return `WASD move · Mouse aim · ${g('attack')} attack · Right click / ${g('spin')} spin · ${g('dodge')} dodge · ${g('javelin')} javelin · ${g('riposte')} riposte · ${g('grapple')} grapple · ${g('map')} map · Esc pause`;
+    return `WASD move · Mouse aim · Click / ${g('attack')} light · Right click / ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · Esc pause`;
+  }
+
+  /** True while the bound key or pad button is held. Used for the charged heavy. */
+  actionDown(action: Action): boolean {
+    if (this.held.has(this.binds.keys[action])) return true;
+    if (action === 'heavy' && (this.rightHeld || this.rightEdge)) return true;
+    const pad = this.activePad();
+    const idx = this.binds.pads[action];
+    return Boolean(pad?.buttons[idx]?.pressed);
   }
 
   rumble(strong: number, weak: number, ms: number, enabled: boolean): void {
@@ -111,6 +123,7 @@ export class Input {
 
   pulse(action: TouchAction): void {
     if (action === 'attack') this.virt.attack = true;
+    else if (action === 'heavy') this.virt.heavy = true;
     else if (action === 'dodge') this.virt.dodge = true;
     else if (action === 'spin') this.virt.spin = true;
     else if (action === 'javelin') this.virt.javelin = true;
@@ -155,7 +168,13 @@ export class Input {
         e.preventDefault();
         this.midEdge = true;
       }
-      if (e.button === 2) this.rightEdge = true;
+      if (e.button === 2) {
+        this.rightEdge = true;
+        this.rightHeld = true;
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) this.rightHeld = false;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('gamepadconnected', () => {
@@ -302,8 +321,9 @@ export class Input {
     const boundKey = (action: Action) => key(this.binds.keys[action]);
     const boundPad = (action: Action) => gpEdge(this.binds.pads[action]);
 
-    const attack = this.leftEdge || boundKey('attack') || gpEdge(7) || boundPad('attack') || this.virt.attack;
-    const spin = this.rightEdge || boundKey('spin') || gpEdge(6) || boundPad('spin') || this.virt.spin;
+    const attack = this.leftEdge || boundKey('attack') || boundPad('attack') || this.virt.attack;
+    const heavy = this.rightEdge || boundKey('heavy') || boundPad('heavy') || this.virt.heavy;
+    const spin = boundKey('spin') || boundPad('spin') || this.virt.spin;
     const dodge = boundKey('dodge') || key('ShiftLeft') || key('ShiftRight') || boundPad('dodge') || this.virt.dodge;
     const javelin = this.midEdge || boundKey('javelin') || key('KeyL') || boundPad('javelin') || this.virt.javelin;
     const swapWeapon = boundKey('swap') || key('KeyC') || boundPad('swap');
@@ -319,6 +339,7 @@ export class Input {
     const start = this.pressed.size > 0 || this.leftEdge || this.rightEdge || gpAnyStart;
     return {
       attack,
+      heavy,
       dodge,
       spin,
       javelin,
@@ -349,7 +370,7 @@ export class Input {
 
   private blank(): Buttons {
     return {
-      attack: false, dodge: false, spin: false, javelin: false, swapWeapon: false, interact: false,
+      attack: false, heavy: false, dodge: false, spin: false, javelin: false, swapWeapon: false, interact: false,
       restart: false, grade: false, quality: false, shake: false, mute: false, start: false,
       pick1: false, pick2: false, pick3: false, pick4: false,
       menuLeft: false, menuRight: false, menuUp: false, menuDown: false, menuConfirm: false,
@@ -363,6 +384,7 @@ export class Input {
     this.rightEdge = false;
     this.midEdge = false;
     this.virt.attack = false;
+    this.virt.heavy = false;
     this.virt.dodge = false;
     this.virt.spin = false;
     this.virt.javelin = false;

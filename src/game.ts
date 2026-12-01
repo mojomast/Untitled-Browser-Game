@@ -315,7 +315,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   let modalSelected = 0;
 
   const focus = { x: 0, z: 6 };
-  const buffers: Buffers = { attack: 0, dodge: 0, spin: 0, javelin: 0 };
+  const buffers: Buffers = { attack: 0, heavy: 0, dodge: 0, spin: 0, javelin: 0 };
 
   const projectToScreen = (x: number, y: number, z: number): { x: number; y: number; visible: boolean } => {
     projVec.set(x, y, z).project(camera);
@@ -787,6 +787,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     move: input.device === 'pad' ? 'the left stick' : 'WASD or arrows',
     dodge: actionGlyph('dodge', input.device, input.mappingStandard, binds),
     attack: actionGlyph('attack', input.device, input.mappingStandard, binds),
+    heavy: actionGlyph('heavy', input.device, input.mappingStandard, binds),
     spin: actionGlyph('spin', input.device, input.mappingStandard, binds),
     javelin: actionGlyph('javelin', input.device, input.mappingStandard, binds),
     swap: actionGlyph('swap', input.device, input.mappingStandard, binds),
@@ -839,6 +840,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     slowmoT = 0;
     trauma = 0;
     buffers.attack = 0;
+    buffers.heavy = 0;
     buffers.dodge = 0;
     buffers.spin = 0;
     buffers.javelin = 0;
@@ -983,6 +985,11 @@ export async function createGame(hud: Hud): Promise<Game> {
       source: 'melee' | 'spin' | 'javelin' | 'deflect' | 'ember' | 'shatter' | 'lightning' | 'lava';
       isDashStrike?: boolean;
       pierce?: boolean;
+      heavy?: boolean;
+      charged?: boolean;
+      launch?: boolean;
+      stagger?: number;
+      finisher?: string;
     },
   ) => {
     if (!enemy.alive || !room) return;
@@ -1018,7 +1025,11 @@ export async function createGame(hud: Hud): Promise<Game> {
       || Math.random() < buildStats.baseCritChance;
 
     let dmg = baseDamage;
-    if (enemy.kind === 'lancer' && enemy.state === 'recover') dmg += 2;
+    if (enemy.kind === 'lancer' && (enemy.state === 'recover' || optsHit.heavy)) dmg += 2;
+    if (optsHit.isDashStrike && (enemy.kind === 'shade' || enemy.kind === 'moth')) dmg += 1;
+    if (enemy.kind === 'moth' && optsHit.source === 'javelin') dmg += 1;
+    if (optsHit.charged && (enemy.kind === 'golem' || enemy.kind === 'boss' || enemy.kind === 'seneschal')) dmg += 1;
+    if (enemy.broken) dmg = Math.max(dmg + 1, Math.round(dmg * 1.5));
     if (optsHit.source !== 'lava') dmg = Math.max(1, Math.round(dmg * oathById(oathId).damageMult));
     if (critRoll && optsHit.source !== 'lava' && optsHit.source !== 'shatter') {
       const mult = statused && buildStats.statusCritMult > 1 ? buildStats.statusCritMult : 1.5;
@@ -1026,8 +1037,9 @@ export async function createGame(hud: Hud): Promise<Game> {
       player.guaranteedCrit = false;
     }
 
-    const pierce = Boolean(optsHit.pierce) || optsHit.source === 'spin' || optsHit.source === 'javelin' || optsHit.source === 'deflect';
-    const res = strikeEnemy(enemy, dmg, dirX, dirZ, optsHit.knockMult ?? 1, pierce);
+    const pierce = Boolean(optsHit.pierce) || Boolean(optsHit.heavy) || Boolean(optsHit.charged)
+      || optsHit.source === 'spin' || optsHit.source === 'javelin' || optsHit.source === 'deflect';
+    const res = strikeEnemy(enemy, dmg, dirX, dirZ, optsHit.knockMult ?? 1, pierce, optsHit.stagger ?? (optsHit.heavy ? 3 : 1));
     if (res === 'no') return;
 
     // Ricochet Rune: melee hits cool down Runic Javelin 45% faster!
@@ -1048,20 +1060,33 @@ export async function createGame(hud: Hud): Promise<Game> {
       critRoll ? 0xffe066 : optsHit.source === 'javelin' ? 0x6be5ff : 0xff9e44,
       critRoll ? 5.6 : 4.0,
     );
-    floatAt(enemy.x, 1.5, enemy.z, critRoll ? `${dmg}!` : `${dmg}`, critRoll ? 'crit' : 'dmg');
+    floatAt(
+      enemy.x,
+      1.5,
+      enemy.z,
+      optsHit.finisher ? `${optsHit.finisher} ${dmg}` : critRoll ? `${dmg}!` : `${dmg}`,
+      optsHit.finisher ? 'synergy' : critRoll ? 'crit' : 'dmg',
+    );
+    if (optsHit.launch) enemy.airT = Math.max(enemy.airT, 0.75);
 
-    if (critRoll) {
+    if (enemy.cue === 'break') {
+      hitstop = Math.max(hitstop, opts.reducedMotion ? 0 : 0.09);
+      addShake(TUNE.shakeHeavy);
+    } else if (critRoll) {
       audio.crit();
       hitstop = Math.max(hitstop, TUNE.hitstopCrit);
       slowmoT = Math.max(slowmoT, 0.14);
       addShake(TUNE.shakeCrit);
+      input.rumble(0.55, 0.3, 90, opts.rumble && !opts.reducedMotion);
     } else {
       audio.hit();
-      hitstop = Math.max(hitstop, dmg >= 2 ? TUNE.hitstopHeavy : TUNE.hitstopLight);
-      addShake(dmg >= 2 ? TUNE.shakeHeavy : TUNE.shakeHit);
+      const heavyStop = Boolean(optsHit.heavy) || Boolean(optsHit.charged);
+      hitstop = Math.max(hitstop, heavyStop ? TUNE.hitstopHeavy : dmg >= 2 ? TUNE.hitstopHeavy : TUNE.hitstopLight);
+      addShake(heavyStop ? TUNE.shakeHeavy : TUNE.shakeHit);
+      input.rumble(heavyStop ? 0.45 : 0.18, heavyStop ? 0.25 : 0.12, heavyStop ? 90 : 45, opts.rumble && !opts.reducedMotion);
     }
 
-    addComboHit(optsHit.source === 'deflect' ? 140 : critRoll ? 90 : 50);
+    addComboHit(optsHit.finisher ? 170 : optsHit.source === 'deflect' ? 140 : critRoll ? 90 : 50);
     if (optsHit.source !== 'lava') gainFocus(optsHit.source === 'deflect' ? 14 : 8);
 
     // Storm Coil: every 3rd melee hit or Dash-Strike chains lightning to 2 nearby foes!
@@ -1208,7 +1233,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     const wish = input.wish();
     if (control && Math.hypot(wish.x, wish.z) > 0.35) noteCoach('move');
     silenceT = Math.max(0, silenceT - dt);
-    updatePlayer(player, dt, wish.x, wish.z, aim, buffers, solids, control, buildStats, verbs.has('phase'));
+    updatePlayer(player, dt, wish.x, wish.z, aim, buffers, solids, control, buildStats, verbs.has('phase'), input.actionDown('heavy'));
     if (player.state !== 'dodge') phaseHits.clear();
     else if (verbs.has('phase')) {
       for (const enemy of room.enemies) {
@@ -1218,7 +1243,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         const dx = enemy.x - player.x;
         const dz = enemy.z - player.z;
         const dist = Math.hypot(dx, dz) || 1;
-        damageEnemy(enemy, 2, dx / dist, dz / dist, { source: 'melee', isDashStrike: true, pierce: true });
+        damageEnemy(enemy, 2, dx / dist, dz / dist, { source: 'melee', isDashStrike: true, pierce: true, stagger: 2 });
         gainFocus(8);
         particles.emitBurst(enemy.x, 0.8, enemy.z, 10, 'spark', 0x7cefff, 3.4);
       }
@@ -1321,6 +1346,11 @@ export async function createGame(hud: Hud): Promise<Game> {
           knockMult: player.attack.knockback,
           source: player.attack.isSpin ? 'spin' : 'melee',
           isDashStrike: player.attack.isDashStrike,
+          heavy: player.attack.kind === 'heavy',
+          charged: player.attack.charged,
+          launch: player.attack.launch,
+          stagger: player.attack.stagger,
+          finisher: player.attack.finisher || undefined,
         });
       }
 
@@ -1497,6 +1527,15 @@ export async function createGame(hud: Hud): Promise<Game> {
           applyPlayerHurt(1, dist > 0.001 ? dx / dist : 0, dist > 0.001 ? dz / dist : 1, 4);
           floatAt(player.x, 1.7, player.z, 'SILENCED', 'hurt');
         }
+      } else if (enemy.cue === 'break') {
+        audio.shatter();
+        input.rumble(0.85, 0.55, 170, opts.rumble && !opts.reducedMotion);
+        floatAt(enemy.x, 1.9, enemy.z, 'BREAK', 'crit');
+        particles.emitBurst(enemy.x, 1.1, enemy.z, 22, 'spark', 0xffe08a, 5.2);
+      } else if (enemy.cue === 'land') {
+        damageEnemy(enemy, 1, 0, 1, { knockMult: 0.25, source: 'shatter', stagger: 1 });
+        floatAt(enemy.x, 1.2, enemy.z, 'BOUNCE', 'dmg');
+        hitstop = Math.max(hitstop, opts.reducedMotion ? 0 : TUNE.hitstopLight);
       } else if (enemy.cue === 'yank') {
         if (player.alive && dist < 6.2 && dist > 0.4) {
           player.vx = -dx / dist * 9;
@@ -1668,7 +1707,21 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (input.gpAimFresh > 0) {
       return { x: player.x + input.gpAimX * 4, z: player.z + input.gpAimZ * 4 };
     }
-    if (input.aimFresh <= 0) return null;
+    if (input.aimFresh <= 0) {
+      // Soft target: no lock button. The swing faces the nearest foe when the mouse and right stick are idle.
+      if (!room) return null;
+      let best: Enemy | null = null;
+      let bestD = 5.2;
+      for (const enemy of room.enemies) {
+        if (!enemy.alive) continue;
+        const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
+        if (d < bestD) {
+          best = enemy;
+          bestD = d;
+        }
+      }
+      return best ? { x: best.x, z: best.z } : null;
+    }
     const size = input.canvasSize();
     ndc.set((input.mx / size.w) * 2 - 1, -(input.my / size.h) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
@@ -1770,6 +1823,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         }
         const yaw = Math.atan2(enemy.facingX, enemy.facingZ);
         placeRig(enemy.rig, enemy.x, enemy.z, yaw, true, enemy.state === 'tele');
+        enemy.rig.mesh.position.y = enemy.airT > 0 ? Math.sin(Math.min(1, 1 - enemy.airT / 0.75) * Math.PI) * 1.25 : 0;
         if (!enemy.alive) {
           enemy.rig.scaleY.value = Math.max(0.2, 1 - enemy.stateT * 1.5);
           enemy.rig.mesh.visible = enemy.stateT < 0.85;
@@ -1814,7 +1868,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       // HUD telemetry
       hud.hp(player.hp, player.maxHp, player.shield);
       hud.boss(activeBoss?.name ?? '', activeBoss?.hp ?? 0, activeBoss?.maxHp ?? 1, started && activeBoss !== null);
-      hud.combo(score, combo, comboMult(), comboTimer / TUNE.comboDecay, runShards);
+      hud.combo(score, combo, comboMult(), comboTimer / TUNE.comboDecay, runShards, player.route);
       hud.weapon(
         player.weapon,
         1 - player.javelinCd / Math.max(0.01, player.javelinMaxCd),
@@ -1952,6 +2006,10 @@ export async function createGame(hud: Hud): Promise<Game> {
         buffers.attack = TUNE.buffer;
         noteCoach('strike');
       }
+      if (edges.heavy) {
+        buffers.heavy = TUNE.buffer;
+        noteCoach('strike');
+      }
       if (edges.dodge) {
         buffers.dodge = TUNE.buffer;
         noteCoach('dodge');
@@ -2035,6 +2093,12 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const castRiposte = () => {
     if (!room || !player.alive || runOver || riposteGauge < FOCUS_MAX) return;
+    if (player.state === 'attack' || player.state === 'charge' || player.state === 'spin') {
+      player.state = 'idle';
+      player.stateT = 0;
+      player.attack = null;
+      player.queued = null;
+    }
     riposteGauge = 0;
     riposteCasts += 1;
     noteCoach('riposte');
@@ -2049,7 +2113,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       const dz = enemy.z - player.z;
       const dist = Math.hypot(dx, dz) || 1;
       const hooked = player.hookT > 0;
-      const res = strikeEnemy(enemy, 3 + bonus + (hooked ? 2 : 0), dx / dist, dz / dist, 1.4, true);
+      const res = strikeEnemy(enemy, 3 + bonus + (hooked ? 2 : 0), dx / dist, dz / dist, 1.4, true, 4);
       if (res === 'no') continue;
       floatAt(enemy.x, 1.6, enemy.z, hooked ? 'HOOK RIPOSTE' : `${3 + bonus}`, 'synergy');
       addComboHit(80);
@@ -2238,9 +2302,15 @@ export async function createGame(hud: Hud): Promise<Game> {
           weapon: player.weapon,
           state: player.state,
           alive: player.alive,
+          route: player.route,
+          charge: player.chargeT,
         },
         enemies: (room?.enemies ?? []).map((e) => ({
           kind: e.kind,
+          poise: e.poise,
+          poiseMax: e.poiseMax,
+          broken: e.broken,
+          air: e.airT,
           isElite: e.isElite,
           x: e.x,
           z: e.z,

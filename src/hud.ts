@@ -94,7 +94,7 @@ export type Hud = {
   hp: (current: number, max: number, shield: number) => void;
   boss: (name: string, current: number, max: number, show: boolean) => void;
   room: (index: number, total: number, title: string, seed: string, isDaily: boolean) => void;
-  combo: (score: number, combo: number, mult: number, timerFrac: number, shards: number) => void;
+  combo: (score: number, combo: number, mult: number, timerFrac: number, shards: number, route?: string) => void;
   weapon: (weapon: WeaponId, javelinFrac: number, spinFrac: number) => void;
   focus: (frac: number, ready: boolean) => void;
   tags: (labels: { text: string; risk?: boolean }[]) => void;
@@ -552,12 +552,20 @@ export function bindHud(cb: HudCallbacks): Hud {
       seedBadge.textContent = isDaily ? `DAILY ${seed}` : seed;
     },
 
-    combo: (score, combo, mult, timerFrac, shards) => {
+    combo: (score, combo, mult, timerFrac, shards, route = '') => {
       scoreEl.textContent = Math.floor(score).toLocaleString();
       shardEl.textContent = `${shards} ◆`;
-      comboWrap.hidden = combo < 2;
-      if (combo >= 2) {
-        comboVal.textContent = `${combo} HIT · x${mult.toFixed(1)}`;
+      comboWrap.hidden = combo < 1;
+      if (combo >= 1) {
+        const name = route === 'LLL' ? 'CRESCENT'
+          : route === 'LLH' ? 'LAUNCH'
+            : route === 'HL' ? 'CRUSH'
+              : route === 'HH' ? 'SLAM'
+                : route === 'C' ? 'CHARGE'
+                  : route === 'DH' ? 'DIVE'
+                    : route === 'D' ? 'DASH'
+                      : route;
+        comboVal.textContent = name ? `${combo} HIT · ${name} · x${mult.toFixed(1)}` : `${combo} HIT · x${mult.toFixed(1)}`;
         comboFill.style.width = `${Math.max(0, Math.min(100, timerFrac * 100))}%`;
       }
     },

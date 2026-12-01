@@ -129,6 +129,7 @@ Tick a question once it's answered and the answer is written into its section.
 - [ ] How long is a play session, and how long is the whole game?
 - [ ] What's the target date for a playable prototype?
 - [ ] [Grok] Pilot E2 only: are run Oaths (Glass / Swarm / Greed), the Riposte meter, the Moonwell pact, and the challenge modifiers worth keeping if the HD-2D roguelite is adopted? Placeholder tuning, not locked.
+- [ ] [Grok] Pilot E2 only: is the shoulder layout the one to keep (RT light, RB heavy, LB dodge, LT riposte, face buttons for the rest)? It is a placeholder so lights and heavies are not on the same thumb. Rebinding still works.
 - [ ] [Grok] Pilot E2 only: should a run be the fixed 11-room region (Phase Step, Rook Climb, Grappling Hook, seen/visited map, shrine revives, health and stamina shards)? The seed still only rolls foes, relics, and the Moonwell, so a random gate cannot softlock. Two starting revives and the ×0.9 revive score are placeholders. Drop the region if the linear five-room chain is the one to playtest.
 
 **Parking lot** (wild ideas, not committed; nothing gets deleted from here, only promoted)
@@ -141,6 +142,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-12-01 | Grok, for Kyle | Pilot E2 combat pass on `pilot/pixel-knight-neon`: light and heavy (hold to charge), string finishers, a poise break, launches, and a shoulder-first gamepad layout. Research appended to docs/pilots/RESEARCH-grok-pass.md. No spec decisions locked. |
 | 2026-12-01 | Grok, for Kyle | Pilot E2 region pass on `pilot/pixel-knight-neon`: fixed 11-room ability map, shrine checkpoints, shards, Bulwark / Lancer / Chanter / Chain Seneschal, standard-gamepad menus with rebinding, dead zone, and rumble. Research appended to docs/pilots/RESEARCH-grok-pass.md. No spec decisions locked. |
 | 2026-12-01 | Grok, for Kyle | Pilot E2 follow-up on `pilot/pixel-knight-neon`: research note, Crypt Shade and Lantern Moth, Moonwell pact, Ash Warden for the Glass Vow, Swarm waves, Riposte meter, challenge modifiers, pause/settings/touch HUD. No spec decisions locked. |
 | 2026-11-30 | Gemini Neon, for Kyle | Pilot E2 proposal: Pixel Knight HD-2D roguelite pass (docs/pilots/pixel-knight-neon.md) on branch `pilot/pixel-knight-neon` (normal-mapped lit billboards, TSL water/lava/god-rays, DoF/Bloom/3D LUT/GTAO, GPU compute particles w/ WebGL2 fallback, seeded 5-room runs, 12 synergy relics, 2 weapon stances, persistent meta-progression); no spec decisions locked. |

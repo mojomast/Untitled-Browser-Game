@@ -117,3 +117,7 @@ Builds on the systems above. Findings: [RESEARCH-grok-pass.md](RESEARCH-grok-pas
 ## 7. Region and controller (2026-12-01, still a proposal)
 
 The title screen still shows the courtyard. A started run walks a fixed 11-room graph: Phase Step, Rook Climb, and Grappling Hook gate the critical path, the Chain Seneschal opens a shortcut from the far side, and health/stamina shards persist in the Sanctuary meta. Oaths, modifiers, relics, and the Moonwell still roll from the seed. The map is a seen/visited chart. Shrines are checkpoints with two revives. A standard gamepad can run the title, pause, settings, modals, map, and recap. Bindings are remappable. Prompts follow the last device. Dead zone and rumble are settings. Research is appended in [RESEARCH-grok-pass.md](RESEARCH-grok-pass.md). None of this is locked.
+
+## 8. Light, heavy, and poise (2026-12-01, still a proposal)
+
+Lights and heavies are separate buttons. A light string, a light-light-heavy launch, a heavy-light crush, a second heavy slam, a dash attack, and a held charge are the routes. Each foe has a poise meter. Heavies and a riposte fill it. BREAK is a short punish, and a launch pops them up. The default pad puts light on RT, heavy on RB, dodge on LB, and riposte on LT so the rhythm is not all on one thumb. Rebinding still works. Research is in the same notes file. None of this is locked.

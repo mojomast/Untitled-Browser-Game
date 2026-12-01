@@ -58,3 +58,26 @@ The existing Neon split is the one this pass keeps: GPU compute ambient motes on
 - **No new full-screen pass.** Area mood is fog distance, a fill light, a tinted mist card, and two distant planes that slide a fraction of the camera x. That is the parallax a pixel scene can afford on the WebGL2 fallback. ([WebGPURenderer manual](https://threejs.org/manual/pages/webgpurenderer.html))
 - **Height fog exists as a TSL example and was left out.** A custom fog node would recompile every lit material. A transparent mist plane recolors per area and costs one extra draw. ([webgpu_custom_fog](https://threejs.org/examples/webgpu_custom_fog.html))
 - **Materials stay on `MeshStandardNodeMaterial`.** Torches, curtains, and the mist all use it, so the same graph runs on WebGPU and on the GLSL 3 fallback. Gameplay is still decided on the CPU.
+
+## Round 3 — light, heavy, and poise (2026-12-01)
+
+### Strings, buffers, and cancels
+
+- **One buffered action, and a newer press replaces it.** A combo that forgets an early press feels late. A combo that stores four presses commits the player to a string they no longer want. The useful middle is a single slot of about 0.15–0.3s that a different button can overwrite, cleared when the player is hit. ([Responsive melee combat](https://hylu.dev/posts/2024/06/responsive-melee-combat/), [Buffering and canceling](https://www.revertingcastles.com/2022/09/05/buffering-and-canceling-the-core-of-combat/))
+- **The buffer itself can be cancelled.** God of War’s note on the pattern: store the command, then let a dodge or another attack replace it before the window opens. That is what keeps a committed heavy from feeling like a trap. ([Combat Canceled](https://www.gamedeveloper.com/game-platforms/combat-canceled-i-god-of-war-i-action-game-design))
+- **Routes are a sparse graph.** Not every button continues every string. A short list of finishers is readable. A gatling (the next light comes out when the window opens) is the floor. Strict one-frame links are a ceiling this slice does not need. Sane windows are about 100–160ms to cancel and a few frames of input forgiveness. ([Combo strings](https://hayao.dev/docs/codex/mechanic-combo-string))
+- **Hit-stop is a confirm, not extra stun.** A few frames of freeze tell the player the hit landed and give them time to choose the next button. It does not change the enemy’s hitstun. Finishers and breaks get a longer freeze than a light. ([How combos work](https://www.fightinggameguide.com/combo.html))
+
+### Poise, break, and the riposte
+
+- **Poise is a meter, and the break is one punish, not a free infinite.** Dead Cells breaches an attack into about 1.4 seconds of stun. Sekiro’s posture break is the same idea with a visible bar: attacks and deflects fill it, and the break is the moment you cash in. The window here is about 1.15 seconds (a little longer on a boss), then they act again. ([Dead Cells mechanics](https://deadcells.wiki.gg/wiki/Mechanics), [Sekiro’s combat](https://www.superjumpmagazine.com/the-art-and-science-of-sekiros-combat/))
+- **Heavies and parries fill the meter faster than lights.** A riposte is a committed answer to a tell. On a hit it should stagger the attacker and pay more than a light. The miss is the whiff, not a second health bar. ([Parry / riposte](https://hayao.dev/docs/codex/mechanic-parry), [Defensive mechanics](https://gamesense15.substack.com/p/defensive-mechanics))
+- **A launch is a second kind of punish.** Pop them up, then the landing is a small bounce. It rewards a finisher without replacing the break.
+
+### Where the buttons go
+
+- **The verbs you press every second sit under the index fingers.** Triggers and bumpers leave the thumbs on the sticks. Light attack is the most common verb, so it belongs on the right trigger. A heavy is less common and wants a hold, so the right bumper fits. Dodge is a reflex, so it belongs on a bumper, not on a long trigger throw and not on the same thumb that is attacking. ([Controller layouts](https://www.dualanalog.com/how-to-improve-controller-button-layouts/), [Bumpers and triggers](https://apkmesh.com/map-controller-triggers-bumpers-action-rpg/))
+- **Face buttons are the rest.** Confirm, spin, javelin, and the hook are not the rhythm of the fight. Primary actions split across both hands are easier to remember than three primaries on one thumb. ([How control schemes standardized gameplay](https://www.gamedeveloper.com/business/how-control-schemes-standardized-gameplay), [Designing game controls](https://www.gamedeveloper.com/design/designing-game-controls))
+- **No lock-on button.** The right stick and the mouse still aim. When both are idle, the swing faces the nearest foe. That is a soft target, not a camera mode.
+
+This layout is a placeholder in the settings screen. Nothing here is locked in SPEC.md. The binding key moved to `pixel_knight_neon_binds_v2` so the new defaults show up. A saved custom layout from the previous key is left alone.

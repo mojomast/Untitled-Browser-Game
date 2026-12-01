@@ -60,13 +60,28 @@ export type Enemy = {
   chillT: number;
   shockT: number;
   wallSlamCd: number;
-  cue: 'impact' | 'slashHit' | 'firebolt' | 'novaBolts' | 'burnTick' | 'wallSlam' | 'die' | 'roar' | 'mine' | 'summon' | 'block' | 'interrupt' | 'yank' | 'silence' | null;
+  cue: 'impact' | 'slashHit' | 'firebolt' | 'novaBolts' | 'burnTick' | 'wallSlam' | 'die' | 'roar' | 'mine' | 'summon' | 'block' | 'interrupt' | 'yank' | 'silence' | 'break' | 'land' | null;
+  /** Stagger meter. Heavies and ripostes fill it. A full meter opens a punish. */
+  poise: number;
+  poiseMax: number;
+  broken: boolean;
+  /** Seconds left in a launch. Landing bounces. */
+  airT: number;
   rig: SpriteRig;
   lane: TelegraphLane;
   disc: TelegraphRing;
 };
 
 let nextEnemyId = 1;
+
+function poiseFor(kind: EnemyKind, elite: boolean): number {
+  const base = kind === 'boss' ? 12
+    : kind === 'seneschal' ? 10
+      : kind === 'golem' || kind === 'bulwark' ? 7
+        : kind === 'lancer' ? 5
+          : 3;
+  return base + (elite ? 2 : 0);
+}
 
 export function createEnemy(
   kind: EnemyKind,
@@ -86,7 +101,7 @@ export function createEnemy(
     : kind === 'seneschal' ? 16
       : kind === 'golem' ? 8
         : kind === 'bulwark' ? 7
-          : kind === 'beetle' ? 4
+          : kind === 'beetle' ? 5
             : kind === 'shade' || kind === 'lancer' || kind === 'chanter' ? 4
               : 3;
   const maxHp = Math.max(2, Math.round(baseHp * (isElite ? 1.65 : 1) * hpScale));
@@ -180,6 +195,10 @@ export function createEnemy(
     chillT: 0,
     shockT: 0,
     wallSlamCd: 0,
+    poise: 0,
+    poiseMax: poiseFor(kind, isElite),
+    broken: false,
+    airT: 0,
     variant: kind === 'boss' ? variant : 'sovereign',
     mineX: x,
     mineZ: z,
@@ -571,7 +590,9 @@ export function updateEnemy(
     }
     if (e.stateT >= 0.12) beginRecover(e, e.kind === 'boss' ? 0.72 : 0.85);
   } else if (e.state === 'recover') {
+    if (e.broken) e.rig.flash.value = Math.max(e.rig.flash.value, 0.5);
     if (e.stateT >= e.recoverDur) {
+      e.broken = false;
       e.state = e.kind === 'boss' ? 'idle' : 'patrol';
       e.stateT = 0;
     }
@@ -646,6 +667,10 @@ export function updateEnemy(
 
   e.rig.walking.value = e.state === 'patrol' || e.state === 'charge' ? 1 : 0;
   e.rig.alert.value = e.state === 'tele' ? 1 : 0;
+  const wasAir = e.airT > 0;
+  e.airT = Math.max(0, e.airT - dt);
+  e.rig.mesh.position.y = e.airT > 0 ? Math.sin(Math.min(1, 1 - e.airT / 0.75) * Math.PI) * 1.25 : 0;
+  if (wasAir && e.airT === 0 && e.alive && e.cue === null) e.cue = 'land';
 }
 
 export function strikeEnemy(
@@ -655,6 +680,7 @@ export function strikeEnemy(
   dirZ: number,
   knockMult = 1,
   pierce = false,
+  stagger = 0,
 ): 'hit' | 'kill' | 'no' {
   if (!e.alive || e.invuln > 0) return 'no';
   // Bulwark faces the hit. Front swings clang off unless the hit is a spin, javelin, or riposte.
@@ -678,10 +704,23 @@ export function strikeEnemy(
   e.rig.flash.value = 1;
   e.invuln = 0.09;
   const heavyBody = e.kind === 'boss' || e.kind === 'golem' || e.kind === 'seneschal';
-  const poise = !pierce && (heavyBody || e.isElite) && (e.state === 'charge' || e.state === 'slam' || e.state === 'tele');
-  const knock = (e.kind === 'boss' ? 2.2 : e.kind === 'golem' ? 3.5 : 8.2) * knockMult;
+  const armored = !pierce && !e.broken && (heavyBody || e.isElite) && (e.state === 'charge' || e.state === 'slam' || e.state === 'tele');
+  const knock = (e.kind === 'boss' ? 2.2 : e.kind === 'golem' ? 3.5 : 8.2) * knockMult * (e.broken ? 1.35 : 1);
   e.vx = dirX * knock;
   e.vz = dirZ * knock;
+  if (stagger > 0 && !e.broken) {
+    e.poise += stagger;
+    if (e.poise >= e.poiseMax) {
+      e.poise = 0;
+      e.broken = true;
+      e.state = 'recover';
+      e.stateT = 0;
+      e.recoverDur = e.kind === 'boss' || e.kind === 'seneschal' ? 1.35 : 1.15;
+      e.lane.mesh.visible = false;
+      e.disc.mesh.visible = false;
+      e.cue = 'break';
+    }
+  }
   if (e.hp <= 0) {
     e.hp = 0;
     e.alive = false;
@@ -692,7 +731,9 @@ export function strikeEnemy(
     e.cue = 'die';
     return 'kill';
   }
-  if (!poise) {
+  if (e.broken && e.state === 'recover') {
+    // The punish window stays open. Knockback still applies.
+  } else if (!armored && e.cue !== 'interrupt') {
     e.state = 'hurt';
     e.stateT = 0;
   }
