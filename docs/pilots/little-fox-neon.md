@@ -89,7 +89,8 @@ Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Ze
 |---|---|---|
 | Move | WASD / Arrow keys | Left Stick / D-pad |
 | Aim | Mouse cursor | Right Stick (or movement facing) |
-| Attack / Dash-Strike | Left click / J | A / RB / RT |
+| Light attack / Dash-Strike | Left click / J | RT or A |
+| Heavy attack (hold to charge) | H / middle click | RB |
 | Dodge Roll (i-frames) | Space / Shift / K | B |
 | Block / Timed Parry | Right click / L | LB (Y on the Shield layout) |
 | Choose Charm | Click / 1, 2, 3 | D-pad + A |
@@ -105,7 +106,7 @@ Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Ze
 | How to play / Settings | Pause card, or the gear button | Focus and A |
 | Restart Run | R, or the pause card | Pause card |
 | Toggle Reduced Shake | V | — |
-| Touch | Stick, Attack, Dodge, Leap, Block, Burrow, Sight, Glide, Map, Pause | — |
+| Touch | Stick, Light, Heavy, Dodge, Leap, Block, Burrow, Sight, Glide, Map, Pause | — |
 
 ---
 
@@ -152,3 +153,13 @@ Still not a SPEC lock. Research is section (c) of [RESEARCH-grok-pass.md](RESEAR
 - **Creatures.** Lantern Moth (dive, dodge or parry), Soil Snapper (ground circle, step out or burrow), Gale Wisp (wind lane, sidestep or glide), Gloam Keeper (slam, hold Sight during the tell).
 - **Look.** Each new area multiplies the current mood's hemisphere, sun, and fog. Sight is a point light. Weather wrap reaches the new rooms. No new compute kernel and no extra MRT. WebGPU stays primary; WebGL2 stays the fallback.
 - **Save.** Same key `little-fox-neon-v1`. Missing fields load as locked, empty, or the new defaults, so an older save still opens.
+
+## 7. Combat pass (proposal, 2026-12-01)
+
+Still not a SPEC lock. Research is section (d) of [RESEARCH-grok-pass.md](RESEARCH-grok-pass.md). Timing, damage, poise, and the button map are placeholders.
+
+- **Two attacks.** Light is the claw (click, J, RT, or A). Heavy is the tail (H, middle click, or RB). Hold the heavy past a short threshold for a charged swing. They differ in startup, reach, damage, poise, and knockback.
+- **Routes.** Light-light-light is the wide claw finisher. Light-light-heavy (and light-heavy) is the tail sweep. Heavy-heavy is a launcher. Heavy then light is a nip that pays off if the target is already staggered. The 145 ms buffer keeps the newest press. Dodge, burrow, and pounce cancel recovery and beat a buffered swing. A whiff ends the route. The combo pill shows the score multiplier and the route. Finishers and a poise break add score on top of the existing combo, charm, and modifier multipliers.
+- **Poise.** Every creature has a bar. Heavies, a charged heavy, a block, and a parry fill it. Filling it opens the existing stun as a punish window (2× damage) with the longer hit-stop, a yellow flash, knockback, and rumble. The Keeper and the Moss Warden show the bar under their health. Others grow the yellow ground ring when they are not already telegraphing.
+- **Variety.** Foxfire Sight marks a weak point (more poise and a little more damage). A press during a glide lands a glide strike. A press during a burrow lands an uppercut. Moths hate lights. Snappers shrug off lights and fold to heavies and the uppercut. Wisps hate the glide strike and lights. The Keeper takes extra poise from heavies and from Sight. Beetles take extra poise from heavies and the dash-strike. A light mash still works. It is just the weaker string.
+- **Layout.** Garden: RT/A light, RB heavy, B dodge, LB block, X burrow, Y sight, LT glide, R3 pounce. Shield swaps only block and sight (Y block, LB sight). The right-stick aim fix (`stickAimY = right.y`) stays. Saves still store `garden` or `shield`.

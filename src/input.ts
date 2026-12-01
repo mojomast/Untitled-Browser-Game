@@ -16,8 +16,14 @@ export interface SimPad {
   id?: string;
 }
 
-const GARDEN = { attack: [0, 5, 7], dodge: [1], block: [4], burrow: [2], sight: [3], glide: [6], pounce: [11] };
-const SHIELD = { attack: [0, 5, 7], dodge: [1], block: [3], burrow: [2], sight: [4], glide: [6], pounce: [11] };
+/**
+ * Garden keeps the right thumb on the stick: RT is light, RB is heavy.
+ * A stays a light alias so face-button mash and menu confirm still attack.
+ * Shield uses the same attacks and only swaps block (Y) with sight (LB).
+ * Placeholder layout, not a SPEC lock.
+ */
+const GARDEN = { light: [7, 0], heavy: [5], dodge: [1], block: [4], burrow: [2], sight: [3], glide: [6], pounce: [11] };
+const SHIELD = { light: [7, 0], heavy: [5], dodge: [1], block: [3], burrow: [2], sight: [4], glide: [6], pounce: [11] };
 
 function radial(x: number, y: number, dead: number): { x: number; y: number } {
   const m = Math.hypot(x, y);
@@ -38,6 +44,7 @@ export class Input {
   mouseY = window.innerHeight * 0.5;
   mouseLeft = false;
   mouseRight = false;
+  mouseHeavy = false;
 
   aimMode: 'mouse' | 'stick' = 'mouse';
   stickAimX = 0;
@@ -51,6 +58,8 @@ export class Input {
 
   attackEdge = false;
   attackHeld = false;
+  heavyEdge = false;
+  heavyHeld = false;
   dodgeEdge = false;
   pounceEdge = false;
   burrowEdge = false;
@@ -77,6 +86,7 @@ export class Input {
   private virtualMoveY = 0;
   private virtualBlock = false;
   private virtualAttack = false;
+  private virtualHeavy = false;
   private virtualSight = false;
 
   constructor(target: Window = window) {
@@ -92,6 +102,7 @@ export class Input {
       this.held.clear();
       this.mouseLeft = false;
       this.mouseRight = false;
+      this.mouseHeavy = false;
       this.virtualSight = false;
     });
     target.addEventListener('mousemove', (e) => {
@@ -107,10 +118,16 @@ export class Input {
         this.mouseLeft = true;
         this.attackEdge = true;
       }
+      if (e.button === 1) {
+        e.preventDefault();
+        this.mouseHeavy = true;
+        this.heavyEdge = true;
+      }
       if (e.button === 2) this.mouseRight = true;
     });
     target.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseLeft = false;
+      if (e.button === 1) this.mouseHeavy = false;
       if (e.button === 2) this.mouseRight = false;
     });
     target.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -162,6 +179,16 @@ export class Input {
 
   releaseAttack(): void {
     this.virtualAttack = false;
+  }
+
+  pulseHeavy(): void {
+    this.device = 'touch';
+    this.heavyEdge = true;
+    this.virtualHeavy = true;
+  }
+
+  releaseHeavy(): void {
+    this.virtualHeavy = false;
   }
 
   pulseDodge(): void {
@@ -231,6 +258,7 @@ export class Input {
 
   beginFrame(realDt = 1 / 60): void {
     if (this.pressed.has('KeyJ')) this.attackEdge = true;
+    if (this.pressed.has('KeyH')) this.heavyEdge = true;
     if (this.pressed.has('Space') || this.pressed.has('ShiftLeft') || this.pressed.has('ShiftRight') || this.pressed.has('KeyK')) {
       this.dodgeEdge = true;
     }
@@ -257,6 +285,7 @@ export class Input {
 
     const scheme = this.padLayout === 'shield' ? SHIELD : GARDEN;
     let padAttackHeld = false;
+    let padHeavyHeld = false;
     let padBlockHeld = false;
     this.padMoveX = 0;
     this.padMoveY = 0;
@@ -302,14 +331,16 @@ export class Input {
 
       const btn = (idx: number) => Boolean(pad.buttons[idx]?.pressed);
       const edge = (idx: number) => btn(idx) && !this.padPrev[idx];
-      const anyEdge = scheme.attack.some(edge) || scheme.dodge.some(edge) || edge(9) || edge(8) || edge(11);
+      const anyEdge = scheme.light.some(edge) || scheme.heavy.some(edge) || scheme.dodge.some(edge) || edge(9) || edge(8) || edge(11);
       if (anyEdge || Math.hypot(left.x, left.y) > 0.2 || dpadX !== 0 || dpadY !== 0) this.device = 'pad';
 
-      padAttackHeld = scheme.attack.some(btn);
-      if (scheme.attack.some(edge)) {
+      padAttackHeld = scheme.light.some(btn);
+      padHeavyHeld = scheme.heavy.some(btn);
+      if (scheme.light.some(edge)) {
         this.attackEdge = true;
         this.confirmEdge = true;
       }
+      if (scheme.heavy.some(edge)) this.heavyEdge = true;
       if (scheme.dodge.some(edge)) {
         this.dodgeEdge = true;
         this.cancelEdge = true;
@@ -347,6 +378,7 @@ export class Input {
     }
 
     this.attackHeld = this.mouseLeft || this.isDown('KeyJ') || padAttackHeld || this.virtualAttack;
+    this.heavyHeld = this.mouseHeavy || this.isDown('KeyH') || padHeavyHeld || this.virtualHeavy;
     this.blockHeld = this.mouseRight || this.isDown('KeyL') || padBlockHeld || this.virtualBlock;
     this.blockEdge = this.blockHeld && !this.prevBlock;
     this.prevBlock = this.blockHeld;
@@ -355,6 +387,7 @@ export class Input {
 
   endFrame(): void {
     this.attackEdge = false;
+    this.heavyEdge = false;
     this.dodgeEdge = false;
     this.blockEdge = false;
     this.restartEdge = false;

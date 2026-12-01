@@ -34,6 +34,16 @@ export const TUNE = {
   lookAhead: 1.1,
   follow: 5.8,
   comboDecaySec: 4.8,
+  /** Hold RB / H this long, then release, for a charged heavy. Placeholder. */
+  chargeTime: 0.32,
+  /** Holding past this fires the charged heavy without a release. */
+  chargeAuto: 0.55,
+  /** Poise empties into a punish window. Shorter than the beetle wall-crash stun. */
+  breakTime: 1.05,
+  keeperBreak: 1.35,
+  poiseDecay: 1.15,
+  poiseParry: 3.2,
+  poiseBlock: 0.75,
   attacks: [
     { time: 0.31, active: [0.18, 0.54], range: 1.62, arc: 1.65, damage: 1 },
     { time: 0.3, active: [0.16, 0.52], range: 1.68, arc: 1.72, damage: 1 },
@@ -47,6 +57,13 @@ export const TUNE = {
     damage: 2,
     lungeSpeed: 10.5,
   },
+  /** Tail / pounce-strike family. Slower and longer than the claw string. Placeholder. */
+  heavy: { time: 0.5, active: [0.38, 0.72], range: 2.12, arc: 2.15, damage: 3 },
+  tail: { time: 0.46, active: [0.32, 0.74], range: 2.35, arc: 2.6, damage: 3 },
+  launcher: { time: 0.52, active: [0.36, 0.7], range: 2.2, arc: 1.9, damage: 3 },
+  charged: { time: 0.58, active: [0.42, 0.78], range: 2.55, arc: 2.8, damage: 4 },
+  glideStrike: { time: 0.36, active: [0.12, 0.62], range: 2.25, arc: 2.4, damage: 3 },
+  uppercut: { time: 0.34, active: [0.14, 0.58], range: 1.85, arc: 1.5, damage: 2 },
   /**
    * Foxfire Pounce — placeholder leap tuned so a southward jump clears the
    * Lantern Fen blackwater (about 2.4 units deep) and still stops on walls.
@@ -66,7 +83,8 @@ export const TUNE = {
   glide: { speed: 16, time: 0.62, cooldown: 1.1, iframes: 0.2 },
   sightSlow: 0.84,
   moth: { hp: 2, radius: 0.4, aggro: 7.2, telegraph: 0.62, dive: 0.24, diveSpeed: 11, recover: 0.5, damage: 1 },
-  snapper: { hp: 3, radius: 0.7, aggro: 4.6, telegraph: 0.72, burst: 1.15, recover: 0.7, damage: 1 },
+  /** Shell wants a heavy. Lights tickle; two heavies break poise. Placeholder. */
+  snapper: { hp: 6, radius: 0.7, aggro: 4.6, telegraph: 0.72, burst: 1.15, recover: 0.7, damage: 1 },
   wisp: { hp: 3, radius: 0.42, aggro: 8, telegraph: 0.58, gust: 0.28, reach: 4.4, damage: 1 },
   keeper: { hp: 14, radius: 0.78, aggro: 7.5, telegraph: 0.82, slam: 1.85, damage: 2, stun: 1.15 },
   lurker: {
@@ -133,3 +151,16 @@ export const TUNE = {
     homeZ: -17.4,
   },
 } as const;
+
+/** Second health bar. Trash breaks fast; the Keeper and Warden need a string. Placeholder. */
+export const POISE_MAX: Record<string, number> = {
+  slime: 3,
+  sprite: 2.6,
+  moth: 2.6,
+  lurker: 4,
+  wisp: 3.4,
+  snapper: 6,
+  beetle: 7,
+  keeper: 9,
+  boss: 12,
+};

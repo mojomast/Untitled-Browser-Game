@@ -92,6 +92,9 @@ export interface PilotSnapshot {
   won: boolean;
   score: number;
   combo: number;
+  route: string;
+  style: string;
+  breaks: number;
   shards: number;
   relics: number;
   motes: number;
@@ -113,7 +116,7 @@ export interface PilotSnapshot {
   synergies: string[];
   gate: number;
   plates: boolean[];
-  enemies: { kind: string; gen: number; hp: number; x: number; z: number; state: string; pattern: string }[];
+  enemies: { kind: string; gen: number; hp: number; poise: number; poiseMax: number; x: number; z: number; state: string; pattern: string }[];
 }
 
 function zoneNameAt(x: number, z: number): string {
@@ -176,6 +179,7 @@ export function createPilot(
   let runTime = 0;
   let score = 0;
   let combo = 0;
+  let staggerBreaks = 0;
   let maxCombo = 0;
   let comboTimer = 0;
   let shardsEarned = 0;
@@ -506,6 +510,14 @@ export function createPilot(
     onStun: () => {
       audio.stun();
       hud.say('Beetle stunned — 2× damage!', 1.6);
+    },
+    onBreak: (actor) => {
+      audio.stun();
+      feel.freeze(TUNE.hitstopParry);
+      feel.shake(0.55);
+      input.rumble(0.85, 1, 160, !store.data.settings.rumble);
+      const who = actor.kind === 'keeper' ? 'Gloam Keeper' : actor.kind === 'boss' ? 'Moss Warden' : 'Stagger';
+      hud.say(actor.kind === 'keeper' || actor.kind === 'boss' ? `${who} breaks — punish!` : 'Staggered — 2× damage!', 1.5);
     },
     sparks: (x, y, z, n, hex) => sparks.burst(x, y, z, n, hex),
     ring: (x, z, r, hex, dur) => sparks.ring(x, z, r, hex, dur),
@@ -1002,7 +1014,12 @@ export function createPilot(
       return;
     }
     if (!attackedOnce) {
-      hud.showCoach('attack', 'Strike', 'Click or press J. Three hits finish the combo. Attack just after a dodge for a Dash-Strike.', store.seenHint('attack'));
+      hud.showCoach(
+        'attack',
+        'Strike',
+        'Light is click or J. Heavy is H or middle click. LLL, light-light-heavy, and heavy-heavy each end a string. Dodge, burrow, or pounce can cancel the recovery.',
+        store.seenHint('attack'),
+      );
       return;
     }
     if (!dodgedOnce) {
@@ -1096,6 +1113,9 @@ export function createPilot(
         aimZ,
         attack: !interacted && feel.peekAttack(),
         attackHeld: input.attackHeld && !interacted,
+        heavy: !interacted && feel.peekHeavy(),
+        heavyHeld: input.heavyHeld && !interacted,
+        heavyBeatsLight: feel.heavyBeatsLight(),
         dodge: feel.peekDodge(),
         pounce: feel.peekPounce(),
         burrow: feel.peekBurrow(),
@@ -1118,6 +1138,7 @@ export function createPilot(
     if (stepped.attacked) {
       attackedOnce = true;
       feel.takeAttack();
+      feel.takeHeavy();
       if (stepped.dashStruck) {
         audio.dashStrike();
         if (build.has('whirlwind')) {
@@ -1174,6 +1195,8 @@ export function createPilot(
           hooks,
           atmo,
           '#ffe08a',
+          1.4,
+          1.2,
         );
         if (res.bossDead && !won) {
           won = true;
@@ -1281,12 +1304,20 @@ export function createPilot(
     for (const extra of result.spawned) actors.push(extra);
 
     if (stepped.hits.length > 0) {
-      const heavy = result.kills > 0 || stepped.hits.some((h) => h.comboIndex === 2 || h.isDashStrike);
-      addScore(35 * stepped.hits.length);
+      const finisher = stepped.hits.some((h) => h.finisher);
+      const heavy = result.kills > 0 || finisher || stepped.hits.some((h) => h.isDashStrike || h.weight !== 'light');
+      const broke = result.breaks > 0;
+      if (broke) staggerBreaks += result.breaks;
+      addScore(35 * stepped.hits.length + (finisher ? 25 : 0) + (broke ? 90 : 0));
       audio.hit(heavy);
-      feel.freeze(heavy ? TUNE.hitstopHeavy : TUNE.hitstopLight);
-      feel.shake(heavy ? TUNE.shakeHeavy : TUNE.shakeLight);
-      input.rumble(heavy ? 0.55 : 0.25, heavy ? 0.65 : 0.35, heavy ? 110 : 60, !store.data.settings.rumble);
+      feel.freeze(broke ? TUNE.hitstopParry : heavy ? TUNE.hitstopHeavy : TUNE.hitstopLight);
+      feel.shake(broke ? 0.62 : heavy ? TUNE.shakeHeavy : TUNE.shakeLight);
+      input.rumble(
+        broke ? 0.9 : heavy ? 0.55 : 0.25,
+        broke ? 1 : heavy ? 0.65 : 0.35,
+        broke ? 180 : heavy ? 110 : 60,
+        !store.data.settings.rumble,
+      );
     }
 
     if (result.playerHit) {
@@ -1451,6 +1482,7 @@ export function createPilot(
     input.padLayout = store.data.settings.padLayout;
     input.beginFrame(realDt);
     if (input.attackEdge) feel.noteAttack();
+    if (input.heavyEdge) feel.noteHeavy();
     if (input.dodgeEdge) feel.noteDodge();
     if (input.burrowEdge) feel.noteBurrow();
     if (input.glideEdge) feel.noteGlide();
@@ -1561,8 +1593,14 @@ export function createPilot(
 
     const boss = actors.find((a) => a.kind === 'boss' && a.alive);
     const keeper = actors.find((a) => a.kind === 'keeper' && a.alive && a.aggro);
+    const meter = keeper ?? boss;
     hud.setHearts(player.hp, player.maxHp);
-    hud.setBoss(keeper ? 'Gloam Keeper' : boss && boss.aggro ? 'Moss Warden' : null, keeper ? keeper.hp / keeper.maxHp : boss ? boss.hp / boss.maxHp : 0);
+    hud.setBoss(
+      keeper ? 'Gloam Keeper' : boss && boss.aggro ? 'Moss Warden' : null,
+      meter ? meter.hp / meter.maxHp : 0,
+      meter && meter.poiseMax > 0 ? meter.poise / meter.poiseMax : null,
+      meter?.state === 'stunned',
+    );
     const pounceReady = player.pounceEnabled && player.pounceCd <= 0 && player.state === 'free';
     hud.setRunStats({
       timeSec: runTime,
@@ -1571,6 +1609,7 @@ export function createPilot(
       relics: relicsFound,
       motes: motesFound,
       combo,
+      route: player.string,
       zone: zoneNameAt(player.x, player.z),
       moodName: mood.name,
       objective: objectiveLine(),
@@ -1662,6 +1701,9 @@ export function createPilot(
       won,
       score,
       combo,
+      route: player.string,
+      style: player.style,
+      breaks: staggerBreaks,
       shards: store.data.shards + shardsEarned,
       relics: relicsFound,
       motes: motesFound,
@@ -1689,6 +1731,8 @@ export function createPilot(
           kind: a.kind,
           gen: a.gen,
           hp: a.hp,
+          poise: a.poise,
+          poiseMax: a.poiseMax,
           x: a.x,
           z: a.z,
           state: a.state,

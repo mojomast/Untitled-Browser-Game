@@ -10,6 +10,7 @@ export class Feel {
   private pounceAt = -1e9;
   private burrowAt = -1e9;
   private glideAt = -1e9;
+  private heavyAt = -1e9;
 
   noteAttack(): void {
     this.attackAt = performance.now();
@@ -29,6 +30,10 @@ export class Feel {
 
   noteGlide(): void {
     this.glideAt = performance.now();
+  }
+
+  noteHeavy(): void {
+    this.heavyAt = performance.now();
   }
 
   takeAttack(): boolean {
@@ -57,6 +62,23 @@ export class Feel {
 
   peekAttack(): boolean {
     return performance.now() - this.attackAt <= TUNE.bufferMs;
+  }
+
+  peekHeavy(): boolean {
+    return performance.now() - this.heavyAt <= TUNE.bufferMs;
+  }
+
+  takeHeavy(): boolean {
+    if (performance.now() - this.heavyAt <= TUNE.bufferMs) {
+      this.heavyAt = -1e9;
+      return true;
+    }
+    return false;
+  }
+
+  /** Newest press wins when light and heavy are both inside the buffer. */
+  heavyBeatsLight(): boolean {
+    return this.heavyAt > this.attackAt;
   }
 
   peekDodge(): boolean {

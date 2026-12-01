@@ -17,6 +17,9 @@ export interface Target {
   kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
 }
 
+export type SwingWeight = 'light' | 'heavy' | 'charged' | 'glide' | 'upper' | 'dash';
+export type SwingStyle = 'light' | 'heavy' | 'charged' | 'glide' | 'upper';
+
 export interface SwingHit {
   id: number;
   damage: number;
@@ -24,6 +27,12 @@ export interface SwingHit {
   dirZ: number;
   comboIndex: number;
   isDashStrike: boolean;
+  weight: SwingWeight;
+  poise: number;
+  finisher: boolean;
+  knock: number;
+  /** Foxfire Sight was held, so the hit marks a weak point. */
+  marked: boolean;
 }
 
 export type PlayerState = 'free' | 'attack' | 'dodge' | 'pounce' | 'burrow' | 'glide' | 'dead';
@@ -37,7 +46,14 @@ export interface Player {
   state: PlayerState;
   stateT: number;
   combo: number;
-  comboQueue: boolean;
+  /** Route label: L, LL, LLL, LH, LLH, H, HL, HH, CH, GL, UP, DS. */
+  string: string;
+  follow: 'light' | 'heavy' | null;
+  style: SwingStyle;
+  /** Seconds RB / H has been held while free. */
+  charge: number;
+  /** Armed by an attack press during glide or burrow. */
+  pending: '' | 'glide' | 'upper';
   isDashStrike: boolean;
   dashStrikeTimer: number;
   iframes: number;
@@ -331,7 +347,11 @@ export function createPlayer(
     state: 'free',
     stateT: 0,
     combo: 0,
-    comboQueue: false,
+    string: '',
+    follow: null,
+    style: 'light',
+    charge: 0,
+    pending: '',
     isDashStrike: false,
     dashStrikeTimer: 0,
     iframes: 0,
@@ -394,7 +414,11 @@ export function resetPlayer(player: Player, x: number, z: number, maxHp: number)
   player.state = 'free';
   player.stateT = 0;
   player.combo = 0;
-  player.comboQueue = false;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
   player.isDashStrike = false;
   player.dashStrikeTimer = 0;
   player.iframes = 0;
@@ -427,6 +451,10 @@ export interface PlayerInput {
   aimZ: number;
   attack: boolean;
   attackHeld: boolean;
+  heavy: boolean;
+  heavyHeld: boolean;
+  /** True when the heavy press is newer than the light press inside the buffer. */
+  heavyBeatsLight: boolean;
   dodge: boolean;
   pounce: boolean;
   burrow: boolean;
@@ -593,9 +621,19 @@ export function updatePlayer(
     );
     player.x = moved.x;
     player.z = moved.z;
+    if ((input.attack || input.heavy || input.attackHeld || input.heavyHeld) && player.stateT > 0.18) {
+      player.pending = 'upper';
+    }
     if (player.stateT >= TUNE.burrow.time) {
-      player.state = 'free';
-      player.stateT = 0;
+      if (player.pending === 'upper') {
+        player.string = 'UP';
+        player.combo = 0;
+        beginAttack(player, false, 'upper', targets, aimLen);
+        attacked = true;
+      } else {
+        player.state = 'free';
+        player.stateT = 0;
+      }
     }
   } else if (player.state === 'glide') {
     player.stateT += dt;
@@ -610,17 +648,28 @@ export function updatePlayer(
     );
     player.x = moved.x;
     player.z = moved.z;
+    if ((input.attack || input.heavy || input.attackHeld || input.heavyHeld) && player.stateT > 0.16) {
+      player.pending = 'glide';
+    }
     if (player.stateT >= TUNE.glide.time) {
-      player.state = 'free';
-      player.stateT = 0;
       glideLanded = true;
       ejectFromCircles(player, player.dodgeX, player.dodgeZ, walls, blocks.concat(gaps));
+      if (player.pending === 'glide') {
+        player.string = 'GL';
+        player.combo = 0;
+        beginAttack(player, false, 'glide', targets, aimLen);
+        attacked = true;
+      } else {
+        player.state = 'free';
+        player.stateT = 0;
+      }
     }
   } else if (player.state === 'attack') {
     const isDash = player.isDashStrike;
-    const spec = isDash ? TUNE.dashStrike : TUNE.attacks[player.combo];
+    const spec = swingSpec(player);
     player.stateT += dt;
     const u = player.stateT / spec.time;
+    const meta = swingMeta(player);
 
     if (isDash && u < 0.55) {
       const moved = slide(
@@ -644,29 +693,37 @@ export function updatePlayer(
       const cyclone = isDash && build.hasSynergy('blossom_cyclone');
       const range = spec.range * mods.rangeMul * (cyclone ? 1.55 : 1);
       const arc = cyclone ? Math.PI * 2 : spec.arc * (build.has('gale') ? 1.18 : 1);
-      const dmg =
-        spec.damage +
-        (isDash ? (build.has('whirlwind') ? 1 : 0) + mods.finisherBonus : player.combo === 2 ? mods.finisherBonus : 0);
-      collectHits(player, targets, range, arc, dmg, player.combo, isDash, walls, groundCircles, hitsOut);
+      const dmg = spec.damage + (meta.finisher || isDash ? mods.finisherBonus : 0) + (isDash && build.has('whirlwind') ? 1 : 0);
+      collectHits(player, targets, range, arc, dmg, player.combo, isDash, meta, player.sightHeld, walls, groundCircles, hitsOut);
     }
 
-    if ((input.attack || input.attackHeld) && u >= TUNE.comboQueueStart && !isDash) {
-      player.comboQueue = true;
+    const canChain =
+      !isDash &&
+      u >= TUNE.comboQueueStart &&
+      ((player.style === 'light' && (player.string === 'L' || player.string === 'LL')) ||
+        (player.style === 'heavy' && player.string === 'H'));
+    if (canChain) {
+      const light = input.attack || input.attackHeld;
+      const heavy = input.heavy || input.heavyHeld;
+      if (light || heavy) {
+        player.follow = heavy && (!light || input.heavyBeatsLight) ? 'heavy' : 'light';
+      }
     }
+    // Dodge, burrow, and pounce cancel recovery. They beat a buffered attack on the same step.
     if (input.dodge && u >= TUNE.dodgeCancel && player.dodgeCd <= 0) {
       beginDodge(player, input, mods);
       dodged = true;
+    } else if (input.burrow && u >= TUNE.dodgeCancel && player.burrowEnabled && player.burrowCd <= 0) {
+      beginLeap(player, input, 'burrow', TUNE.burrow.time + TUNE.burrow.cooldown, TUNE.burrow.iframes, mods);
+      burrowed = true;
+    } else if (input.pounce && u >= TUNE.dodgeCancel && player.pounceEnabled && player.pounceCd <= 0) {
+      beginPounce(player, input, mods);
+      pounced = true;
     } else if (player.stateT >= spec.time) {
-      if (player.comboQueue && !isDash) {
-        player.combo = (player.combo + 1) % TUNE.attacks.length;
-        beginAttack(player, false);
+      if (player.follow && !isDash && chainSwing(player, player.follow, targets, aimLen)) {
         attacked = true;
-      } else {
-        player.combo = 0;
-        player.comboQueue = false;
-        player.isDashStrike = false;
-        player.state = 'free';
-        player.stateT = 0;
+      } else if (player.state === 'attack') {
+        endString(player);
       }
     }
   } else {
@@ -683,11 +740,31 @@ export function updatePlayer(
     } else if (input.dodge && player.dodgeCd <= 0) {
       beginDodge(player, input, mods);
       dodged = true;
+    } else if (!input.heavyHeld && player.charge > 0) {
+      const charged = player.charge >= TUNE.chargeTime;
+      player.string = charged ? 'CH' : 'H';
+      player.combo = 0;
+      beginAttack(player, false, charged ? 'charged' : 'heavy', targets, aimLen);
+      attacked = true;
     } else if (input.attack || input.attackHeld) {
       const doDashStrike = player.dashStrikeTimer > 0;
-      beginAttack(player, doDashStrike);
+      player.charge = 0;
+      player.string = doDashStrike ? 'DS' : 'L';
+      player.combo = 0;
+      beginAttack(player, doDashStrike, 'light', targets, aimLen);
       attacked = true;
       dashStruck = doDashStrike;
+    } else if (input.heavyHeld) {
+      player.charge = Math.min(TUNE.chargeAuto, player.charge + dt);
+      if (player.charge >= TUNE.chargeAuto) {
+        player.string = 'CH';
+        player.combo = 0;
+        beginAttack(player, false, 'charged', targets, aimLen);
+        attacked = true;
+      } else {
+        const sightMul = player.sightHeld ? TUNE.sightSlow : 1;
+        drift(player, input.moveX, input.moveZ, baseSpeed * 0.62 * sightMul * dt, walls, groundCircles);
+      }
     } else {
       const sightMul = player.sightHeld ? TUNE.sightSlow : 1;
       const speed = (input.block ? baseSpeed * TUNE.blockMove : baseSpeed) * sightMul;
@@ -726,12 +803,7 @@ export function hurtPlayer(player: Player, damage: number, dirX: number, dirZ: n
   player.flash = 1;
   player.vx = dirX * 7.2;
   player.vz = dirZ * 7.2;
-  if (player.state === 'attack') {
-    player.state = 'free';
-    player.combo = 0;
-    player.comboQueue = false;
-    player.isDashStrike = false;
-  }
+  if (player.state === 'attack') endString(player);
   if (player.hp <= 0) {
     player.hp = 0;
     player.state = 'dead';
@@ -760,14 +832,136 @@ export function checkBlock(
   return dotVal > 0.22 ? 'block' : 'none';
 }
 
-function beginAttack(player: Player, dashStrike: boolean): void {
+type SwingSpec = { time: number; active: readonly number[]; range: number; arc: number; damage: number };
+
+function swingSpec(player: Player): SwingSpec {
+  if (player.isDashStrike) return TUNE.dashStrike;
+  if (player.style === 'charged') return TUNE.charged;
+  if (player.style === 'glide') return TUNE.glideStrike;
+  if (player.style === 'upper') return TUNE.uppercut;
+  if (player.style === 'heavy') {
+    if (player.string === 'HH') return TUNE.launcher;
+    if (player.string === 'LLH' || player.string === 'LH') return TUNE.tail;
+    return TUNE.heavy;
+  }
+  return TUNE.attacks[player.combo] ?? TUNE.attacks[0];
+}
+
+function swingMeta(player: Player): { weight: SwingWeight; poise: number; finisher: boolean; knock: number } {
+  if (player.isDashStrike) return { weight: 'dash', poise: 1.6, finisher: false, knock: 1.25 };
+  const finisher =
+    player.string === 'LLL' ||
+    player.string === 'LLH' ||
+    player.string === 'LH' ||
+    player.string === 'HH' ||
+    player.string === 'CH' ||
+    player.string === 'GL' ||
+    player.string === 'UP';
+  if (player.style === 'charged') return { weight: 'charged', poise: 3.6, finisher: true, knock: 1.85 };
+  if (player.style === 'glide') return { weight: 'glide', poise: 2.5, finisher: true, knock: 1.35 };
+  if (player.style === 'upper') return { weight: 'upper', poise: 2.9, finisher: true, knock: 1.85 };
+  if (player.style === 'heavy') {
+    const launcher = player.string === 'HH';
+    return { weight: 'heavy', poise: launcher ? 2.8 : 2.5, finisher, knock: launcher ? 1.9 : 1.5 };
+  }
+  return { weight: 'light', poise: finisher ? 2.1 : 1, finisher, knock: finisher ? 1.25 : 1 };
+}
+
+/** Bias the swing toward a nearby foe. A strong stick or mouse aim only allows a small correction. */
+function softAim(player: Player, targets: readonly Target[], aimLen: number): void {
+  const limit = aimLen > 0.55 ? 0.38 : 0.95;
+  let best = limit;
+  let yaw = player.yaw;
+  for (const target of targets) {
+    if (!target.alive) continue;
+    const dx = target.x - player.x;
+    const dz = target.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 2.55 || dist < 0.05) continue;
+    const diff = Math.abs(wrapAngle(Math.atan2(dx, dz) - player.yaw));
+    if (diff < best) {
+      best = diff;
+      yaw = Math.atan2(dx, dz);
+    }
+  }
+  player.yaw = yaw;
+  player.attackYaw = yaw;
+}
+
+function endString(player: Player): void {
+  player.combo = 0;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
+  player.isDashStrike = false;
+  player.state = 'free';
+  player.stateT = 0;
+}
+
+function beginAttack(
+  player: Player,
+  dashStrike: boolean,
+  style: SwingStyle,
+  targets: readonly Target[],
+  aimLen: number,
+): void {
   player.state = 'attack';
   player.stateT = 0;
   player.isDashStrike = dashStrike;
+  player.style = dashStrike ? 'light' : style;
   player.dashStrikeTimer = 0;
-  player.comboQueue = false;
-  player.attackYaw = player.yaw;
+  player.follow = null;
+  player.charge = 0;
+  player.pending = '';
   player.hitIds.clear();
+  softAim(player, targets, aimLen);
+}
+
+function chainSwing(
+  player: Player,
+  follow: 'light' | 'heavy',
+  targets: readonly Target[],
+  aimLen: number,
+): boolean {
+  const route = player.string;
+  if (follow === 'light') {
+    if (route === 'H') {
+      player.string = 'HL';
+      player.combo = 0;
+      beginAttack(player, false, 'light', targets, aimLen);
+      return true;
+    }
+    if (route === 'L') {
+      player.string = 'LL';
+      player.combo = 1;
+      beginAttack(player, false, 'light', targets, aimLen);
+      return true;
+    }
+    if (route === 'LL') {
+      player.string = 'LLL';
+      player.combo = 2;
+      beginAttack(player, false, 'light', targets, aimLen);
+      return true;
+    }
+    endString(player);
+    return false;
+  }
+  if (route === 'L' || route === 'LL') {
+    player.string = route === 'LL' ? 'LLH' : 'LH';
+    player.combo = 0;
+    beginAttack(player, false, 'heavy', targets, aimLen);
+    return true;
+  }
+  if (route === 'H') {
+    player.string = 'HH';
+    player.combo = 1;
+    beginAttack(player, false, 'heavy', targets, aimLen);
+    return true;
+  }
+  endString(player);
+  return false;
 }
 
 function beginLeap(
@@ -793,7 +987,11 @@ function beginLeap(
   else player.glideCd = cooldown / Math.max(0.8, mods.speedMul);
   player.iframes = Math.max(player.iframes, iframes * mods.iFrameMul);
   player.combo = 0;
-  player.comboQueue = false;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
   player.isDashStrike = false;
   player.vx = 0;
   player.vz = 0;
@@ -814,7 +1012,11 @@ function beginPounce(player: Player, input: PlayerInput, mods: PlayerModifiers):
   player.pounceCd = TUNE.pounce.time + TUNE.pounce.cooldown / Math.max(0.8, mods.speedMul);
   player.iframes = Math.max(player.iframes, TUNE.pounce.iframes * mods.iFrameMul);
   player.combo = 0;
-  player.comboQueue = false;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
   player.isDashStrike = false;
   player.vx = 0;
   player.vz = 0;
@@ -870,7 +1072,11 @@ function beginDodge(player: Player, input: PlayerInput, mods: PlayerModifiers): 
   player.dodgeCd = TUNE.rollCooldown / Math.max(0.8, mods.speedMul);
   player.iframes = Math.max(player.iframes, TUNE.rollIFrames * mods.iFrameMul);
   player.combo = 0;
-  player.comboQueue = false;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
   player.isDashStrike = false;
   player.vx = 0;
   player.vz = 0;
@@ -906,6 +1112,8 @@ function collectHits(
   damage: number,
   comboIndex: number,
   isDashStrike: boolean,
+  meta: { weight: SwingWeight; poise: number; finisher: boolean; knock: number },
+  marked: boolean,
   walls: readonly AABB[],
   blocks: readonly Circle[],
   out: SwingHit[],
@@ -918,8 +1126,9 @@ function collectHits(
     const dz = target.z - player.z;
     const dist = Math.hypot(dx, dz);
     if (dist > range + target.r) continue;
-    if (lineBlocked(player.x, player.z, target.x, target.z, walls, blocks)) continue;
-    if (arc < Math.PI * 1.99) {
+    if (dist > 0.05 && lineBlocked(player.x, player.z, target.x, target.z, walls, blocks)) continue;
+    // Standing on a foe is a hit. atan2(0, 0) is not a facing.
+    if (dist > 0.2 && arc < Math.PI * 1.99) {
       const ang = Math.atan2(dx, dz);
       if (Math.abs(wrapAngle(ang - player.attackYaw)) > arc * 0.5) continue;
     }
@@ -932,6 +1141,11 @@ function collectHits(
       dirZ: dist === 0 ? fz : dz / len,
       comboIndex,
       isDashStrike,
+      weight: meta.weight,
+      poise: meta.poise,
+      finisher: meta.finisher,
+      knock: meta.knock,
+      marked,
     });
   }
 }
@@ -975,7 +1189,7 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
   player.torso.scale.set(1 - breath * 0.5, 1 + breath, 1);
 
   if (player.state === 'attack') {
-    const spec = player.isDashStrike ? TUNE.dashStrike : TUNE.attacks[player.combo] ?? TUNE.attacks[0];
+    const spec = swingSpec(player);
     const u = Math.min(1, player.stateT / spec.time);
     const swingEase = 1 - Math.pow(1 - Math.min(1, u * 1.45), 3);
     const side = player.combo % 2 === 0 ? 1 : -1;
@@ -988,6 +1202,15 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
       const cyclone = build.hasSynergy('blossom_cyclone');
       player.swipe.scale.setScalar(cyclone ? 1.55 : 1.05);
       player.swipe.rotation.y = cyclone ? u * Math.PI * 2 : 0;
+    } else if (player.style !== 'light') {
+      const wind = player.style === 'charged' ? 1.25 : player.style === 'upper' ? 0.7 : 1;
+      player.torso.rotation.y = Math.sin(u * Math.PI) * 1.35 * wind;
+      player.torso.rotation.x = player.style === 'upper' ? -0.55 : 0.32 * wind;
+      player.swordArm.rotation.y = (u - 0.2) * 2.4;
+      player.swordArm.position.set(0.22, 0.26, 0.2);
+      player.tailBase.rotation.y = Math.sin(u * Math.PI) * 0.9;
+      player.swipe.scale.setScalar(player.style === 'charged' ? 1.5 : 1.28);
+      player.swipe.rotation.y = u * 1.6;
     } else if (player.combo === 2) {
       // 3rd hit spinning cleave
       const spin = u * Math.PI * 2;
@@ -1011,7 +1234,8 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
     player.torso.rotation.y = THREE.MathUtils.damp(player.torso.rotation.y, 0, 12, dt);
     player.torso.rotation.x = THREE.MathUtils.damp(player.torso.rotation.x, runRatio * 0.16, 10, dt);
     player.swordArm.position.set(0.26, 0.26 + Math.sin(player.age * 3.2) * 0.015, 0.12);
-    player.swordArm.rotation.set(0, 0.2 + Math.sin(player.walkCycle) * 0.12 * runRatio, 0);
+    player.swordArm.rotation.set(player.charge > 0.05 ? -0.7 : 0, 0.2 + Math.sin(player.walkCycle) * 0.12 * runRatio, 0);
+    if (player.charge > 0.05) player.torso.rotation.x = 0.4;
     player.swipe.visible = false;
   }
 

@@ -75,10 +75,10 @@ export function hintLine(device: PromptDevice, layout: PadLayout): string {
   if (device === 'pad') {
     const sight = layout === 'garden' ? 'Y' : 'LB';
     const block = layout === 'garden' ? 'LB' : 'Y';
-    return `Stick move · A attack · B dodge · ${block} block · X burrow · ${sight} sight · LT glide · R3 pounce · Back map · Start pause`;
+    return `Stick move · RT/A light · RB heavy · B dodge · ${block} block · X burrow · ${sight} sight · LT glide · R3 pounce · Back map · Start pause`;
   }
   if (device === 'touch') {
-    return 'Stick move · Attack · Dodge · Block · Leap · Burrow · Sight · Glide · Map · Pause';
+    return 'Stick move · Light · Heavy · Dodge · Block · Leap · Burrow · Sight · Glide · Map · Pause';
   }
-  return 'WASD move · J attack · Space dodge · L parry · Q pounce · C burrow · hold G sight · Z glide · E shrine · Tab map · Esc pause';
+  return 'WASD move · J light · H heavy · Space dodge · L parry · Q pounce · C burrow · hold G sight · Z glide · E shrine · Tab map · Esc pause';
 }

@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { UniformNode } from 'three/webgpu';
 import { uniform, vec3 } from 'three/tsl';
 import { hits, lineBlocked, slide, type AABB, type Circle } from './collision';
-import { TUNE } from './tune';
+import { POISE_MAX, TUNE } from './tune';
 import { emissiveCrystalMaterial, ringMaterial, shade, toonMaterial, windMaterial } from '../render/materials';
 import type { AtmosphereUniforms } from '../render/moods';
 import type { BuildState } from './charms';
@@ -37,6 +37,11 @@ export interface Actor {
   burnTimer: number;
   burnTick: number;
   chillTimer: number;
+  poise: number;
+  poiseMax: number;
+  poiseIdle: number;
+  /** Seconds this stun lasts. 0 uses the beetle wall-crash window. */
+  stunFor: number;
   root: THREE.Group;
   body: THREE.Group;
   ring: THREE.Mesh;
@@ -73,6 +78,7 @@ export interface EnemyHooks {
   onSteamBurst: (x: number, z: number) => void;
   onLightning: (fromX: number, fromZ: number, toX: number, toZ: number) => void;
   onStun: (actor: Actor) => void;
+  onBreak: (actor: Actor) => void;
   sparks: (x: number, y: number, z: number, n?: number, hex?: string) => void;
   ring: (x: number, z: number, r: number, hex?: string, dur?: number) => void;
 }
@@ -196,6 +202,10 @@ export function spawnSlime(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -281,6 +291,10 @@ export function spawnLurker(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -333,6 +347,10 @@ function finishActor(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -545,6 +563,10 @@ export function spawnBeetle(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -624,6 +646,10 @@ export function spawnSprite(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -740,6 +766,10 @@ export function spawnBoss(
     burnTimer: 0,
     burnTick: 0,
     chillTimer: 0,
+    poise: 0,
+    poiseMax: 0,
+    poiseIdle: 0,
+    stunFor: 0,
     root,
     body,
     ring,
@@ -761,6 +791,29 @@ export function removeActor(actor: Actor, scene: THREE.Scene, selected: THREE.Ob
   if (i >= 0) selected.splice(i, 1);
 }
 
+function ensurePoise(actor: Actor): void {
+  if (actor.poiseMax <= 0) actor.poiseMax = POISE_MAX[actor.kind] ?? 4;
+}
+
+/** Emptying poise opens a punish window. Already-stunned foes just take the hit. */
+function addPoise(actor: Actor, amount: number, hooks: EnemyHooks): boolean {
+  if (!actor.alive || amount <= 0 || actor.state === 'stunned') return false;
+  ensurePoise(actor);
+  actor.poise = Math.min(actor.poiseMax, actor.poise + amount);
+  actor.poiseIdle = 0;
+  if (actor.poise < actor.poiseMax - 0.001) return false;
+  actor.poise = 0;
+  actor.state = 'stunned';
+  actor.stateT = 0;
+  actor.stunFor = actor.kind === 'keeper' || actor.kind === 'boss' ? TUNE.keeperBreak : TUNE.breakTime;
+  actor.flash = 1;
+  actor.ring.visible = false;
+  actor.lane.visible = false;
+  hooks.onBreak(actor);
+  hooks.sparks(actor.x, actor.r + 0.2, actor.z, 12, '#ffe27a');
+  return true;
+}
+
 export function applyDamageToActor(
   actor: Actor,
   damage: number,
@@ -773,29 +826,62 @@ export function applyDamageToActor(
   hooks: EnemyHooks,
   atmo: AtmosphereUniforms,
   sparkHex = '#fff3cf',
-): { killed: boolean; bossDead: boolean } {
-  if (!actor.alive) return { killed: false, bossDead: false };
+  poiseGain = 0,
+  knockMul = 1,
+): { killed: boolean; bossDead: boolean; broke: boolean } {
+  if (!actor.alive) return { killed: false, bossDead: false, broke: false };
   const stunBonus = actor.state === 'stunned' ? 2 : 1;
   actor.flash = 1;
   actor.hp -= damage * stunBonus;
-  const knock = actor.kind === 'boss' ? TUNE.bossKnock : TUNE.knockback;
+  const knock = (actor.kind === 'boss' ? TUNE.bossKnock : TUNE.knockback) * knockMul;
   actor.vx += dirX * knock;
   actor.vz += dirZ * knock;
+  const broke = addPoise(actor, poiseGain, hooks);
   hooks.sparks(actor.x, actor.r, actor.z, actor.kind === 'boss' ? 9 : 6, sparkHex);
   if (actor.kind === 'boss') hooks.onBossHit(Math.max(0, actor.hp / actor.maxHp));
 
   if (actor.hp <= 0) {
     if (actor.kind === 'slime' && actor.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
       split(actor, scene, selected, spawned, hooks, atmo);
-      return { killed: true, bossDead: false };
+      return { killed: true, bossDead: false, broke };
     }
     const bossDead = actor.kind === 'boss';
     hooks.onDie(actor);
     hooks.sparks(actor.x, actor.r, actor.z, bossDead ? 20 : 12, sparkHex);
     removeActor(actor, scene, selected);
-    return { killed: true, bossDead };
+    return { killed: true, bossDead, broke };
   }
-  return { killed: false, bossDead: false };
+  return { killed: false, bossDead: false, broke };
+}
+
+function tunedHit(actor: Actor, hit: SwingHit): { damage: number; poise: number; knock: number } {
+  let damage = hit.damage;
+  let poise = hit.poise;
+  const w = hit.weight;
+  if (hit.marked) {
+    poise *= 1.7;
+    damage *= 1.15;
+  }
+  if (actor.kind === 'moth') {
+    if (w === 'light' || w === 'dash') poise *= 1.65;
+    if (w === 'heavy' || w === 'charged') poise *= 0.6;
+  } else if (actor.kind === 'snapper') {
+    if (w === 'light') {
+      poise *= 0.35;
+      damage *= 0.7;
+    }
+    if (w === 'heavy' || w === 'charged' || w === 'upper') poise *= 1.85;
+  } else if (actor.kind === 'wisp') {
+    if (w === 'glide' || w === 'light') poise *= 1.7;
+    if (w === 'heavy' || w === 'charged') poise *= 0.55;
+  } else if (actor.kind === 'keeper') {
+    if (w === 'heavy' || w === 'charged') poise *= 1.35;
+  } else if (actor.kind === 'beetle') {
+    if (w === 'heavy' || w === 'charged' || w === 'dash') poise *= 1.5;
+  } else if (actor.kind === 'lurker' && hit.finisher) {
+    poise *= 1.4;
+  }
+  return { damage, poise, knock: hit.knock };
 }
 
 export function updateEnemies(
@@ -814,11 +900,12 @@ export function updateEnemies(
   atmo: AtmosphereUniforms,
   iFrameMul: number,
   swingActive: boolean,
-): { playerHit: boolean; bossDead: boolean; spawned: Actor[]; kills: number } {
+): { playerHit: boolean; bossDead: boolean; spawned: Actor[]; kills: number; breaks: number } {
   const spawned: Actor[] = [];
   let playerHit = false;
   let bossDead = false;
   let kills = 0;
+  let breaks = 0;
   const byId = new Map(actors.map((a) => [a.id, a]));
 
   // Apply melee hits + Charm status & synergy procs
@@ -841,9 +928,10 @@ export function updateEnemies(
       }
     }
 
+    const tuned = tunedHit(actor, hit);
     const res = applyDamageToActor(
       actor,
-      hit.damage,
+      tuned.damage,
       hit.dirX,
       hit.dirZ,
       actors,
@@ -853,12 +941,15 @@ export function updateEnemies(
       hooks,
       atmo,
       build.bladeColor(),
+      tuned.poise,
+      tuned.knock,
     );
     if (res.killed) kills++;
     if (res.bossDead) bossDead = true;
+    if (res.broke) breaks++;
 
-    // Storm Crest chain lightning on 3rd combo finisher
-    if (build.has('storm') && hit.comboIndex === 2 && !hit.isDashStrike) {
+    // Storm Crest chains on a string finisher (LLL, tail, launcher, charged, glide, uppercut).
+    if (build.has('storm') && hit.finisher && !hit.isDashStrike) {
       const chainRes = triggerChainLightning(actor.x, actor.z, actor.id, actors, spawned, scene, selected, hooks, atmo, 3);
       kills += chainRes.kills;
       if (chainRes.bossDead) bossDead = true;
@@ -951,6 +1042,11 @@ export function updateEnemies(
   for (const actor of alive) {
     if (!actor.alive) continue;
     actor.age += dt;
+    ensurePoise(actor);
+    if (actor.state !== 'stunned' && actor.poise > 0) {
+      actor.poiseIdle += dt;
+      if (actor.poiseIdle > 0.55) actor.poise = Math.max(0, actor.poise - TUNE.poiseDecay * dt);
+    }
     actor.grace = Math.max(0, actor.grace - dt);
     actor.flash = Math.max(0, actor.flash - dt * 3.5);
     actor.flashU.value = actor.flash;
@@ -1001,9 +1097,11 @@ export function updateEnemies(
       actor.ring.visible = false;
       actor.lane.visible = false;
       actor.stateT += dt;
-      if (actor.stateT >= TUNE.beetle.stunTime) {
+      const stunFor = actor.stunFor > 0 ? actor.stunFor : TUNE.beetle.stunTime;
+      if (actor.stateT >= stunFor) {
         actor.state = 'chase';
         actor.stateT = 0;
+        actor.stunFor = 0;
       }
     } else if (actor.kind === 'boss') {
       const hit = updateBoss(actor, projectiles, player, walls, blocks, dt * slowMul, blocking, scene, selected, spawned, hooks, atmo, iFrameMul);
@@ -1035,9 +1133,15 @@ export function updateEnemies(
 
     separate(actor, alive, walls, blocks);
     poseActor(actor);
+    if (actor.alive && actor.poise > 0.25 && actor.state !== 'telegraph' && actor.state !== 'stunned') {
+      actor.ring.visible = true;
+      actor.ring.position.set(actor.x, 0.05, actor.z);
+      actor.ring.scale.setScalar(actor.r + 0.28);
+      actor.ringFill.value = actor.poise / Math.max(0.01, actor.poiseMax);
+    }
   }
 
-  return { playerHit, bossDead, spawned, kills };
+  return { playerHit, bossDead, spawned, kills, breaks };
 }
 
 export function triggerChainLightning(
@@ -1323,8 +1427,10 @@ function updateKeeper(
     if (player.sightHeld && actor.stateT > tell * 0.35) {
       actor.state = 'stunned';
       actor.stateT = 0;
+      actor.stunFor = TUNE.keeperBreak;
+      actor.poise = 0;
       actor.ring.visible = false;
-      hooks.onStun(actor);
+      hooks.onBreak(actor);
       hooks.sparks(actor.x, 1.1, actor.z, 10, '#fff1c4');
       return false;
     }
@@ -1838,12 +1944,15 @@ function strike(
     if (actor.kind === 'beetle') {
       actor.state = 'stunned';
       actor.stateT = 0;
+      actor.stunFor = TUNE.beetle.stunTime;
       hooks.onStun(actor);
     }
+    addPoise(actor, TUNE.poiseParry, hooks);
     hooks.onParry(player.x, player.z, actor);
     return false;
   }
   if (blk === 'block') {
+    addPoise(actor, TUNE.poiseBlock, hooks);
     hooks.onBlock();
     hooks.sparks(player.x, 0.6, player.z, 5, '#b6eeff');
     return false;

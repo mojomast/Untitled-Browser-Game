@@ -87,6 +87,8 @@ export class Hud {
   private charmStrip: HTMLElement;
   private boss: HTMLElement;
   private bossFill: HTMLElement;
+  private poiseTrack: HTMLElement;
+  private poiseFill: HTMLElement;
   private zonePill: HTMLElement;
   private toast: HTMLElement;
   private manual: HTMLElement;
@@ -158,6 +160,8 @@ export class Hud {
     this.charmStrip = must('#charm-strip');
     this.boss = must('#boss');
     this.bossFill = must('#boss-fill');
+    this.poiseTrack = must('#poise-track');
+    this.poiseFill = must('#poise-fill');
     this.zonePill = must('#zone-pill');
     this.toast = must('#toast');
     this.manual = must('#manual');
@@ -292,6 +296,7 @@ export class Hud {
       node.addEventListener('pointercancel', release);
     };
     press('#touch-attack', () => input.pulseAttack(), () => input.releaseAttack());
+    press('#touch-heavy', () => input.pulseHeavy(), () => input.releaseHeavy());
     press('#touch-dodge', () => input.pulseDodge());
     press('#touch-pounce', () => input.pulsePounce());
     press('#touch-burrow', () => input.pulseBurrow());
@@ -477,6 +482,7 @@ export class Hud {
     relics: number;
     motes: number;
     combo: number;
+    route: string;
     zone: string;
     moodName: string;
     objective: string;
@@ -491,8 +497,9 @@ export class Hud {
     this.shardPill.textContent = `✦ ${opts.shards}`;
     this.relicPill.textContent = `◈ ${opts.relics}/${RELIC_GOAL}`;
     this.motePill.textContent = `dew ${opts.motes}/${MOTE_GOAL}`;
-    this.comboPill.hidden = opts.combo <= 1;
-    this.comboPill.textContent = `x${opts.combo} COMBO`;
+    const route = opts.route.length >= 2 ? ` ${opts.route}` : ' COMBO';
+    this.comboPill.hidden = opts.combo <= 1 && opts.route.length < 2;
+    this.comboPill.textContent = `x${Math.max(1, opts.combo)}${route}`;
     this.zonePill.textContent = `${opts.zone} · ${opts.moodName}`;
     const mod = MODIFIERS.find((m) => m.id === opts.modifier);
     this.modPill.hidden = opts.modifier === 'standard';
@@ -569,11 +576,17 @@ export class Hud {
     }
   }
 
-  setBoss(name: string | null, ratio: number): void {
+  setBoss(name: string | null, ratio: number, poise: number | null, broken = false): void {
     this.boss.hidden = name === null;
     if (name !== null) {
-      this.bossName.textContent = name;
+      this.bossName.textContent = broken ? `${name} · stagger` : name;
       this.bossFill.style.width = `${Math.max(0, Math.min(1, ratio)) * 100}%`;
+    }
+    const showPoise = name !== null && poise !== null;
+    this.poiseTrack.hidden = !showPoise;
+    if (showPoise && poise !== null) {
+      this.poiseFill.style.width = `${Math.max(0, Math.min(1, poise)) * 100}%`;
+      this.poiseTrack.classList.toggle('broken', broken);
     }
   }
 

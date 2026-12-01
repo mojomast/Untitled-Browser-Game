@@ -145,6 +145,24 @@
         background: linear-gradient(90deg, #b584d6, #e68cb4);
         transition: width 0.08s linear;
       }
+      #poise-track {
+        height: 6px;
+        margin-top: 4px;
+        border-radius: 99px;
+        background: rgba(255, 248, 238, 0.78);
+        border: 1px solid rgba(39, 32, 51, 0.35);
+        overflow: hidden;
+      }
+      #poise-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, #e6c15a, #fff1b0);
+        transition: width 0.08s linear;
+      }
+      #poise-track.broken #poise-fill {
+        width: 100% !important;
+        background: #ffe27a;
+      }
 
       #zone-pill {
         top: calc(14px + env(safe-area-inset-top));
@@ -759,6 +777,7 @@
       <div id="boss" hidden>
         <div id="boss-name">Moss Warden</div>
         <div id="boss-track"><div id="boss-fill"></div></div>
+        <div id="poise-track" hidden><div id="poise-fill"></div></div>
       </div>
     </div>
 
@@ -839,8 +858,8 @@
       <div class="set-row">
         <label for="opt-layout">Gamepad layout</label>
         <select id="opt-layout">
-          <option value="garden">Garden (Y sight, LB block)</option>
-          <option value="shield">Shield (Y block, LB sight)</option>
+          <option value="garden">Garden (RT light, RB heavy, Y sight, LB block)</option>
+          <option value="shield">Shield (RT light, RB heavy, Y block, LB sight)</option>
         </select>
       </div>
     </div>
@@ -858,7 +877,7 @@
     </div>
 
     <div id="hint">
-      WASD move · Click/J attack · Space dodge · Right-click parry · Q pounce · Esc pause · M mood · R restart
+      WASD move · Click/J light · H heavy · Space dodge · Right-click parry · Q pounce · Esc pause · M mood · R restart
     </div>
     <div id="badge">Loading…</div>
 
@@ -916,7 +935,8 @@
           <tbody>
             <tr><td>Move</td><td>WASD or arrows</td><td>Left stick</td><td>Left stick</td></tr>
             <tr><td>Aim</td><td>Mouse</td><td>Right stick</td><td>Last move facing</td></tr>
-            <tr><td>Attack</td><td>Click or J</td><td>A, RB, or RT</td><td>Attack</td></tr>
+            <tr><td>Light attack</td><td>Click or J</td><td>RT or A</td><td>Light</td></tr>
+            <tr><td>Heavy attack</td><td>H or middle click. Hold to charge</td><td>RB. Hold to charge</td><td>Heavy</td></tr>
             <tr><td>Dodge</td><td>Space, Shift, or K</td><td>B</td><td>Dodge</td></tr>
             <tr><td>Block / parry</td><td>Right click or L</td><td>LB (Y in Shield layout)</td><td>Block</td></tr>
             <tr><td>Foxfire Pounce</td><td>Q or F</td><td>R3</td><td>Leap</td></tr>
@@ -928,7 +948,9 @@
           </tbody>
         </table>
         <p class="fine">
-          Garden layout is the default. Shield layout swaps Y and LB. Deadzone and rumble live in Settings.
+          Garden is the default. Shield swaps only Y and LB. Light stays on RT and A, heavy on RB, so the right thumb can stay on the stick.
+          Strings: light-light-light, light-light-heavy, or heavy then light or heavy. Dodge, burrow, and pounce cancel a swing.
+          Heavies, blocks, and parries fill the yellow poise ring. A full ring staggers them for a punish. Hold Sight to mark the Keeper.
           Pounce crosses fen water. Burrow crosses the west mound after the bell. Sight opens the north bars,
           a veiled dew mote, and staggers the Gloam Keeper. Glide, from that fight, crosses the gale gap.
           Lit shrines are save points and map warps. Sun Shards stay when a run ends.
@@ -958,7 +980,8 @@
         <button id="touch-glide" class="touch-btn" type="button">Glide</button>
         <button id="touch-dodge" class="touch-btn" type="button">Dodge</button>
         <button id="touch-pounce" class="touch-btn wide" type="button">Leap</button>
-        <button id="touch-attack" class="touch-btn" type="button">Attack</button>
+        <button id="touch-attack" class="touch-btn" type="button">Light</button>
+        <button id="touch-heavy" class="touch-btn" type="button">Heavy</button>
       </div>
     </div>
 

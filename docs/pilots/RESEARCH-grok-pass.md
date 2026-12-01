@@ -124,3 +124,47 @@ Sources:
 - [three.js forum — forest on r187](https://discourse.threejs.org/t/forest-environment-built-with-three-js-and-webgpu/96126) (3 Nov 2026) — fake light shafts and a quality toggle beat a heavier volumetric pass. This slice already has those shafts.
 
 This round does not add a compute kernel or an MRT. New areas are meshes, one shared water-style approach is unchanged, and weather wrap constants grow so particles can drift over the Rootway, Gale Span, and Gloam. Each area shifts the existing hemisphere, sun, and fog density. Foxfire Sight is a point light plus an emissive orb, parented to the fox, intensity 0 unless the ability is held.
+
+## (d) Round 3 — combat feel and control layout
+
+**Survey date:** 2026-11-30 (task brief) / written 2026-12-01. Still a proposal. Hit timing, poise, and the button map are placeholders, not SPEC locks.
+
+### Strings, buffers, and cancels
+
+Sources:
+
+- [Kinda Technical — input buffering, coyote time, and game feel](https://kindatechnical.com/game-development/input-buffering-coyote-time-and-game-feel.html) — buffer about 4–8 frames at 60 Hz and keep only the newest press. A defensive press on the same step beats an attack. Hit-stop is about 3 frames for a light hit and longer for a heavy one. Presses during the freeze stay in the buffer.
+- [Hayao — combo strings](https://hayao.dev/docs/codex/mechanic-combo-string) — a cancel window of about 6–10 frames (~100–160 ms) and a buffer of about 3–5 frames. Gatling covers the floor; stricter links cover the ceiling. Scale damage down a little per extra hit so a string is not infinite. A mash still produces a real, weaker string. A whiff ends the route. “The ceiling is routes and timing, never button count.”
+- [Mixel Atlas — attack cancel](https://mixel.games/atlas/attack-cancel) — which transitions are allowed matters more than speeding the clip. Test the input before the window, inside it, and after it.
+- [The Action Elite — psychology of feel](https://theactionelite.com/the-psychology-of-feel-in-combat-games/) and [Socratopia, chapter 13](https://www.socratopia.app/library/game-design-compelling-en/chapter-13) — a heavier or more important impact earns a longer pause. A fast string only tolerates a short one.
+
+What this round takes from that: the existing 145 ms buffer stays (it is the floor, slightly generous). Light and heavy each keep one timestamp, and the newer one wins. Dodge, burrow, and pounce cancel recovery and beat a buffered swing on that step. Three routes are always available to a mash (light-light-light) and to players who spend the heavy (light-light-heavy, heavy-heavy, plus heavy-then-light). Whiffing the link ends the route. Light hit-stop stays short; heavies and a poise break use the longer freeze.
+
+### Poise, hit-stop, and knockback
+
+Sources:
+
+- [Genome of Games — poise and stagger break](https://genome-of-games.vercel.app/feature/poise-and-stagger-break/) — poise is a second bar. Emptying it opens a punish. A hidden bar is hard to learn, so a boss should show the meter.
+- [Solana Garden — melee combat systems](https://solana.garden/guides/game-melee-combat-systems-explained/) — poise, hitstun, and knockback are tuned together. A heavy drains more poise and pushes farther. Trash can break on one heavy. Clamp the push so a launch does not end the fight off-camera.
+- [Sifu deep dive](https://steventus.substack.com/p/deep-design-dive-sifu) — posture builds from attacks and decays. A break is the moment a punish exists. Some attacks are worth more posture than their damage suggests.
+
+What this round takes from that: every creature has a poise bar that decays if you leave it alone. Heavies, charged heavies, a parry, and a block add more than a light. Filling it reuses the existing stunned state as the punish window (extra damage) and plays the long hit-stop, a yellow flash, knockback, and rumble. The Keeper and the Moss Warden draw the bar on the HUD. Everyone else grows the yellow ground ring they already own, so a tell and a poise ring are not on screen together. The boss knockback stays tiny so the Warden is not launched out of the arena.
+
+### Aim assist without a camera lock
+
+Sources:
+
+- [Solana Garden — lock-on](https://solana.garden/guides/game-lock-on-targeting-systems-explained/) — a soft lock scores distance and facing, and a stick override wins.
+- [Game Design Skills — combat design](https://gamedesignskills.com/game-design/combat-design/) — soft lock turns the attack toward the best target and does not orbit the camera. Hard lock is a camera mode.
+
+This diorama aims with the mouse or the right stick, and the camera stays on the garden. A swing nudges yaw toward a foe already inside a short cone. A strong aim only allows a small correction. There is no camera lock.
+
+### Where the buttons go
+
+Sources:
+
+- [DualAnalog — controller button layouts](https://www.dualanalog.com/how-to-improve-controller-button-layouts/) — put the action you press most on the right trigger so the thumb can stay on the right stick. The bumper takes the less frequent heavy. Face buttons stay for the rest.
+- [ResetEra — face buttons vs shoulders](https://www.resetera.com/threads/face-buttons-vs-shoulder-buttons-to-attack-in-games-whats-your-preference.777245/) and [ResetEra — melee on a controller](https://www.resetera.com/threads/in-a-game-with-melee-combat-how-do-you-attack-on-a-controller.818376/) — shoulders fit a game that also asks you to aim. Face buttons fit a mash-heavy character-action game. Dodge stays on the right face button.
+- [r/soulslikes — light and heavy on face buttons or R1/R2](https://www.reddit.com/r/soulslikes/comments/1uf92ka/lightheavy_attack_on_xysquaretriangle_or_rbrtr1r2/) (25 June 2026) — R1/R2 when the attacks are commitments. Face buttons when the system is a long string (Devil May Cry, Nioh). Dodge stays on B / Circle.
+
+This slice aims with the right stick, and the light string is the common press, so light sits on RT. Heavy sits on RB. A stays a light alias so menu confirm and an old mash still swing. B stays dodge. Garden keeps block on LB and Sight on Y. Shield still only swaps those two. Keyboard light stays click / J. Heavy is H or the middle mouse button, and holding it charges. The save still only knows `garden` or `shield`, so old settings keep loading.
