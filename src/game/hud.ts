@@ -16,10 +16,14 @@ import {
 import { hintLine, MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
 import type { NavDir } from '../input';
 
+type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
+
 export interface HudCallbacks {
   onQualityChange: (q: QualityTier) => void;
   onMoodChange: (m: MoodId) => void;
   onSettingsChange: (patch: Partial<PlayerSettings>) => void;
+  onSetMusicVolume: (v: number) => void;
+  onSetSfxVolume: (v: number) => void;
   onCharmPick: (id: CharmId) => void;
   onBuyBlessing: (id: BlessingId) => void;
   onNewRun: () => void;
@@ -82,6 +86,10 @@ export class Hud {
   private modifierRow: HTMLElement;
   private optVolume: HTMLInputElement;
   private volReadout: HTMLElement;
+  private optMusic: HTMLInputElement;
+  private musicReadout: HTMLElement;
+  private optSfx: HTMLInputElement;
+  private sfxReadout: HTMLElement;
   private optMotion: HTMLInputElement;
   private optTouch: HTMLSelectElement;
   private charmStrip: HTMLElement;
@@ -155,6 +163,10 @@ export class Hud {
     this.modifierRow = must('#modifier-row');
     this.optVolume = must('#opt-volume') as HTMLInputElement;
     this.volReadout = must('#vol-readout');
+    this.optMusic = must('#set-music') as HTMLInputElement;
+    this.musicReadout = must('#music-readout');
+    this.optSfx = must('#set-sfx') as HTMLInputElement;
+    this.sfxReadout = must('#sfx-readout');
     this.optMotion = must('#opt-motion') as HTMLInputElement;
     this.optTouch = must('#opt-touch') as HTMLSelectElement;
     this.charmStrip = must('#charm-strip');
@@ -241,6 +253,16 @@ export class Hud {
       const masterVolume = Number(this.optVolume.value) / 100;
       this.volReadout.textContent = `${this.optVolume.value}%`;
       this.callbacks?.onSettingsChange({ masterVolume });
+    });
+    this.optMusic.addEventListener('input', () => {
+      const musicVolume = Number(this.optMusic.value) / 100;
+      this.musicReadout.textContent = `${this.optMusic.value}%`;
+      this.callbacks?.onSetMusicVolume(musicVolume);
+    });
+    this.optSfx.addEventListener('input', () => {
+      const sfxVolume = Number(this.optSfx.value) / 100;
+      this.sfxReadout.textContent = `${this.optSfx.value}%`;
+      this.callbacks?.onSetSfxVolume(sfxVolume);
     });
     this.optTouch.addEventListener('change', () => {
       this.callbacks?.onSettingsChange({ touchControls: this.optTouch.value as TouchMode });
@@ -382,6 +404,13 @@ export class Hud {
     const pct = Math.round(Math.min(1, Math.max(0, settings.masterVolume)) * 100);
     this.optVolume.value = String(pct);
     this.volReadout.textContent = `${pct}%`;
+    const audioSettings = settings as AudioSettings;
+    const musicPct = Math.round(Math.min(1, Math.max(0, audioSettings.musicVolume ?? 0.8)) * 100);
+    this.optMusic.value = String(musicPct);
+    this.musicReadout.textContent = `${musicPct}%`;
+    const sfxPct = Math.round(Math.min(1, Math.max(0, audioSettings.sfxVolume ?? 0.8)) * 100);
+    this.optSfx.value = String(sfxPct);
+    this.sfxReadout.textContent = `${sfxPct}%`;
     this.optTouch.value = settings.touchControls;
     const deadPct = Math.round(settings.deadzone * 100);
     this.optDeadzone.value = String(deadPct);

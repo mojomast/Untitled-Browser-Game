@@ -14,6 +14,7 @@ import { createAmbientParticles } from '../render/particles';
 import { createPipeline, type QualityTier } from '../render/pipeline';
 import { AudioBus } from './audio';
 import { createRig, fitRig, triggerFocusPull, updateRig, type Rig } from './cameraRig';
+import { combatLevel, type CombatInput } from './sound/cues';
 import { BuildState, charmById, type CharmId } from './charms';
 import { Feel } from './feel';
 import { Hud } from './hud';
@@ -46,6 +47,7 @@ import {
   RELIC_GOAL,
   RUSH_PACE_SEC,
   ProgressionStore,
+  type PlayerSettings,
   type RunModifier,
   type TouchMode,
 } from './progression';
@@ -63,7 +65,14 @@ import {
   MAP_ROWS,
 } from './metro';
 import { applyMoodToWorld, applyShortcuts, buildWorld, createRng, resetWorld, type World } from './world';
-import { ZONES } from './zones';
+import { ZONES, zoneAt } from './zones';
+
+type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
+
+function audioVolume(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0.8;
+  return Math.min(1, Math.max(0, value));
+}
 
 const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow']);
 
@@ -155,6 +164,9 @@ export function createPilot(
   isWebGPU: boolean,
 ): Pilot {
   const store = new ProgressionStore();
+  const audioSettings = store.data.settings as AudioSettings;
+  audioSettings.musicVolume = audioVolume(audioSettings.musicVolume);
+  audioSettings.sfxVolume = audioVolume(audioSettings.sfxVolume);
   const initialQuality: QualityTier = store.data.settings.quality ?? (isWebGPU ? 'high' : 'medium');
 
   let seed = 2028 + ((store.data.totalRuns * 137) % 8999);
@@ -174,6 +186,10 @@ export function createPilot(
   const sparks = new Sparks(scene, 56);
   const feel = new Feel();
   const audio = new AudioBus();
+  const combatInput: CombatInput = { awakeFoes: 0, bossActive: false, nearestFoe: Infinity, playerHpFrac: 1 };
+  let audioZone = '';
+  let bossFightHeard = false;
+  let keeperFightHeard = false;
   const build = new BuildState();
   const pipeline = createPipeline(renderer, scene, rig.camera, selected, atmo, initialQuality, mood);
 
@@ -232,6 +248,8 @@ export function createPilot(
     pipeline.setReducedFlash(s.reducedFlash || s.reducedMotion);
     atmo.highContrast.value = s.highContrast ? 1 : 0;
     audio.setVolume(s.masterVolume);
+    audio.setMusicVolume(audioVolume(audioSettings.musicVolume));
+    audio.setSfxVolume(audioVolume(audioSettings.sfxVolume));
     hud.syncSettings(s, pipeline.getQuality(), mood);
     hud.setTouchVisible(wantsTouch(s.touchControls));
     refreshAmbient();
@@ -417,6 +435,7 @@ export function createPilot(
         store.save();
         syncAbilities();
         audio.ability();
+        audio.stinger('ability');
         hud.say('The Keeper drops a gale feather. Stand on the launch stone and press Z to glide.', 3.8);
         hud.showCoach(
           'glide',
@@ -534,6 +553,7 @@ export function createPilot(
     },
     onBreak: (actor) => {
       audio.stun();
+      audio.duck();
       feel.freeze(TUNE.hitstopParry);
       feel.shake(0.55);
       input.rumble(0.85, 1, 160, !store.data.settings.rumble);
@@ -549,6 +569,16 @@ export function createPilot(
     onMoodChange: (m) => applyMood(m, true),
     onSettingsChange: (patch) => {
       Object.assign(store.data.settings, patch);
+      store.save();
+      applySettings();
+    },
+    onSetMusicVolume: (v) => {
+      audioSettings.musicVolume = audioVolume(v);
+      store.save();
+      applySettings();
+    },
+    onSetSfxVolume: (v) => {
+      audioSettings.sfxVolume = audioVolume(v);
       store.save();
       applySettings();
     },
@@ -673,10 +703,12 @@ export function createPilot(
     hud.showPause(false);
     hud.showHelp(false);
     mode = 'play';
+    audio.setPaused(false);
   }
 
   function abandonToTitle(): void {
     mode = 'title';
+    audio.setPaused(false);
     needsFresh = true;
     hud.clearOverlays();
     hud.showTitle(true, store);
@@ -685,11 +717,13 @@ export function createPilot(
   function openPause(): void {
     if (mode !== 'play') return;
     mode = 'pause';
+    audio.setPaused(true);
     hud.showPause(true);
   }
 
   function start(): void {
     if (mode === 'play' || mode === 'pause' || mode === 'charm') return;
+    audio.setPaused(false);
     if (needsFresh || mode === 'recap') {
       needsFresh = false;
       restart(true);
@@ -708,6 +742,9 @@ export function createPilot(
 
   function restart(newSeed = true): void {
     audio.unlock();
+    audio.setPaused(false);
+    bossFightHeard = false;
+    keeperFightHeard = false;
     if (newSeed) {
       seed = Math.floor(1000 + Math.random() * 8999);
       applyMood(moodForSeed(seed).id, false);
@@ -815,6 +852,7 @@ export function createPilot(
       store.save();
       syncAbilities();
       audio.ability();
+      audio.stinger('ability');
       hud.say('The mound gives way. Hold a direction and press C to burrow.', 3.4);
       hud.showCoach(
         'burrow',
@@ -829,6 +867,7 @@ export function createPilot(
       store.save();
       syncAbilities();
       audio.ability();
+      audio.stinger('ability');
       hud.say('The root tender lends Foxfire Sight. Hold G to reveal what the garden hides.', 3.6);
       hud.showCoach(
         'sight',
@@ -879,10 +918,13 @@ export function createPilot(
         addScore(90);
         const lit = litBraziers();
         if (lit >= world.braziers.length) {
+          const pounceLearned = !store.data.pounceUnlocked;
           store.data.pounceUnlocked = true;
           store.save();
           syncAbilities();
           audio.quest();
+          audio.stinger('clear');
+          if (pounceLearned) audio.stinger('ability');
           triggerFocusPull(rig, 0, 21.05, 1.05, 0.55);
           hud.say('The moth lends you Foxfire Pounce. Face the water and press Q.', 3.6);
           hud.showCoach(
@@ -957,6 +999,7 @@ export function createPilot(
           const heart = world.relics.find((r) => r.id === 3);
           if (heart) heart.mesh.visible = true;
           audio.gate();
+          audio.stinger('clear');
           triggerFocusPull(rig, 0, 25.2, 1.1, 0.6);
           addScore(220);
           hud.say('The reed gate lifts. The Lantern Heart is yours to take.', 3.2);
@@ -975,12 +1018,15 @@ export function createPilot(
     ) {
       world.keeper.thanked = true;
       questDone = true;
+      const pounceLearned = !store.data.pounceUnlocked;
       store.data.pounceUnlocked = true;
       store.save();
       syncAbilities();
       addShards(14);
       addScore(320, false);
       audio.quest();
+      audio.stinger('clear');
+      if (pounceLearned) audio.stinger('ability');
       sparks.burst(world.keeper.x, 1.2, world.keeper.z, 16, '#fff1c4');
       hud.say('Mothkeeper: The fen rite is complete. Foxfire stays with you.', 3.8);
     }
@@ -1357,14 +1403,24 @@ export function createPilot(
     }
 
     if (result.playerHit) {
+      const bossBigHit = actors.some(
+        (actor) =>
+          actor.alive &&
+          actor.kind === 'boss' &&
+          actor.struck &&
+          actor.state === 'attack' &&
+          (actor.pattern === 'slam' || actor.pattern === 'charge'),
+      );
       damageTaken++;
       combo = 0;
       audio.hurt();
+      if (bossBigHit) audio.duck();
       feel.freeze(player.hp <= 0 ? TUNE.hitstopHeavy : TUNE.hitstopLight);
       feel.shake(player.hp <= 0 ? 0.6 : TUNE.shakeLight + 0.1);
       input.rumble(0.8, 0.9, 170, !store.data.settings.rumble);
       if (player.state === 'dead') {
         audio.die();
+        audio.stinger('death');
         finishRun(false);
         return;
       }
@@ -1402,6 +1458,7 @@ export function createPilot(
       if (!world.platesDone && platesReady && relicGateReady) {
         world.platesDone = true;
         audio.gate();
+        audio.stinger('clear');
         triggerFocusPull(rig, 0, -11.25, 1.15, 0.65);
         hud.say('The northern gate rises!', 2.6);
       } else if (!world.platesDone && platesReady && !relicGateReady && !relicGateTold) {
@@ -1457,6 +1514,7 @@ export function createPilot(
           addScore(250);
           addShards(10);
           audio.relic();
+          audio.stinger('secret');
           sparks.burst(relic.x, 0.65, relic.z, 18, '#ffe27a');
           sparks.ring(relic.x, relic.z, 2.4, '#ffe27a', 0.45);
           hud.say(`Secret Relic Found: ${relic.name} (${relicsFound}/${RELIC_GOAL})!`, 3.0);
@@ -1614,6 +1672,42 @@ export function createPilot(
       acc -= TUNE.step;
       steps++;
     }
+
+    const nextAudioZone = zoneAt(player.x, player.z);
+    if (nextAudioZone !== audioZone) {
+      audioZone = nextAudioZone;
+      audio.setZone(audioZone);
+    }
+    combatInput.awakeFoes = 0;
+    combatInput.bossActive = false;
+    combatInput.nearestFoe = Infinity;
+    combatInput.playerHpFrac = Math.max(0, player.hp) / Math.max(1, player.maxHp);
+    let bossFightNow = false;
+    let keeperFightNow = false;
+    for (const actor of actors) {
+      if (!actor.alive) continue;
+      const distance = Math.hypot(actor.x - player.x, actor.z - player.z);
+      if (distance <= 14) combatInput.awakeFoes++;
+      if (distance < combatInput.nearestFoe) combatInput.nearestFoe = distance;
+      if (!actor.aggro) continue;
+      if (actor.kind === 'boss') {
+        combatInput.bossActive = true;
+        bossFightNow = true;
+      } else if (actor.kind === 'keeper') {
+        combatInput.bossActive = true;
+        keeperFightNow = true;
+      }
+    }
+    if (bossFightNow && !bossFightHeard) {
+      bossFightHeard = true;
+      audio.stinger('boss');
+    }
+    if (keeperFightNow && !keeperFightHeard) {
+      keeperFightHeard = true;
+      audio.stinger('boss');
+    }
+    audio.setIntensity(combatLevel(combatInput));
+    audio.tick(realDt);
 
     // GPU compute updates for interactive reactive grass & atmospheric weather particles
     const moveAxis = input.moveAxis();
