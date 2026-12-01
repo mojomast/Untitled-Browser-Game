@@ -157,3 +157,4 @@ One row per pass, newest on top.
 | 2026-11-29 | Claude, for usr-frank | Added a draft phase table to Scope and milestones (Prototype, Vertical slice, Production, Polish and release); contents and gates are placeholders, dates TBD |
 | 2026-11-29 | Claude, for usr-frank | Set up the GitHub repo (usr-frank/Untitled-Browser-Game): three.js + TypeScript + Vite starter with a greybox room, placeholder player and angled camera; GitHub Pages deploy workflow; README and CLAUDE.md pointing to this spec. Stack stays a starting pick, not Decided. |
 | 2026-11-29 | Claude, for usr-frank | Created the skeleton: genre set to top-down 2.5D action-adventure, roles and stack proposed |
+| 2026-12-01 | Kimi bees, for Kyle | Little Fox Neon wave 2: dialogue with portraits, zone cards, barks, lore journal and bestiary, pacing curve, difficulty modes, ending, credits, results, achievements and NG+. Proposal only; see docs/pilots/little-fox-neon.md. |

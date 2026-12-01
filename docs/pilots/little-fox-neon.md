@@ -171,3 +171,15 @@ Still not a SPEC lock. Research is section (d) of [RESEARCH-grok-pass.md](RESEAR
 ## 9. Quest line and waypoint (proposal, 2026-12-01)
 
 [Bees] for Kyle. A data-driven quest chain (`src/game/quests.ts`) walks the player through each ability in gate order (Pounce, Burrow, Sight, Glide) and then the Gloam Keeper and the final boss, ten steps in all. Tests check that every step is reachable using only the abilities granted by earlier steps. An objective tracker shows step n/10, a toast marks each step, a screen-edge arrow points to the next waypoint on the shortest path (A* on a grid built from the walls, plus a zone route through the ability gates), and the map highlights the target. Progress is saved as `questStep` in the `little-fox-neon-v1` save; older saves start at the step their unlocks imply. Keyboard: O compacts the tracker, P re-pings the arrow. Gamepad: hold L3 to re-ping, Back opens the map with the objective. Reduced motion turns off the pulse. None of this is locked.
+
+## 10. Wave 2: story, journal, difficulty, and an ending (2026-12-01, still a proposal)
+
+Kimi bees for Kyle (t106u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swarm.md) sections 5-8.
+
+- **Story delivery:** a first-run intro, then a dialogue panel with storybook portraits from Kyle's [assetrizz](https://github.com/mojomast/assetrizz) (MIT) and typewriter text. The first press finishes the line, the next one moves on, Skip ends the scene, and nothing advances on a timer. A warm cast (the garden keeper Wella Thatch, a ferry captain, an orchard hand, a lamplighter, the old warden) has a start scene and a payoff for each of the 10 objectives. The fox stays silent.
+- **Zone title cards** on first entry. **NPC barks** as you pass, with a cooldown.
+- **Lore and journal (B / Journal button):** lore pages hidden around the zones as glowing pages, a naturalist's bestiary that unlocks at 1/4/10 kills, stats, and a completion %.
+- **Pacing:** an intensity curve with calm zones that never spawn foes, a reward on every stretch of the route, and a calm music hold after peak fights.
+- **Difficulty:** Story / Normal / Hard in Settings, applied immediately. They change telegraph length and damage. Text speed is also in Settings.
+- **Ending:** the Moss Warden's defeat plays the ending, then credits, then a results card (rank, time, deaths, lore, completion, achievements) with **New Game+** (the codex is kept, the world resets with tougher, remixed foes) or Title.
+- **Achievements:** 12+, earned by finishing, playing deathless, Hard, NG+, lore, combos and more.
