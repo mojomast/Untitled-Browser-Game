@@ -18,7 +18,7 @@ export const LAYERS = ['core', 'content', 'ports', 'render', 'platform', 'ui', '
 // Who may import whom. Engine-neutral layers come first; app is the composition root.
 export const ALLOWED = {
   content: ['content'], // plus `import type` from core
-  core: ['core', 'content'],
+  core: ['core', 'content'], // plus `import type` from ports
   ports: ['ports', 'core', 'content'],
   render: ['render', 'ports', 'core', 'content'],
   platform: ['platform', 'ports', 'core', 'content'],
@@ -34,7 +34,7 @@ export const PURE = new Set(['core', 'content', 'ports']);
 export const LEGACY_LAYER = {
   // pure rules and state
   'achievements.ts': 'core', 'areadress.ts': 'core', 'bestiary.ts': 'core', 'codex.ts': 'core',
-  'collision.ts': 'core', 'extrasave.ts': 'core', 'gear.ts': 'core', 'mapfog.ts': 'core',
+  'coach.ts': 'core', 'collision.ts': 'core', 'extrasave.ts': 'core', 'gear.ts': 'core', 'mapfog.ts': 'core',
   'meta.ts': 'core', 'pacing.ts': 'core', 'qol.ts': 'core', 'quest.ts': 'core', 'region.ts': 'core',
   'relics.ts': 'core', 'rng.ts': 'core', 'roomsize.ts': 'core', 'runmods.ts': 'core',
   'scatter.ts': 'core', 'setpieces.ts': 'core', 'settings.ts': 'core', 'shop.ts': 'core',
@@ -42,14 +42,14 @@ export const LEGACY_LAYER = {
   'tune.ts': 'core', 'sound/cues.ts': 'core', 'sound/mix.ts': 'core', 'sound/score.ts': 'core',
   // three.js rendering
   'assets.ts': 'render', 'billboard.ts': 'render', 'foemodels.ts': 'render', 'materials.ts': 'render',
-  'particles.ts': 'render', 'post.ts': 'render', 'propkit.ts': 'render', 'vfx.ts': 'render',
+  'particles.ts': 'render', 'post.ts': 'render', 'projectiles.ts': 'render', 'propkit.ts': 'render', 'vfx.ts': 'render',
   // browser devices: keyboard, gamepad, Web Audio
   'input.ts': 'platform', 'pad.ts': 'platform', 'audio.ts': 'platform',
   // DOM overlays
   'hud.ts': 'ui', 'dialogue.ts': 'ui', 'endscreens.ts': 'ui', 'journal.ts': 'ui', 'minimap.ts': 'ui',
-  'qolui.ts': 'ui', 'settingsui.ts': 'ui', 'shopui.ts': 'ui', 'coach.ts': 'ui',
+  'qolui.ts': 'ui', 'settingsui.ts': 'ui', 'shopui.ts': 'ui',
   // simulation entities still fused with their three.js view (to be split)
-  'player.ts': 'mixed', 'enemy.ts': 'mixed', 'projectiles.ts': 'mixed', 'rooms.ts': 'mixed',
+  'player.ts': 'mixed', 'enemy.ts': 'mixed', 'rooms.ts': 'mixed',
   // composition root
   'game.ts': 'app', 'main.ts': 'app',
 };
@@ -57,9 +57,6 @@ export const LEGACY_LAYER = {
 // Known violations, each owned by a refactor slice in MODULARITY.md. Shrink only.
 // Entries match a violation line without its trailing "(...)" note.
 export const DEBT = [
-  // S3 storage port: pure modules that read or write localStorage directly
-  'meta.ts uses localStorage',
-  'runmods.ts uses localStorage',
 ];
 
 const FOLDER_LAYER = [['core/', 'core'], ['content/', 'content'], ['ports/', 'ports'], ['adapters/three/', 'render'], ['adapters/dom/', 'ui'], ['adapters/', 'platform']];
@@ -112,6 +109,8 @@ export function scan(root) {
       if (!tl) continue;
       // Content may borrow a type from core (erased at runtime), never a value.
       if (layer === 'content' && tl === 'core' && typeOnly) continue;
+      // Ports are the interfaces the core asks for (hexagonal style): core may name them as types.
+      if (layer === 'core' && tl === 'ports' && typeOnly) continue;
       if (!ALLOWED[layer].includes(tl)) found.push(`${rel} -> ${target} (${layer} imports ${tl}${typeOnly ? ', type-only' : ''})`);
     }
     if (PURE.has(layer)) {
