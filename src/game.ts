@@ -4257,6 +4257,11 @@ export async function createGame(hud: Hud): Promise<Game> {
           player.z = 0;
           focus.x = 0;
           focus.z = 0;
+          // A sealed arena starts once the knight is away from the entry point; model walking in from the edge.
+          if (room) {
+            arenaEntryX = room.bounds.minX + 2.2;
+            arenaEntryZ = room.bounds.maxZ - 2.2;
+          }
           hook.defeatAll();
         }
         return { before, after: currentQuestIndex() };

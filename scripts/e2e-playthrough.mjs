@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.url);
 const { chromium } = require('playwright');
-const STEP_TIMEOUT_MS = 60_000;
+const STEP_TIMEOUT_MS = 240_000; // sealed arenas run at game speed, which is slow under software rendering
 const target = process.argv[2];
 
 async function playthrough(url) {
