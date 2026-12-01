@@ -1,5 +1,7 @@
 /** Contextual, replayable hints. One line at a time; dismissed by doing the thing. */
 
+import type { KeyValueStore } from './ports/storage.ts';
+
 const KEY = 'pixel_knight_neon_coach_v1';
 
 export type CoachStep = 'move' | 'dodge' | 'strike' | 'riposte' | 'gate' | 'done';
@@ -16,9 +18,9 @@ const COPY: Record<Exclude<CoachStep, 'done'>, string> = {
 
 export type CoachEvent = 'move' | 'dodge' | 'strike' | 'riposte' | 'gate';
 
-export function loadCoach(): CoachStep {
+export function loadCoach(store: KeyValueStore): CoachStep {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = store.getItem(KEY);
     if (raw && (ORDER as readonly string[]).includes(raw)) return raw as CoachStep;
   } catch {
     // Ignore unreadable storage.
@@ -26,9 +28,9 @@ export function loadCoach(): CoachStep {
   return 'move';
 }
 
-export function saveCoach(step: CoachStep): void {
+export function saveCoach(step: CoachStep, store: KeyValueStore): void {
   try {
-    localStorage.setItem(KEY, step);
+    store.setItem(KEY, step);
   } catch {
     // Ignore private-mode / quota failures.
   }

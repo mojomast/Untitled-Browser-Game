@@ -3,6 +3,7 @@
  * Tuning numbers are placeholders for this pilot — not locked in SPEC.md.
  */
 import type { SeededRng } from './rng';
+import type { KeyValueStore } from './ports/storage.ts';
 
 const SETUP_KEY = 'pixel_knight_neon_setup_v1';
 
@@ -173,9 +174,9 @@ export function stackMult(oath: OathId, modifiers: readonly ModifierId[], field:
   return m;
 }
 
-export function loadSetup(): RunSetup {
+export function loadSetup(store: KeyValueStore): RunSetup {
   try {
-    const raw = localStorage.getItem(SETUP_KEY);
+    const raw = store.getItem(SETUP_KEY);
     if (!raw) return { oath: 'unbound', modifiers: [] };
     const parsed = JSON.parse(raw) as Partial<RunSetup>;
     const oath = OATHS.some((o) => o.id === parsed.oath) ? (parsed.oath as OathId) : 'unbound';
@@ -186,9 +187,9 @@ export function loadSetup(): RunSetup {
   }
 }
 
-export function saveSetup(setup: RunSetup): void {
+export function saveSetup(setup: RunSetup, store: KeyValueStore): void {
   try {
-    localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+    store.setItem(SETUP_KEY, JSON.stringify(setup));
   } catch {
     // Ignore private-mode / quota failures.
   }

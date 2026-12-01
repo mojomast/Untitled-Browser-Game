@@ -1,5 +1,6 @@
-import { EMPTY_GEAR, readGear, type WorldGear } from './gear';
+import { EMPTY_GEAR, readGear, type WorldGear } from './gear.ts';
 import type { QualityTier } from './core/types.ts';
+import type { KeyValueStore } from './ports/storage.ts';
 
 const META_KEY = 'pixel_knight_neon_meta_v1';
 const OPTS_KEY = 'pixel_knight_neon_opts_v1';
@@ -62,7 +63,7 @@ export type AccessibilityOpts = {
   rumble: boolean;
 };
 
-function defaultMeta(): MetaState {
+export function defaultMeta(): MetaState {
   return {
     shards: 0,
     bestScore: 0,
@@ -104,9 +105,9 @@ function defaultOpts(): AccessibilityOpts {
   };
 }
 
-export function loadMeta(): MetaState {
+export function loadMeta(store: KeyValueStore): MetaState {
   try {
-    const raw = localStorage.getItem(META_KEY);
+    const raw = store.getItem(META_KEY);
     if (!raw) return defaultMeta();
     const parsed = JSON.parse(raw) as Partial<MetaState>;
     const base = defaultMeta();
@@ -127,9 +128,9 @@ export function loadMeta(): MetaState {
   }
 }
 
-export function saveMeta(meta: MetaState): void {
+export function saveMeta(meta: MetaState, store: KeyValueStore): void {
   try {
-    localStorage.setItem(META_KEY, JSON.stringify(meta));
+    store.setItem(META_KEY, JSON.stringify(meta));
   } catch {
     // Ignore storage quota / private mode failures
   }
@@ -139,7 +140,7 @@ export function upgradeCost(def: MetaUpgradeDef, rank: number): number {
   return def.baseCost + rank * def.costStep;
 }
 
-export function buyUpgrade(meta: MetaState, key: MetaUpgradeKey): boolean {
+export function buyUpgrade(meta: MetaState, key: MetaUpgradeKey, store: KeyValueStore): boolean {
   const def = META_UPGRADES.find((u) => u.key === key);
   if (!def) return false;
   const rank = meta.upgrades[key] ?? 0;
@@ -148,7 +149,7 @@ export function buyUpgrade(meta: MetaState, key: MetaUpgradeKey): boolean {
   if (meta.shards < cost) return false;
   meta.shards -= cost;
   meta.upgrades[key] = rank + 1;
-  saveMeta(meta);
+  saveMeta(meta, store);
   return true;
 }
 
@@ -159,6 +160,7 @@ export function recordRunResult(
   maxCombo: number,
   won: boolean,
   dailySeed: string | null,
+  store: KeyValueStore,
 ): void {
   meta.runs += 1;
   if (won) meta.wins += 1;
@@ -169,12 +171,12 @@ export function recordRunResult(
     const prev = meta.dailyBest[dailySeed] ?? 0;
     if (score > prev) meta.dailyBest[dailySeed] = score;
   }
-  saveMeta(meta);
+  saveMeta(meta, store);
 }
 
-export function loadOpts(): AccessibilityOpts {
+export function loadOpts(store: KeyValueStore): AccessibilityOpts {
   try {
-    const raw = localStorage.getItem(OPTS_KEY);
+    const raw = store.getItem(OPTS_KEY);
     if (!raw) return defaultOpts();
     const parsed = JSON.parse(raw) as Partial<AccessibilityOpts>;
     return { ...defaultOpts(), ...parsed };
@@ -183,9 +185,9 @@ export function loadOpts(): AccessibilityOpts {
   }
 }
 
-export function saveOpts(opts: AccessibilityOpts): void {
+export function saveOpts(opts: AccessibilityOpts, store: KeyValueStore): void {
   try {
-    localStorage.setItem(OPTS_KEY, JSON.stringify(opts));
+    store.setItem(OPTS_KEY, JSON.stringify(opts));
   } catch {
     // Ignore storage failures
   }

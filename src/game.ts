@@ -155,6 +155,7 @@ import { TRAVEL_NODES, canTravel, unlockedNodes, type TravelNode } from './trave
 import { Minimap, type MapCellView, type MinimapState } from './minimap.ts';
 import { AutoSave, DamageNumbers, detectScheme, glyphFor, type DamageItem } from './qol.ts';
 import { DamageLayer, SaveIndicator, type DamagePalette } from './qolui.ts';
+import { localStore } from './adapters/storage-local.ts';
 
 const GRADES: Grade[] = ['hd2d', 'pixel', 'crt', 'clean'];
 const QUALITIES: QualityTier[] = ['low', 'medium', 'high', 'ultra'];
@@ -249,32 +250,32 @@ export async function createGame(hud: Hud): Promise<Game> {
   const backend: 'WebGPU' | 'WebGL2' = isWebGPU ? 'WebGPU' : 'WebGL2';
   console.info(`[pixel-knight-neon] renderer=${backend} particles=${isWebGPU ? 'WebGPU-Compute' : 'WebGL2-Instanced'}`);
 
-  const meta: MetaState = loadMeta();
+  const meta: MetaState = loadMeta(localStore);
   let save: CodexSave;
   try {
-    save = parseSave(localStorage.getItem(SAVE_KEY));
+    save = parseSave(localStore.getItem(SAVE_KEY));
   } catch {
     save = parseSave(null);
   }
   const saveCodex = (): void => {
     try {
-      localStorage.setItem(SAVE_KEY, serialize(save));
+      localStore.setItem(SAVE_KEY, serialize(save));
     } catch {
     }
   };
   let extra: ExtraSave;
   try {
-    extra = parseExtra(localStorage.getItem(EXTRA_KEY));
+    extra = parseExtra(localStore.getItem(EXTRA_KEY));
   } catch {
     extra = parseExtra(null);
   }
   const saveExtra = (): void => {
     try {
-      localStorage.setItem(EXTRA_KEY, serializeExtra(extra));
+      localStore.setItem(EXTRA_KEY, serializeExtra(extra));
     } catch {
     }
   };
-  const storedOpts = loadOpts() as AccessibilityOpts & { musicVolume?: number; sfxVolume?: number };
+  const storedOpts = loadOpts(localStore) as AccessibilityOpts & { musicVolume?: number; sfxVolume?: number };
   const opts: GameOpts = {
     ...storedOpts,
     musicVolume: Math.max(0, Math.min(1, storedOpts.musicVolume ?? 0.8)),
@@ -282,19 +283,19 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
   let settings: Settings = defaultSettings();
   try {
-    const rawSettings = localStorage.getItem(SETTINGS_KEY);
+    const rawSettings = localStore.getItem(SETTINGS_KEY);
     if (rawSettings) settings = parseSettings(rawSettings);
   } catch {
     // Unreadable settings fall back to the defaults.
   }
   const saveSettings = (): void => {
     try {
-      localStorage.setItem(SETTINGS_KEY, serializeSettings(settings));
+      localStore.setItem(SETTINGS_KEY, serializeSettings(settings));
     } catch {
       // Ignore private-mode quota failures.
     }
   };
-  const setup = loadSetup();
+  const setup = loadSetup(localStore);
   let oathId: OathId = setup.oath;
   let modifiers: ModifierId[] = setup.modifiers.slice();
 
@@ -391,7 +392,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const input = new Input();
   input.attach(renderer.domElement);
   input.setDeadzone(opts.deadzone);
-  let binds: Binds = loadBinds();
+  let binds: Binds = loadBinds(localStore);
   input.setBinds(binds);
   input.setBinds({ ...settings.binds });
   input.setGlyphScheme(settings.glyphs);
@@ -509,7 +510,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const minimap = new Minimap({ size: 160, corner: 'br' });
   let fog: FogGrid;
   try {
-    const rawFog = localStorage.getItem(FOG_KEY);
+    const rawFog = localStore.getItem(FOG_KEY);
     fog = rawFog
       ? FogGrid.parse(rawFog, MAP_MIN_X, MAP_MAX_X, MAP_MIN_Z, MAP_MAX_Z, 1)
       : new FogGrid(MAP_MIN_X, MAP_MAX_X, MAP_MIN_Z, MAP_MAX_Z, 1);
@@ -518,7 +519,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   }
   let markers: MarkerSet;
   try {
-    markers = MarkerSet.parse(localStorage.getItem(MARKER_KEY) ?? '');
+    markers = MarkerSet.parse(localStore.getItem(MARKER_KEY) ?? '');
   } catch {
     markers = new MarkerSet();
   }
@@ -545,14 +546,14 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const saveFog = (): void => {
     try {
-      localStorage.setItem(FOG_KEY, fog.serialize());
+      localStore.setItem(FOG_KEY, fog.serialize());
     } catch {
       // Ignore private-mode quota failures.
     }
   };
   const saveMarkers = (): void => {
     try {
-      localStorage.setItem(MARKER_KEY, markers.serialize());
+      localStore.setItem(MARKER_KEY, markers.serialize());
     } catch {
       // Ignore private-mode quota failures.
     }
@@ -631,7 +632,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   let wellPact: WellPact | null = null;
   let riposteGauge = 0;
   let paused = false;
-  let coachStep: CoachStep = loadCoach();
+  let coachStep: CoachStep = loadCoach(localStore);
   let perfectDodges = 0;
   let riposteCasts = 0;
   let damageTaken = 0;
@@ -915,7 +916,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     const next = advanceCoach(coachStep, event);
     if (next === coachStep) return;
     coachStep = next;
-    saveCoach(next);
+    saveCoach(next, localStore);
   };
 
   const addShake = (amount: number) => {
@@ -925,7 +926,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const applyQuality = (q: QualityTier) => {
     quality = q;
     opts.quality = q;
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     particles.setQuality(q);
     post.apply(grade, q);
     hud.quality(QUALITY_LABEL[q], q);
@@ -1323,7 +1324,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       for (const key of questBeats(prev, idx, QUEST_IDS)) queueScript(key);
       if (idx > (meta.questBest ?? 0)) {
         meta.questBest = idx;
-        saveMeta(meta);
+        saveMeta(meta, localStore);
       }
       if (!runOver) {
         const step = QUESTS[idx];
@@ -1334,7 +1335,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           else hud.questToast(`QUEST COMPLETE · ${QUESTS[prev].title}`, `Next: ${step.title}`, questHint(step, questGlyphs()), voice);
           if (!heard) {
             meta.questHeard = [...meta.questHeard, step.id];
-            saveMeta(meta);
+            saveMeta(meta, localStore);
           }
         }
       }
@@ -1509,7 +1510,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const grantWorldGear = (id: GearId, x: number, z: number): void => {
     if (hasGear(meta.gear, id)) return;
     meta.gear = grantGear(meta.gear, id);
-    saveMeta(meta);
+    saveMeta(meta, localStore);
     syncBuild();
     if (id === 'charm-slot') {
       player.maxHp += 1;
@@ -2148,7 +2149,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       audio.die();
       spawn(smokes, player.x, 0.2, player.z, 0.45);
     }
-    recordRunResult(meta, score, runShards, maxCombo, didWin, isDailyRun ? currentSeed : null);
+    recordRunResult(meta, score, runShards, maxCombo, didWin, isDailyRun ? currentSeed : null, localStore);
     extra.wallet = { ...extra.wallet, shards: 0 };
     saveExtra();
     hud.refreshMeta(meta, opts);
@@ -3225,7 +3226,7 @@ export async function createGame(hud: Hud): Promise<Game> {
             player.maxStamina += 15;
             player.stamina += 15;
           }
-          saveMeta(meta);
+          saveMeta(meta, localStore);
           runStats.secrets += 1;
           checkAchievements();
           audio.relic();
@@ -3561,10 +3562,10 @@ export async function createGame(hud: Hud): Promise<Game> {
       saveFog();
     }
     if (autoSave.tick(elapsed)) {
-      saveMeta(meta);
+      saveMeta(meta, localStore);
       saveCodex();
       saveExtra();
-      saveOpts(opts);
+      saveOpts(opts, localStore);
       saveIndicator.show();
     }
 
@@ -4012,18 +4013,18 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const setOath = (id: OathId) => {
     oathId = id;
-    saveSetup({ oath: oathId, modifiers });
+    saveSetup({ oath: oathId, modifiers }, localStore);
     hud.refreshSetup(oathId, modifiers);
   };
 
   const toggleModifier = (id: ModifierId) => {
     modifiers = modifiers.includes(id) ? modifiers.filter((m) => m !== id) : [...modifiers, id];
-    saveSetup({ oath: oathId, modifiers });
+    saveSetup({ oath: oathId, modifiers }, localStore);
     hud.refreshSetup(oathId, modifiers);
   };
 
   const buyMetaUpgrade = (key: MetaUpgradeKey) => {
-    if (buyUpgrade(meta, key)) {
+    if (buyUpgrade(meta, key, localStore)) {
       audio.relic();
       syncBuild();
       hud.refreshMeta(meta, opts);
@@ -4032,7 +4033,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const toggleOption = (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways' | 'rumble'>) => {
     opts[key] = !opts[key];
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     if (key === 'muted') audio.setMuted(opts.muted);
     hud.refreshMeta(meta, opts);
   };
@@ -4052,7 +4053,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const setDeadzone = (deadzone: number) => {
     opts.deadzone = Math.max(0.05, Math.min(0.45, deadzone));
     input.setDeadzone(opts.deadzone);
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     hud.refreshMeta(meta, opts);
   };
 
@@ -4060,7 +4061,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     input.armCapture((event) => {
       if (event.kind === 'key') binds = { ...binds, keys: { ...binds.keys, [action]: event.code } };
       else binds = { ...binds, pads: { ...binds.pads, [action]: event.index } };
-      saveBinds(binds);
+      saveBinds(binds, localStore);
       input.setBinds(binds);
       hud.refreshBinds(binds, input.device, input.mappingStandard);
     });
@@ -4068,7 +4069,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const resetBinds = () => {
     binds = defaultBinds();
-    saveBinds(binds);
+    saveBinds(binds, localStore);
     input.setBinds(binds);
     hud.refreshBinds(binds, input.device, input.mappingStandard);
   };
@@ -4080,21 +4081,21 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const setVolume = (volume: number) => {
     opts.volume = Math.max(0, Math.min(1, volume));
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     audio.setVolume(opts.volume);
     hud.refreshMeta(meta, opts);
   };
 
   const setMusicVolume = (volume: number) => {
     opts.musicVolume = Math.max(0, Math.min(1, volume));
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     audio.setMusicVolume(opts.musicVolume);
     hud.refreshMeta(meta, opts);
   };
 
   const setSfxVolume = (volume: number) => {
     opts.sfxVolume = Math.max(0, Math.min(1, volume));
-    saveOpts(opts);
+    saveOpts(opts, localStore);
     audio.setSfxVolume(opts.sfxVolume);
     hud.refreshMeta(meta, opts);
   };
@@ -4432,7 +4433,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     abandon,
     resetCoach: () => {
       coachStep = 'move';
-      saveCoach('move');
+      saveCoach('move', localStore);
       hud.coach(coachText('move', coachGlyphs()));
     },
     setStick: (x, z) => input.setStick(x, z),

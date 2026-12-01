@@ -4,16 +4,18 @@
  */
 
 import { defaultBinds, type Binds } from './core/actions.ts';
+import { localStore } from './adapters/storage-local.ts';
+import type { KeyValueStore } from './ports/storage.ts';
 
 export { ACTIONS, ACTION_LABEL, defaultBinds, actionGlyph, keyGlyph, padGlyph } from './core/actions.ts';
 export type { Action, Binds } from './core/actions.ts';
 
 const BIND_KEY = 'pixel_knight_neon_binds_v2';
 
-export function loadBinds(): Binds {
+export function loadBinds(store: KeyValueStore = localStore): Binds {
   const base = defaultBinds();
   try {
-    const raw = localStorage.getItem(BIND_KEY);
+    const raw = store.getItem(BIND_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<Binds>;
     return {
@@ -25,9 +27,9 @@ export function loadBinds(): Binds {
   }
 }
 
-export function saveBinds(binds: Binds): void {
+export function saveBinds(binds: Binds, store: KeyValueStore): void {
   try {
-    localStorage.setItem(BIND_KEY, JSON.stringify(binds));
+    store.setItem(BIND_KEY, JSON.stringify(binds));
   } catch {
     // Ignore private-mode quota failures.
   }
