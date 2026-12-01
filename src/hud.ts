@@ -75,6 +75,8 @@ export type HudCallbacks = {
   onBuyUpgrade: (key: MetaUpgradeKey) => void;
   onToggleOpt: (key: OptKey) => void;
   onSetVolume: (volume: number) => void;
+  onSetMusicVolume?: (volume: number) => void;
+  onSetSfxVolume?: (volume: number) => void;
   onSetDeadzone: (deadzone: number) => void;
   onArmRebind: (action: Action) => void;
   onResetBinds: () => void;
@@ -114,6 +116,7 @@ export type Hud = {
   quality: (text: string, id?: QualityTier) => void;
   backend: (text: string) => void;
   refreshMeta: (meta: MetaState, opts: AccessibilityOpts) => void;
+  bindAudioSettings: (onSetMusicVolume: (volume: number) => void, onSetSfxVolume: (volume: number) => void) => void;
   refreshSetup: (oath: OathId, modifiers: readonly ModifierId[]) => void;
   showRelicOffer: (offers: RelicDef[], owned: readonly RelicId[], selected: number) => void;
   showSanctuaryOffer: (options: SanctuaryOption[], selected: number) => void;
@@ -336,6 +339,16 @@ export function bindHud(cb: HudCallbacks): Hud {
   for (const el of volumeEls) {
     el.addEventListener('input', () => cb.onSetVolume(Number(el.value) / 100));
   }
+  let handleMusicVolume = (volume: number): void => cb.onSetMusicVolume?.(volume);
+  let handleSfxVolume = (volume: number): void => cb.onSetSfxVolume?.(volume);
+  const musicEls = ['opt-music', 'pause-music', 'set-music'].map((id) => document.getElementById(id) as HTMLInputElement);
+  const sfxEls = ['opt-sfx', 'pause-sfx', 'set-sfx'].map((id) => document.getElementById(id) as HTMLInputElement);
+  for (const el of musicEls) {
+    el.addEventListener('input', () => handleMusicVolume(Number(el.value) / 100));
+  }
+  for (const el of sfxEls) {
+    el.addEventListener('input', () => handleSfxVolume(Number(el.value) / 100));
+  }
   for (const id of ['set-deadzone', 'pause-deadzone']) {
     const el = document.getElementById(id) as HTMLInputElement;
     el.addEventListener('input', () => cb.onSetDeadzone(Number(el.value) / 100));
@@ -459,6 +472,11 @@ export function bindHud(cb: HudCallbacks): Hud {
     for (const [id, key] of checks) checkEls.get(id)!.checked = flag[key];
     const pct = String(Math.round(opts.volume * 100));
     for (const el of volumeEls) if (el.value !== pct && document.activeElement !== el) el.value = pct;
+    const audioOpts = opts as AccessibilityOpts & { musicVolume?: number; sfxVolume?: number };
+    const musicPct = String(Math.round((audioOpts.musicVolume ?? 0.8) * 100));
+    const sfxPct = String(Math.round((audioOpts.sfxVolume ?? 0.8) * 100));
+    for (const el of musicEls) if (el.value !== musicPct && document.activeElement !== el) el.value = musicPct;
+    for (const el of sfxEls) if (el.value !== sfxPct && document.activeElement !== el) el.value = sfxPct;
     const dead = String(Math.round(opts.deadzone * 100));
     for (const id of ['set-deadzone', 'pause-deadzone']) {
       const el = document.getElementById(id) as HTMLInputElement | null;
@@ -733,6 +751,11 @@ export function bindHud(cb: HudCallbacks): Hud {
     },
 
     refreshMeta: renderMeta,
+
+    bindAudioSettings: (onSetMusicVolume, onSetSfxVolume) => {
+      handleMusicVolume = onSetMusicVolume;
+      handleSfxVolume = onSetSfxVolume;
+    },
 
     refreshSetup: (oath, modifiers) => {
       document.querySelectorAll<HTMLButtonElement>('.oath-card').forEach((btn) => {

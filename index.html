@@ -66,7 +66,7 @@
       }
       .tag { border-color: #7eb6e0; color: #d5ecff; }
       #minimap, #map-grid { display: grid; gap: 3px; }
-      #minimap { grid-template-columns: repeat(4, 16px); grid-template-rows: repeat(4, 12px); margin-top: 4px; }
+      #minimap { grid-auto-columns: 14px; grid-auto-rows: 10px; margin-top: 4px; }
       .map-cell {
         background: #101622cc; border: 1px solid #3c4d6b; font-size: 9px; color: #d5e6f6;
         display: flex; align-items: center; justify-content: center;
@@ -74,7 +74,7 @@
       .map-cell.seen { opacity: 0.45; }
       .map-cell.visited { border-color: #e2b15a; background: #1c2438; }
       .map-cell.here { border-color: #7ce8ff; background: #163044; color: #fff; }
-      #map-grid { grid-template-columns: repeat(4, 86px); grid-template-rows: repeat(4, 64px); gap: 6px; margin: 8px 0; }
+      #map-grid { grid-auto-columns: 74px; grid-auto-rows: 52px; gap: 6px; margin: 8px 0; max-height: 70vh; overflow: auto; }
       #map-grid .map-cell { font-size: 11px; text-align: center; padding: 4px; line-height: 1.2; }
       #stamina-track { height: 6px; width: 120px; background: #141822; border: 1px solid #7ce8ff66; }
       #stamina-fill { height: 100%; width: 100%; background: #7ce8ff; }
@@ -491,6 +491,8 @@
           <label class="check"><input type="checkbox" id="opt-motion" /> Reduced motion</label>
           <label class="check"><input type="checkbox" id="opt-mute" /> Mute [M]</label>
           <label class="slider-row">Volume <input id="opt-volume" type="range" min="0" max="100" value="85" aria-label="Volume" /></label>
+          <label class="slider-row">Music <input id="opt-music" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Music volume" /></label>
+          <label class="slider-row">Effects <input id="opt-sfx" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Effects volume" /></label>
         </div>
       </div>
 
@@ -547,6 +549,8 @@
           </div>
           <div class="settings-grid">
             <label class="slider-row">Volume <input id="pause-volume" type="range" min="0" max="100" value="85" aria-label="Volume" /></label>
+            <label class="slider-row">Music <input id="pause-music" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Music volume" /></label>
+            <label class="slider-row">Effects <input id="pause-sfx" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Effects volume" /></label>
             <label class="check"><input type="checkbox" id="pause-shake" /> Soft screen shake</label>
             <label class="check"><input type="checkbox" id="pause-assist" /> Guardian Assist (−35% damage taken)</label>
             <label class="check"><input type="checkbox" id="pause-contrast" /> High-contrast telegraphs</label>
@@ -633,6 +637,8 @@
           <section id="panel-settings" class="panel" role="tabpanel" hidden>
             <div class="settings-grid">
               <label class="slider-row">Volume <input id="set-volume" type="range" min="0" max="100" value="85" aria-label="Master volume" /></label>
+              <label class="slider-row">Music <input id="set-music" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Music volume" /></label>
+              <label class="slider-row">Effects <input id="set-sfx" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Effects volume" /></label>
               <label class="check"><input type="checkbox" id="set-shake" /> Soft screen shake</label>
               <label class="check"><input type="checkbox" id="set-assist" /> Guardian Assist (−35% damage taken)</label>
               <label class="check"><input type="checkbox" id="set-contrast" /> High-contrast telegraphs</label>

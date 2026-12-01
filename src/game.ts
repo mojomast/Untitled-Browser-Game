@@ -19,6 +19,7 @@ import {
 } from 'three/webgpu';
 import { loadBank } from './assets';
 import { AudioBus } from './audio';
+import { combatLevel, type CombatInput } from './sound/cues';
 import { createBillboard, decayFlash, facingPose, lookYaw, type SpriteRig } from './billboard';
 import { hitsAny, lineClear, type AABB } from './collision';
 import { hasAnyStatus, strikeEnemy, updateEnemy, wakeBoss, type Enemy } from './enemy';
@@ -95,6 +96,11 @@ import { createPool, createRing, spawn, updateFlipbooks } from './vfx';
 const GRADES: Grade[] = ['hd2d', 'pixel', 'crt', 'clean'];
 const QUALITIES: QualityTier[] = ['low', 'medium', 'high', 'ultra'];
 
+type GameOpts = AccessibilityOpts & {
+  musicVolume: number;
+  sfxVolume: number;
+};
+
 export type Game = {
   startRun: (seed?: string) => void;
   startDaily: () => void;
@@ -106,6 +112,8 @@ export type Game = {
   buyMetaUpgrade: (key: MetaUpgradeKey) => void;
   toggleOption: (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways' | 'rumble'>) => void;
   setVolume: (volume: number) => void;
+  setMusicVolume: (volume: number) => void;
+  setSfxVolume: (volume: number) => void;
   setDeadzone: (deadzone: number) => void;
   armRebind: (action: Action) => void;
   resetBinds: () => void;
@@ -140,7 +148,12 @@ export async function createGame(hud: Hud): Promise<Game> {
   console.info(`[pixel-knight-neon] renderer=${backend} particles=${isWebGPU ? 'WebGPU-Compute' : 'WebGL2-Instanced'}`);
 
   const meta: MetaState = loadMeta();
-  const opts: AccessibilityOpts = loadOpts();
+  const storedOpts = loadOpts() as AccessibilityOpts & { musicVolume?: number; sfxVolume?: number };
+  const opts: GameOpts = {
+    ...storedOpts,
+    musicVolume: Math.max(0, Math.min(1, storedOpts.musicVolume ?? 0.8)),
+    sfxVolume: Math.max(0, Math.min(1, storedOpts.sfxVolume ?? 0.8)),
+  };
   const setup = loadSetup();
   let oathId: OathId = setup.oath;
   let modifiers: ModifierId[] = setup.modifiers.slice();
@@ -242,7 +255,15 @@ export async function createGame(hud: Hud): Promise<Game> {
   input.setBinds(binds);
   const audio = new AudioBus();
   audio.setVolume(opts.volume);
+  audio.setMusicVolume(opts.musicVolume);
+  audio.setSfxVolume(opts.sfxVolume);
   audio.setMuted(opts.muted);
+  const combatInput: CombatInput = {
+    awakeFoes: 0,
+    bossActive: false,
+    nearestFoe: Infinity,
+    playerHpFrac: 1,
+  };
 
   const raycaster = new Raycaster();
   const ndc = new Vector2();
@@ -316,6 +337,25 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const focus = { x: 0, z: 6 };
   const buffers: Buffers = { attack: 0, heavy: 0, dodge: 0, spin: 0, javelin: 0 };
+
+  const tickAudio = (dt: number) => {
+    if (!paused && !mapOpen) {
+      combatInput.awakeFoes = 0;
+      combatInput.bossActive = false;
+      combatInput.nearestFoe = Infinity;
+      combatInput.playerHpFrac = Math.max(0, Math.min(1, player.hp / Math.max(1, player.maxHp)));
+      if (room) {
+        for (const enemy of room.enemies) {
+          if (!enemy.alive || !enemy.awake) continue;
+          combatInput.awakeFoes += 1;
+          combatInput.nearestFoe = Math.min(combatInput.nearestFoe, Math.hypot(enemy.x - player.x, enemy.z - player.z));
+          if (enemy.kind === 'boss' || enemy.kind === 'seneschal') combatInput.bossActive = true;
+        }
+      }
+      audio.setIntensity(combatLevel(combatInput));
+    }
+    audio.tick(dt);
+  };
 
   const projectToScreen = (x: number, y: number, z: number): { x: number; y: number; visible: boolean } => {
     projVec.set(x, y, z).project(camera);
@@ -464,6 +504,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (kind === 'boss') {
       const boss = room.enemies.find((e) => e.kind === 'boss');
       if (boss) wakeBoss(boss);
+      audio.stinger('boss');
     }
 
     hud.room(index, TOTAL_ROOMS, bp.title, currentSeed, isDailyRun);
@@ -484,6 +525,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const enterArea = (id: AreaId, from: Dir | null) => {
     const def = areaById(id);
+    audio.setArea(id);
     disposeRoom(scene, room);
     resetBursts();
     const use = rulesFor();
@@ -560,6 +602,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       const boss = room.enemies.find((e) => e.kind === 'boss');
       if (boss) wakeBoss(boss);
     }
+    if (def.boss || def.miniboss) audio.stinger('boss');
     hud.room(Math.max(0, visited.size - 1), AREA_COUNT, bp.title, currentSeed, isDailyRun);
     if (started) {
       hud.flashRoomBanner(bp.title, def.grant && !verbs.has(def.grant)
@@ -573,6 +616,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const tryRevive = () => {
+    audio.stinger('death');
     if (revives > 0 && checkpoint) {
       revives -= 1;
       player.alive = true;
@@ -846,6 +890,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     buffers.javelin = 0;
 
     audio.unlock();
+    audio.setPaused(false);
     audio.startDrone();
     hud.title(false, currentSeed, meta, opts);
     hud.hideModal();
@@ -1504,6 +1549,7 @@ export async function createGame(hud: Hud): Promise<Game> {
             applyPlayerHurt(1, dirX, dirZ, 6.4);
           }
         } else if (enemy.kind === 'boss') {
+          audio.duck();
           // Boss shockwave annulus: safe up close!
           if (dist > 1.15 && dist < 3.65) {
             const dirX = dist > 0.001 ? dx / dist : 0;
@@ -1562,6 +1608,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         }
       } else if (enemy.cue === 'break') {
         audio.shatter();
+        audio.duck();
         input.rumble(0.85, 0.55, 170, opts.rumble && !opts.reducedMotion);
         floatAt(enemy.x, 1.9, enemy.z, 'BREAK', 'crit');
         particles.emitBurst(enemy.x, 1.1, enemy.z, 22, 'spark', 0xffe08a, 5.2);
@@ -1633,6 +1680,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           player.hp = Math.min(player.maxHp, player.hp + 1);
           spawn(heals, player.x, 0.1, player.z, 0.4);
         }
+        audio.stinger('clear');
         audio.door();
         openRelicModal();
       }
@@ -1667,6 +1715,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           verbs.add(extra.verb as Verb);
           player.phaseVerb = verbs.has('phase');
           audio.relic();
+          audio.stinger('grant');
           particles.emitBurst(extra.x, 1.1, extra.z, 24, 'loot', 0x9cefff, 4.4);
           floatAt(extra.x, 1.8, extra.z, verbName(extra.verb as Verb), 'relic');
           pushTags();
@@ -1683,6 +1732,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           }
           saveMeta(meta);
           audio.relic();
+          audio.stinger('secret');
           floatAt(extra.x, 1.8, extra.z, extra.secret === 'health' ? 'HEALTH SHARD' : 'STAMINA SHARD', 'relic');
         }
       }
@@ -1945,6 +1995,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const frame = (now: number) => {
     const rawDt = Math.min(0.05, Math.max(0, (now - lastMs) / 1000));
     lastMs = now;
+    tickAudio(rawDt);
 
     if (opts.reducedMotion) {
       slowmoT = 0;
@@ -1989,7 +2040,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
     if (edges.map && modalMode === 'none' && !runOver) {
       mapOpen = !mapOpen;
-      if (mapOpen) paused = false;
+      if (mapOpen) setPaused(false);
       hud.mapOpen(mapOpen);
       hud.paused(paused);
     }
@@ -2176,6 +2227,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const setPaused = (on: boolean) => {
     if (!started || runOver) return;
     paused = on;
+    audio.setPaused(on);
     hud.paused(on);
   };
 
@@ -2265,8 +2317,23 @@ export async function createGame(hud: Hud): Promise<Game> {
     hud.refreshMeta(meta, opts);
   };
 
+  const setMusicVolume = (volume: number) => {
+    opts.musicVolume = Math.max(0, Math.min(1, volume));
+    saveOpts(opts);
+    audio.setMusicVolume(opts.musicVolume);
+    hud.refreshMeta(meta, opts);
+  };
+
+  const setSfxVolume = (volume: number) => {
+    opts.sfxVolume = Math.max(0, Math.min(1, volume));
+    saveOpts(opts);
+    audio.setSfxVolume(opts.sfxVolume);
+    hud.refreshMeta(meta, opts);
+  };
+
   const abandon = () => {
     paused = false;
+    audio.setPaused(false);
     started = false;
     runOver = false;
     modalMode = 'none';
@@ -2289,6 +2356,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   hud.ready(reachProblems.length ? `Map audit: ${reachProblems.join('; ')}` : 'Ready · pick an oath, then begin');
   hud.refreshBinds(binds, 'key', true);
   hud.title(true, currentSeed, meta, opts);
+  hud.bindAudioSettings(setMusicVolume, setSfxVolume);
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
@@ -2386,6 +2454,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     buyMetaUpgrade,
     toggleOption,
     setVolume,
+    setMusicVolume,
+    setSfxVolume,
     setDeadzone,
     armRebind,
     resetBinds,
