@@ -1,14 +1,15 @@
 import type { AABB } from './collision';
-import { contains, moveCircle } from './collision';
+import { contains, hitsAny, moveCircle } from './collision';
 import type { SpriteRig } from './billboard';
-import { createLane } from './vfx';
-import type { Mesh } from 'three/webgpu';
+import { createDangerDisc, createLane, type TelegraphLane, type TelegraphRing } from './vfx';
 
-export type Kind = 'grunt' | 'boss';
+export type EnemyKind = 'beetle' | 'skeleton' | 'wisp' | 'golem' | 'boss';
 
 export type Enemy = {
   id: number;
-  kind: Kind;
+  kind: EnemyKind;
+  isElite: boolean;
+  name: string;
   x: number;
   z: number;
   r: number;
@@ -18,9 +19,9 @@ export type Enemy = {
   facingZ: number;
   vx: number;
   vz: number;
-  state: 'sleep' | 'idle' | 'patrol' | 'tele' | 'charge' | 'slam' | 'recover' | 'hurt' | 'dead';
+  state: 'sleep' | 'idle' | 'patrol' | 'tele' | 'charge' | 'slash' | 'cast' | 'slam' | 'recover' | 'hurt' | 'dead';
   stateT: number;
-  teleKind: 'charge' | 'slam';
+  teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova';
   teleDur: number;
   recoverDur: number;
   chargeDur: number;
@@ -30,146 +31,102 @@ export type Enemy = {
   goalX: number;
   goalZ: number;
   home: AABB;
-  spawnX: number;
-  spawnZ: number;
   touchCd: number;
   invuln: number;
   pattern: number;
-  slammed: boolean;
+  triggered: boolean;
   awake: boolean;
   alive: boolean;
-  cue: 'impact' | 'die' | 'roar' | null;
+  // Status effects & breach
+  burnT: number;
+  burnTick: number;
+  chillT: number;
+  shockT: number;
+  wallSlamCd: number;
+  cue: 'impact' | 'slashHit' | 'firebolt' | 'novaBolts' | 'burnTick' | 'wallSlam' | 'die' | 'roar' | null;
   rig: SpriteRig;
-  lane: Mesh;
+  lane: TelegraphLane;
+  disc: TelegraphRing;
 };
 
-let nextId = 1;
+let nextEnemyId = 1;
 
-function make(
-  kind: Kind,
+export function createEnemy(
+  kind: EnemyKind,
   x: number,
   z: number,
   rig: SpriteRig,
   home: AABB,
+  isElite = false,
+  hpScale = 1,
 ): Enemy {
-  const boss = kind === 'boss';
-  const lane = createLane();
+  const lane = createLane(kind === 'skeleton' ? 1.15 : 0.85, kind === 'skeleton' ? 2.4 : 5.4);
+  const disc = createDangerDisc();
+
+  const baseHp = kind === 'boss' ? 18 : kind === 'golem' ? 8 : kind === 'beetle' ? 4 : kind === 'wisp' ? 3 : 3;
+  const maxHp = Math.max(2, Math.round(baseHp * (isElite ? 1.65 : 1) * hpScale));
+  const r = kind === 'boss' ? 1.05 : kind === 'golem' ? 0.78 : kind === 'beetle' ? 0.56 : 0.46;
+
+  if (isElite) {
+    rig.tint.value.set(1.22, 0.82, 1.25);
+  } else if (kind === 'boss') {
+    rig.tint.value.set(1.12, 0.9, 0.72);
+  } else if (kind === 'wisp') {
+    rig.emissive.value.set(0.85, 0.35, 0.08);
+  } else if (kind === 'beetle') {
+    rig.tint.value.set(0.86, 1.06, 0.84);
+  }
+
+  const names: Record<EnemyKind, string> = {
+    beetle: isElite ? 'Obsidian Beetle' : 'Armored Beetle',
+    skeleton: isElite ? 'Dread Skeleton' : 'Bone Skeleton',
+    wisp: isElite ? 'Inferno Wisp' : 'Fire Wisp',
+    golem: isElite ? 'Runic Golem' : 'Stone Golem',
+    boss: 'Sovereign Beetle',
+  };
+
   return {
-    id: nextId++,
+    id: nextEnemyId++,
     kind,
+    isElite,
+    name: names[kind],
     x,
     z,
-    r: boss ? 1.02 : 0.56,
-    hp: boss ? 9 : 3,
-    maxHp: boss ? 9 : 3,
+    r,
+    hp: maxHp,
+    maxHp,
     facingX: 0,
     facingZ: 1,
     vx: 0,
     vz: 0,
-    state: boss ? 'sleep' : 'patrol',
+    state: kind === 'boss' ? 'sleep' : 'patrol',
     stateT: 0,
     teleKind: 'charge',
     teleDur: 0.5,
     recoverDur: 0.5,
-    chargeDur: boss ? 0.62 : 0.42,
-    chargeSpeed: boss ? 9.2 : 7.6,
+    chargeDur: kind === 'boss' ? 0.62 : 0.44,
+    chargeSpeed: kind === 'boss' ? 9.5 : 7.8,
     attackX: 0,
     attackZ: 1,
     goalX: x,
     goalZ: z,
     home,
-    spawnX: x,
-    spawnZ: z,
     touchCd: 0,
     invuln: 0,
     pattern: 0,
-    slammed: false,
-    awake: !boss,
+    triggered: false,
+    awake: kind !== 'boss',
     alive: true,
+    burnT: 0,
+    burnTick: 0,
+    chillT: 0,
+    shockT: 0,
+    wallSlamCd: 0,
     cue: null,
     rig,
     lane,
+    disc,
   };
-}
-
-export function createGrunt(x: number, z: number, rig: SpriteRig, home: AABB): Enemy {
-  return make('grunt', x, z, rig, home);
-}
-
-export function createBoss(x: number, z: number, rig: SpriteRig, home: AABB): Enemy {
-  const e = make('boss', x, z, rig, home);
-  e.rig.tint.value.set(1.08, 0.92, 0.72);
-  return e;
-}
-
-export function resetEnemy(e: Enemy): void {
-  e.x = e.spawnX;
-  e.z = e.spawnZ;
-  e.hp = e.maxHp;
-  e.facingX = 0;
-  e.facingZ = 1;
-  e.vx = 0;
-  e.vz = 0;
-  e.state = e.kind === 'boss' ? 'sleep' : 'patrol';
-  e.stateT = 0;
-  e.touchCd = 0;
-  e.invuln = 0;
-  e.pattern = 0;
-  e.slammed = false;
-  e.awake = e.kind !== 'boss';
-  e.alive = true;
-  e.cue = null;
-  e.lane.visible = false;
-  e.rig.mesh.visible = true;
-  e.rig.scaleX.value = 1;
-  e.rig.scaleY.value = 1;
-  e.rig.flash.value = 0;
-  e.rig.alert.value = 0;
-}
-
-function pickGoal(e: Enemy): void {
-  const pad = 1.2;
-  e.goalX = e.home.minX + pad + Math.random() * (e.home.maxX - e.home.minX - pad * 2);
-  e.goalZ = e.home.minZ + pad + Math.random() * (e.home.maxZ - e.home.minZ - pad * 2);
-}
-
-function facePlayer(e: Enemy, px: number, pz: number): void {
-  const d = Math.hypot(px - e.x, pz - e.z) || 1;
-  e.facingX = (px - e.x) / d;
-  e.facingZ = (pz - e.z) / d;
-}
-
-function lockAim(e: Enemy, px: number, pz: number): void {
-  facePlayer(e, px, pz);
-  e.attackX = e.facingX;
-  e.attackZ = e.facingZ;
-}
-
-function beginTele(e: Enemy, kind: 'charge' | 'slam', px: number, pz: number): void {
-  e.state = 'tele';
-  e.stateT = 0;
-  e.teleKind = kind;
-  e.slammed = false;
-  const fast = e.kind === 'boss' && e.hp <= e.maxHp * 0.5;
-  e.teleDur = kind === 'slam' ? 0.62 : fast ? 0.4 : e.kind === 'boss' ? 0.58 : 0.48;
-  lockAim(e, px, pz);
-}
-
-function beginRecover(e: Enemy, dur: number): void {
-  e.state = 'recover';
-  e.stateT = 0;
-  e.recoverDur = dur;
-  e.lane.visible = false;
-}
-
-function tryMove(e: Enemy, dx: number, dz: number, solids: readonly AABB[]): void {
-  const next = moveCircle(e.x, e.z, e.r, dx, dz, solids);
-  if (!contains(e.home, next.x, next.z)) {
-    if (e.state === 'charge') beginRecover(e, 0.35);
-    return;
-  }
-  e.x = next.x;
-  e.z = next.z;
 }
 
 export function wakeBoss(e: Enemy): void {
@@ -180,6 +137,59 @@ export function wakeBoss(e: Enemy): void {
   e.cue = 'roar';
 }
 
+export function hasAnyStatus(e: Enemy): boolean {
+  return e.burnT > 0 || e.chillT > 0 || e.shockT > 0;
+}
+
+function pickGoal(e: Enemy): void {
+  const pad = 1.4;
+  e.goalX = e.home.minX + pad + Math.random() * Math.max(1, e.home.maxX - e.home.minX - pad * 2);
+  e.goalZ = e.home.minZ + pad + Math.random() * Math.max(1, e.home.maxZ - e.home.minZ - pad * 2);
+}
+
+function faceTarget(e: Enemy, px: number, pz: number): void {
+  const d = Math.hypot(px - e.x, pz - e.z) || 1;
+  e.facingX = (px - e.x) / d;
+  e.facingZ = (pz - e.z) / d;
+}
+
+function beginTele(e: Enemy, kind: Enemy['teleKind'], px: number, pz: number): void {
+  e.state = 'tele';
+  e.stateT = 0;
+  e.teleKind = kind;
+  e.triggered = false;
+  const enraged = e.kind === 'boss' && e.hp <= e.maxHp * 0.5;
+  const chillSlow = e.chillT > 0 ? 1.28 : 1;
+  if (kind === 'slam') e.teleDur = (e.kind === 'boss' ? 0.62 : 0.68) * chillSlow;
+  else if (kind === 'nova') e.teleDur = 0.65 * chillSlow;
+  else if (kind === 'cast') e.teleDur = 0.58 * chillSlow;
+  else if (kind === 'slash') e.teleDur = 0.42 * chillSlow;
+  else e.teleDur = (enraged ? 0.38 : e.kind === 'boss' ? 0.54 : 0.48) * chillSlow;
+  faceTarget(e, px, pz);
+  e.attackX = e.facingX;
+  e.attackZ = e.facingZ;
+}
+
+function beginRecover(e: Enemy, dur: number): void {
+  e.state = 'recover';
+  e.stateT = 0;
+  e.recoverDur = dur;
+  e.lane.mesh.visible = false;
+  e.disc.mesh.visible = false;
+}
+
+function tryMove(e: Enemy, dx: number, dz: number, solids: readonly AABB[]): boolean {
+  const next = moveCircle(e.x, e.z, e.r, dx, dz, solids);
+  const blocked = Math.abs(next.x - (e.x + dx)) > 0.002 || Math.abs(next.z - (e.z + dz)) > 0.002;
+  if (!contains(e.home, next.x, next.z)) {
+    if (e.state === 'charge') beginRecover(e, 0.35);
+    return true;
+  }
+  e.x = next.x;
+  e.z = next.z;
+  return blocked;
+}
+
 export function updateEnemy(
   e: Enemy,
   dt: number,
@@ -187,44 +197,139 @@ export function updateEnemy(
   pz: number,
   solids: readonly AABB[],
   seePlayer: boolean,
+  highContrast: boolean,
+  wallSlamBonus: number,
 ): void {
   e.cue = null;
   e.touchCd = Math.max(0, e.touchCd - dt);
   e.invuln = Math.max(0, e.invuln - dt);
+  e.wallSlamCd = Math.max(0, e.wallSlamCd - dt);
+
   if (!e.alive) {
     e.state = 'dead';
     e.stateT += dt;
-    e.lane.visible = false;
+    e.lane.mesh.visible = false;
+    e.disc.mesh.visible = false;
     e.rig.walking.value = 0;
     e.rig.alert.value = 0;
     return;
   }
+
+  // Elemental status timers & visual auras
+  if (e.chillT > 0) e.chillT = Math.max(0, e.chillT - dt);
+  if (e.shockT > 0) e.shockT = Math.max(0, e.shockT - dt);
+  if (e.burnT > 0) {
+    e.burnT = Math.max(0, e.burnT - dt);
+    e.burnTick += dt;
+    if (e.burnTick >= 1.1) {
+      e.burnTick = 0;
+      e.hp -= 1;
+      e.rig.flash.value = 0.65;
+      if (e.hp <= 0) {
+        e.hp = 0;
+        e.alive = false;
+        e.state = 'dead';
+        e.stateT = 0;
+        e.lane.mesh.visible = false;
+        e.disc.mesh.visible = false;
+        e.cue = 'die';
+        return;
+      }
+      e.cue = 'burnTick';
+    }
+  }
+
+  // Update emissive glow for status effects / wisp / enraged boss
+  if (e.burnT > 0) {
+    e.rig.emissive.value.set(0.95, 0.34, 0.06);
+  } else if (e.chillT > 0) {
+    e.rig.emissive.value.set(0.18, 0.52, 0.95);
+  } else if (e.shockT > 0) {
+    e.rig.emissive.value.set(0.75, 0.85, 0.2);
+  } else if (e.kind === 'wisp') {
+    e.rig.emissive.value.set(0.85, 0.35, 0.08);
+  } else if (e.kind === 'boss' && e.hp <= e.maxHp * 0.5) {
+    e.rig.emissive.value.set(0.65, 0.16, 0.08);
+  } else if (e.isElite) {
+    e.rig.emissive.value.set(0.35, 0.12, 0.45);
+  } else {
+    e.rig.emissive.value.set(0, 0, 0);
+  }
+
   if (e.kind === 'boss' && !e.awake) {
     e.rig.walking.value = 0;
     e.rig.alert.value = 0;
     return;
   }
 
+  const speedMult = e.chillT > 0 ? 0.58 : 1;
   e.stateT += dt;
   const dist = Math.hypot(px - e.x, pz - e.z);
-  const inRoom = contains(e.home, px, pz, 0.4);
+  const inRoom = contains(e.home, px, pz, 0.6);
 
   if (e.state === 'patrol') {
-    const dx = e.goalX - e.x;
-    const dz = e.goalZ - e.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.35) pickGoal(e);
-    else {
-      e.facingX = dx / d;
-      e.facingZ = dz / d;
-      tryMove(e, e.facingX * 1.55 * dt, e.facingZ * 1.55 * dt, solids);
+    if (e.kind === 'wisp') {
+      // Orbit mid-range around the player
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        const wantDist = 5.4;
+        const radial = dist < wantDist - 1.0 ? -1 : dist > wantDist + 1.4 ? 1 : 0;
+        const strafe = Math.sin(e.id + performance.now() * 0.0014) >= 0 ? 1 : -1;
+        const mx = (e.facingX * radial - e.facingZ * strafe * 0.8) * 2.1 * speedMult;
+        const mz = (e.facingZ * radial + e.facingX * strafe * 0.8) * 2.1 * speedMult;
+        tryMove(e, mx * dt, mz * dt, solids);
+        if (e.stateT > 1.35 && dist < 9.5) {
+          beginTele(e, 'cast', px, pz);
+        }
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.6 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.6 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'skeleton') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        tryMove(e, e.facingX * 2.85 * speedMult * dt, e.facingZ * 2.85 * speedMult * dt, solids);
+        if (dist < 2.35) beginTele(e, 'slash', px, pz);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.9 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.9 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'golem') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        tryMove(e, e.facingX * 1.55 * speedMult * dt, e.facingZ * 1.55 * speedMult * dt, solids);
+        if (dist < 2.8) beginTele(e, 'slam', px, pz);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, solids);
+      }
+    } else {
+      // Beetle charger
+      const dx = e.goalX - e.x;
+      const dz = e.goalZ - e.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.35) pickGoal(e);
+      else {
+        e.facingX = dx / d;
+        e.facingZ = dz / d;
+        tryMove(e, e.facingX * 1.7 * speedMult * dt, e.facingZ * 1.7 * speedMult * dt, solids);
+      }
+      if (inRoom && seePlayer && dist < 7.2) beginTele(e, 'charge', px, pz);
     }
-    if (inRoom && seePlayer && dist < 6.4) beginTele(e, 'charge', px, pz);
   } else if (e.state === 'idle') {
-    facePlayer(e, px, pz);
-    if (e.stateT > 0.7) {
-      const kind = e.pattern % 3 === 2 ? 'slam' : 'charge';
+    // Boss decision loop
+    faceTarget(e, px, pz);
+    const enraged = e.hp <= e.maxHp * 0.5;
+    if (e.stateT > (enraged ? 0.48 : 0.68)) {
+      const mod = e.pattern % 4;
       e.pattern += 1;
+      const kind: Enemy['teleKind'] = mod === 2 ? 'slam' : mod === 3 && enraged ? 'nova' : 'charge';
       beginTele(e, kind, px, pz);
     }
   } else if (e.state === 'tele') {
@@ -234,7 +339,15 @@ export function updateEnemy(
       if (e.teleKind === 'slam') {
         e.state = 'slam';
         e.stateT = 0;
-        e.slammed = false;
+        e.triggered = false;
+      } else if (e.teleKind === 'slash') {
+        e.state = 'slash';
+        e.stateT = 0;
+        e.triggered = false;
+      } else if (e.teleKind === 'cast' || e.teleKind === 'nova') {
+        e.state = 'cast';
+        e.stateT = 0;
+        e.triggered = false;
       } else {
         e.state = 'charge';
         e.stateT = 0;
@@ -243,21 +356,51 @@ export function updateEnemy(
   } else if (e.state === 'charge') {
     e.facingX = e.attackX;
     e.facingZ = e.attackZ;
-    tryMove(e, e.attackX * e.chargeSpeed * dt, e.attackZ * e.chargeSpeed * dt, solids);
-    if (e.state === 'charge' && e.stateT >= e.chargeDur) beginRecover(e, e.kind === 'boss' ? 0.55 : 0.5);
+    tryMove(e, e.attackX * e.chargeSpeed * speedMult * dt, e.attackZ * e.chargeSpeed * speedMult * dt, solids);
+    if (e.state === 'charge' && e.stateT >= e.chargeDur) {
+      beginRecover(e, e.kind === 'boss' ? 0.52 : 0.48);
+    }
+  } else if (e.state === 'slash') {
+    if (!e.triggered) {
+      e.triggered = true;
+      e.cue = 'slashHit';
+    }
+    tryMove(e, e.attackX * 4.2 * dt, e.attackZ * 4.2 * dt, solids);
+    if (e.stateT >= 0.16) beginRecover(e, 0.52);
+  } else if (e.state === 'cast') {
+    if (!e.triggered) {
+      e.triggered = true;
+      e.cue = e.teleKind === 'nova' ? 'novaBolts' : 'firebolt';
+    }
+    if (e.stateT >= 0.14) beginRecover(e, e.kind === 'boss' ? 0.65 : 0.85);
   } else if (e.state === 'slam') {
-    if (!e.slammed) {
-      e.slammed = true;
+    if (!e.triggered) {
+      e.triggered = true;
       e.cue = 'impact';
     }
-    if (e.stateT >= 0.1) beginRecover(e, 0.72);
+    if (e.stateT >= 0.12) beginRecover(e, e.kind === 'boss' ? 0.72 : 0.85);
   } else if (e.state === 'recover') {
     if (e.stateT >= e.recoverDur) {
       e.state = e.kind === 'boss' ? 'idle' : 'patrol';
       e.stateT = 0;
     }
   } else if (e.state === 'hurt') {
-    tryMove(e, e.vx * dt, e.vz * dt, solids);
+    const speed = Math.hypot(e.vx, e.vz);
+    const hitWall = tryMove(e, e.vx * dt, e.vz * dt, solids);
+    if (hitWall && speed > 5.5 && e.wallSlamCd <= 0 && hitsAny(e.x + e.vx * 0.06, e.z + e.vz * 0.06, e.r, solids)) {
+      e.wallSlamCd = 0.6;
+      e.hp -= wallSlamBonus;
+      e.rig.flash.value = 1;
+      if (e.hp <= 0) {
+        e.hp = 0;
+        e.alive = false;
+        e.state = 'dead';
+        e.stateT = 0;
+        e.cue = 'die';
+        return;
+      }
+      e.cue = 'wallSlam';
+    }
     e.vx *= Math.exp(-8 * dt);
     e.vz *= Math.exp(-8 * dt);
     if (e.stateT >= 0.22) {
@@ -266,26 +409,57 @@ export function updateEnemy(
     }
   }
 
-  const showLane = e.alive && (e.state === 'tele' && e.teleKind === 'charge' || e.state === 'charge');
-  e.lane.visible = showLane;
+  // Update telegraphs (with optional High-Contrast Accessibility color palette)
+  const hcColor = highContrast ? [0.15, 1.85, 2.2] : [1.55, 0.25, 0.22];
+  const showLane = e.alive && (
+    (e.state === 'tele' && (e.teleKind === 'charge' || e.teleKind === 'slash'))
+    || e.state === 'charge'
+  );
+  e.lane.mesh.visible = showLane;
   if (showLane) {
-    e.lane.position.set(e.x + e.attackX * 3.15, 0.06, e.z + e.attackZ * 3.15);
-    e.lane.rotation.y = Math.atan2(e.attackX, e.attackZ);
-    const mat = e.lane.material as { opacity: number };
-    mat.opacity = 0.16 + Math.sin(performance.now() * 0.018) * 0.06;
+    const halfLen = e.kind === 'skeleton' ? 1.45 : 3.1;
+    e.lane.mesh.position.set(e.x + e.attackX * halfLen, 0.06, e.z + e.attackZ * halfLen);
+    e.lane.mesh.rotation.y = Math.atan2(e.attackX, e.attackZ);
+    e.lane.fill.value = e.state === 'charge' ? 1 : Math.min(1, e.stateT / Math.max(0.01, e.teleDur));
+    e.lane.color.value.set(hcColor[0], hcColor[1], hcColor[2]);
   }
+
+  const showDisc = e.alive && e.state === 'tele' && (
+    (e.kind === 'golem' && e.teleKind === 'slam')
+    || e.teleKind === 'cast'
+    || e.teleKind === 'nova'
+  );
+  e.disc.mesh.visible = showDisc;
+  if (showDisc) {
+    const rad = e.kind === 'golem' ? 2.75 : e.teleKind === 'nova' ? 2.4 : 1.15;
+    e.disc.mesh.scale.setScalar(rad);
+    e.disc.mesh.position.set(e.x, 0.07, e.z);
+    e.disc.progress.value = Math.min(1, e.stateT / Math.max(0.01, e.teleDur));
+    if (e.teleKind === 'cast' || e.teleKind === 'nova') {
+      e.disc.color.value.set(highContrast ? 1.8 : 1.7, highContrast ? 0.2 : 0.72, highContrast ? 2.1 : 0.15);
+    } else {
+      e.disc.color.value.set(hcColor[0], hcColor[1], hcColor[2]);
+    }
+  }
+
   e.rig.walking.value = e.state === 'patrol' || e.state === 'charge' ? 1 : 0;
   e.rig.alert.value = e.state === 'tele' ? 1 : 0;
 }
 
-export function strikeEnemy(e: Enemy, damage: number, dirX: number, dirZ: number): 'hit' | 'kill' | 'no' {
+export function strikeEnemy(
+  e: Enemy,
+  damage: number,
+  dirX: number,
+  dirZ: number,
+  knockMult = 1,
+): 'hit' | 'kill' | 'no' {
   if (!e.alive || e.invuln > 0) return 'no';
   e.hp -= damage;
   e.rig.flash.value = 1;
-  e.invuln = 0.1;
-  const boss = e.kind === 'boss';
-  const poise = boss && (e.state === 'charge' || e.state === 'slam');
-  const knock = boss ? (damage > 1 ? 3 : 1.5) : 7.2;
+  e.invuln = 0.09;
+  const heavyBody = e.kind === 'boss' || e.kind === 'golem';
+  const poise = (heavyBody || e.isElite) && (e.state === 'charge' || e.state === 'slam' || e.state === 'tele');
+  const knock = (e.kind === 'boss' ? 2.2 : e.kind === 'golem' ? 3.5 : 8.2) * knockMult;
   e.vx = dirX * knock;
   e.vz = dirZ * knock;
   if (e.hp <= 0) {
@@ -293,7 +467,8 @@ export function strikeEnemy(e: Enemy, damage: number, dirX: number, dirZ: number
     e.alive = false;
     e.state = 'dead';
     e.stateT = 0;
-    e.lane.visible = false;
+    e.lane.mesh.visible = false;
+    e.disc.mesh.visible = false;
     e.cue = 'die';
     return 'kill';
   }

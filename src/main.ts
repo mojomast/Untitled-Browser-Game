@@ -1,21 +1,25 @@
+import { createGame, type Game } from './game';
 import { bindHud } from './hud';
-import { createGame } from './game';
+import { makeRandomSeed } from './rng';
 
 async function main(): Promise<void> {
-  const hud = bindHud();
-  const toggle = document.getElementById('post-toggle')!;
-  const card = document.getElementById('title-card')!;
-  const banner = document.getElementById('banner')!;
+  let game: Game | null = null;
+  const hud = bindHud({
+    onStartRun: (seed) => game?.startRun(seed),
+    onDailyRun: () => game?.startDaily(),
+    onRandomSeed: () => makeRandomSeed(),
+    onRestart: () => game?.restart(),
+    onCycleGrade: () => game?.cycleGrade(),
+    onCycleQuality: () => game?.cycleQuality(),
+    onBuyUpgrade: (key) => game?.buyMetaUpgrade(key),
+    onToggleOpt: (key) => game?.toggleOption(key),
+    onPickModal: (idx) => game?.pickModal(idx),
+  });
+
   try {
-    const game = await createGame(hud);
-    toggle.addEventListener('click', (event) => {
-      event.stopPropagation();
-      game.cycleGrade();
-    });
-    card.addEventListener('click', () => game.start());
-    banner.addEventListener('click', () => game.restart());
+    game = await createGame(hud);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'The yard failed to start.';
+    const message = err instanceof Error ? err.message : 'The dungeon failed to start.';
     hud.ready(message);
     hud.objective(message);
     console.error(err);

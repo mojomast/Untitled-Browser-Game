@@ -3,102 +3,366 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pixel Knight — a proposal</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23141926'/><path d='M7 2h2v8h3v2H9v2H7v-2H4v-2h3z' fill='%23ffd978'/></svg>" />
+    <title>Pixel Knight — Pilot E2 (HD-2D Neon Pass)</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #1a140f; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #121722; }
       canvas { display: block; cursor: url('./px/ui/cursor.png') 4 2, crosshair; }
+
       #hud {
         position: fixed; inset: 0; pointer-events: none;
         font-family: "Courier New", ui-monospace, monospace;
-        color: #f3e2c2;
-        text-shadow: 0 1px 0 #1a120c;
+        color: #f4e6c8;
+        text-shadow: 0 1px 2px #090b10;
       }
-      #top, #objective, #help, #boss, #banner, #backend { position: absolute; }
-      #top { top: 14px; left: 16px; display: flex; align-items: center; gap: 14px; }
-      #pips { display: flex; gap: 4px; }
+
+      /* Top Left: HP, Shields, Room, Seed, Relics */
+      #top-left {
+        position: absolute; top: 14px; left: 16px;
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .vital-row { display: flex; align-items: center; gap: 10px; }
+      #pips { display: flex; gap: 3px; }
       #pips i {
-        width: 22px; height: 16px; display: block;
-        background: #3a241c center / cover no-repeat url('./px/ui/health.png');
-        filter: grayscale(1) brightness(0.45);
-        box-shadow: inset 0 0 0 1px #1a120c;
+        width: 20px; height: 15px; display: block;
+        background: #2b1d19 center / cover no-repeat url('./px/ui/health.png');
+        filter: grayscale(1) brightness(0.4);
+        box-shadow: inset 0 0 0 1px #140f0c;
       }
       #pips i.on { filter: none; }
-      #key {
-        width: 28px; height: 28px; object-fit: contain;
-        opacity: 0.25; filter: grayscale(1);
-        background: url('./px/ui/panel.png') center / cover;
+      #shields { display: flex; gap: 4px; }
+      .shield-pip {
+        width: 14px; height: 15px; display: inline-block;
+        background: linear-gradient(#8cf4ff, #2fa2dc);
+        border: 1px solid #d4fbff;
+        box-shadow: 0 0 6px #4ad8ff99;
       }
-      #key.on { opacity: 1; filter: none; }
-      #post-toggle {
+      .meta-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .pill {
+        background: #141926d8; border: 1px solid #e0b35e99;
+        padding: 3px 8px; font-size: 11px; letter-spacing: 0.08em;
+      }
+      #seed-badge { color: #ffd982; }
+      #relic-tray { display: flex; gap: 5px; margin-top: 2px; flex-wrap: wrap; max-width: 320px; }
+      #relic-tray img {
+        width: 28px; height: 28px; image-rendering: pixelated;
+        background: #161c2ae6; border: 1px solid #e2b15a; padding: 2px;
         pointer-events: auto;
-        position: absolute; top: 14px; right: 16px;
-        font: inherit; color: #f3e2c2; background: #2a1c14;
-        border: 2px solid #e2b15a; padding: 6px 10px; cursor: pointer;
       }
-      #post-toggle:hover { background: #3a2818; }
-      #backend { top: 52px; right: 18px; font-size: 11px; letter-spacing: 0.08em; opacity: 0.8; }
-      #boss { top: 16px; left: 50%; transform: translateX(-50%); width: min(420px, 70vw); text-align: center; }
+
+      /* Top Center: Score, Combo, Boss Bar */
+      #top-center {
+        position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+        display: flex; flex-direction: column; align-items: center; gap: 6px;
+      }
+      #score-bar {
+        display: flex; align-items: center; gap: 14px;
+        background: #121724dc; border: 1px solid #e2b15a88; padding: 4px 12px;
+        font-size: 13px; letter-spacing: 0.08em;
+      }
+      #score-val { color: #fff2cc; font-weight: 700; }
+      #shard-val { color: #ffaa4c; font-weight: 700; }
+      #combo-wrap { text-align: center; min-width: 170px; }
+      #combo-wrap[hidden] { display: none; }
+      #combo-val { font-size: 12px; color: #7ceeff; font-weight: 700; letter-spacing: 0.1em; }
+      .mini-track { height: 4px; background: #141822; margin-top: 2px; border: 1px solid #4ad8ff66; }
+      #combo-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #4ad8ff, #ffd65a); }
+
+      #boss { width: min(440px, 68vw); text-align: center; }
       #boss[hidden] { display: none; }
-      #boss span { display: block; font-size: 13px; letter-spacing: 0.14em; margin-bottom: 4px; }
-      .track { height: 14px; background: #1a120c url('./px/ui/bar.png') center / cover; border: 2px solid #e2b15a; }
-      #boss-fill { height: 100%; width: 100%; background: #c43828 url('./px/ui/health.png') center / cover; }
+      #boss-name { display: block; font-size: 13px; letter-spacing: 0.16em; margin-bottom: 3px; color: #ffcf82; }
+      .track { height: 14px; background: #181210 url('./px/ui/bar.png') center / cover; border: 2px solid #e2b15a; }
+      #boss-fill { height: 100%; width: 100%; background: #c43828 url('./px/ui/health.png') center / cover; transition: width 80ms linear; }
+
+      /* Top Right: Graphics & Options controls */
+      #top-right {
+        position: absolute; top: 14px; right: 16px;
+        display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+      }
+      .btn-row { display: flex; gap: 6px; pointer-events: auto; }
+      .hud-btn {
+        font: inherit; font-size: 12px; color: #f4e6c8; background: #1a1f2ee6;
+        border: 1.5px solid #e2b15a; padding: 5px 9px; cursor: pointer;
+      }
+      .hud-btn:hover { background: #2c354c; }
+      #backend { font-size: 11px; letter-spacing: 0.08em; opacity: 0.85; color: #9ec8f0; }
+
+      #opts-popover {
+        pointer-events: auto; width: 250px;
+        background: #141926f2; border: 2px solid #e2b15a; padding: 10px 12px;
+        display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+      }
+      #opts-popover[hidden] { display: none; }
+      #opts-popover label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+
+      /* Bottom Left: Active Weapon & Cooldowns */
+      #weapon-box {
+        position: absolute; bottom: 50px; left: 16px;
+        display: flex; align-items: center; gap: 10px;
+        background: #141926dc; border: 1.5px solid #e2b15a99; padding: 7px 10px;
+      }
+      #weapon-icon { width: 32px; height: 32px; image-rendering: pixelated; }
+      .weapon-info { display: flex; flex-direction: column; gap: 4px; min-width: 142px; }
+      #weapon-name { font-size: 12px; font-weight: 700; color: #ffe6a8; }
+      .cd-row { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #b8cbe0; }
+      .cd-bar { flex: 1; height: 5px; background: #0c1018; border: 1px solid #49607e; }
+      #javelin-fill { height: 100%; background: #5ce6ff; width: 100%; }
+      #spin-fill { height: 100%; background: #ffae44; width: 100%; }
+
+      /* Bottom Center: Objective & Help */
       #objective {
-        bottom: 54px; left: 50%; transform: translateX(-50%);
-        background: #1a120ce6 url('./px/ui/panel.png') center / cover;
-        border: 2px solid #e2b15a; padding: 8px 14px; font-size: 14px;
-        max-width: min(640px, 92vw); text-align: center;
+        position: absolute; bottom: 48px; left: 50%; transform: translateX(-50%);
+        background: #141824e6; border: 1.5px solid #e2b15a; padding: 7px 14px;
+        font-size: 13px; max-width: min(600px, 60vw); text-align: center;
       }
       #help {
-        bottom: 16px; left: 16px; right: 16px; margin: 0;
-        font-size: 12px; opacity: 0.85; text-align: center;
+        position: absolute; bottom: 14px; left: 16px; right: 16px; margin: 0;
+        font-size: 11px; opacity: 0.82; text-align: center;
       }
-      #banner {
-        top: 42%; left: 50%; transform: translate(-50%, -50%);
-        background: #140e0ae6; border: 2px solid #e2b15a;
-        padding: 18px 22px; font-size: 20px; text-align: center;
-        pointer-events: auto; cursor: pointer;
+
+      /* Room Transition Toast */
+      #room-toast {
+        position: absolute; top: 20%; left: 50%; transform: translateX(-50%);
+        text-align: center; padding: 12px 24px;
+        background: linear-gradient(90deg, transparent, #101522e6 18%, #101522e6 82%, transparent);
+        border-top: 1px solid #e2b15a88; border-bottom: 1px solid #e2b15a88;
+        transition: opacity 0.35s ease;
       }
-      #banner[hidden] { display: none; }
+      #room-toast[hidden] { display: none; }
+      #room-toast.fade { opacity: 0; }
+      #room-toast-title { font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: #ffe29a; }
+      #room-toast-sub { font-size: 12px; color: #b8d2ea; margin-top: 4px; }
+
+      /* World-projected floating combat text & door labels */
+      #float-layer, #door-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+      .float-txt {
+        position: absolute; transform: translate(-50%, -50%);
+        font-size: 15px; font-weight: 700; white-space: nowrap;
+        animation: rise 0.78s ease-out forwards;
+      }
+      .float-txt.dmg { color: #fff4da; }
+      .float-txt.crit { color: #ffe04a; font-size: 20px; text-shadow: 0 0 8px #ff8a1e; }
+      .float-txt.synergy { color: #6cf4ff; font-size: 17px; text-shadow: 0 0 10px #28c4ff; }
+      .float-txt.hurt { color: #ff5a52; font-size: 17px; }
+      .float-txt.heal { color: #6affb0; font-size: 16px; }
+      .float-txt.burn { color: #ff8636; font-size: 13px; }
+      .float-txt.relic { color: #ffd966; font-size: 17px; text-shadow: 0 0 10px #ffaa22; }
+      @keyframes rise {
+        0% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); }
+        100% { opacity: 0; transform: translate(-50%, -135%) scale(0.95); }
+      }
+
+      .door-tag {
+        position: absolute; transform: translate(-50%, -50%);
+        background: #101522e6; border: 1.5px solid #e2b15a;
+        padding: 5px 10px; text-align: center; white-space: nowrap;
+      }
+      .door-tag strong { display: block; font-size: 12px; color: #ffe29a; letter-spacing: 0.08em; }
+      .door-tag span { display: block; font-size: 10px; color: #9ed8ff; }
+
+      /* Title & Sanctuary Overlay */
       #title {
         position: absolute; inset: 0; display: grid; place-items: center;
-        background: linear-gradient(#140e0a88, #140e0acc);
-        pointer-events: none;
+        background: radial-gradient(circle at 50% 45%, #12182688, #0c101ae6);
+        pointer-events: auto; overflow-y: auto; padding: 18px;
       }
       #title[hidden] { display: none; }
-      .card {
-        pointer-events: auto; cursor: pointer;
-        width: min(460px, 90vw); padding: 28px 26px 22px; text-align: center;
-        background: #1a120cf2 url('./px/ui/panel.png') center / cover;
-        border: 10px solid transparent;
-        border-image: url('./px/ui/frame.png') 32 / 14px / 0 round;
+      .title-card {
+        width: min(720px, 95vw); padding: 22px 24px;
+        background: #141926f4; border: 2px solid #e2b15a;
+        box-shadow: 0 18px 48px #000000aa;
       }
-      .kicker { letter-spacing: 0.28em; font-size: 12px; margin: 0 0 8px; color: #e2b15a; }
-      h1 { font-weight: 700; font-size: 40px; margin: 0 0 8px; letter-spacing: 0.04em; }
-      .card p { margin: 8px 0; line-height: 1.4; }
-      #title-ready { color: #e2b15a; letter-spacing: 0.16em; }
+      .title-head { text-align: center; margin-bottom: 14px; }
+      .kicker { letter-spacing: 0.28em; font-size: 11px; margin: 0 0 4px; color: #6ce4ff; }
+      h1 { font-weight: 700; font-size: 36px; margin: 0 0 6px; letter-spacing: 0.06em; color: #ffe4a0; }
+      .subtitle { margin: 0; font-size: 13px; color: #c8d6e8; line-height: 1.45; }
+      #title-ready { margin: 8px 0 0; font-size: 12px; color: #e2b15a; letter-spacing: 0.14em; }
+
+      .seed-bar {
+        display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;
+        margin: 14px 0; padding: 10px; background: #0e131e; border: 1px solid #3c4b68;
+      }
+      #seed-input {
+        font: inherit; font-size: 13px; color: #ffe6a8; background: #182032;
+        border: 1px solid #e2b15a; padding: 7px 10px; width: 200px; text-transform: uppercase;
+      }
+      button.primary {
+        font: inherit; font-weight: 700; font-size: 13px; color: #14100a;
+        background: linear-gradient(#ffd978, #e59e38); border: 1.5px solid #fff0be;
+        padding: 8px 18px; cursor: pointer; letter-spacing: 0.06em;
+      }
+      button.primary:hover { filter: brightness(1.08); }
+      button.secondary {
+        font: inherit; font-size: 12px; color: #f4e6c8; background: #20283c;
+        border: 1px solid #7e98c0; padding: 7px 12px; cursor: pointer;
+      }
+      button.secondary:hover { background: #2e3954; }
+
+      .sanctuary-box { border-top: 1px solid #3a4864; padding-top: 12px; margin-top: 10px; }
+      .sanctuary-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; flex-wrap: wrap; gap: 6px; }
+      .sanctuary-head h2 { margin: 0; font-size: 14px; letter-spacing: 0.12em; color: #ffd982; }
+      #meta-shards { font-size: 13px; font-weight: 700; color: #ffaa4c; }
+      #meta-stats { font-size: 11px; color: #9ab2cc; margin-bottom: 8px; }
+      #meta-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px; }
+      .meta-row {
+        font: inherit; text-align: left; display: flex; flex-direction: column; gap: 2px;
+        background: #1a2132; border: 1px solid #556a8c; color: #f4e6c8; padding: 7px 9px; cursor: pointer;
+      }
+      .meta-row:hover:not(:disabled) { border-color: #ffd978; background: #232d45; }
+      .meta-row:disabled { opacity: 0.55; cursor: default; }
+      .meta-name { font-size: 12px; font-weight: 700; color: #ffe4a0; display: flex; justify-content: space-between; }
+      .meta-desc { font-size: 10px; color: #b8cce0; }
+      .meta-cost { font-size: 11px; color: #ffaa4c; font-weight: 700; margin-top: 2px; }
+
+      /* Relic / Sanctuary Choice Modal */
+      #choice-modal, #recap-modal {
+        position: absolute; inset: 0; display: grid; place-items: center;
+        background: #090d16c8; pointer-events: auto; padding: 16px;
+      }
+      #choice-modal[hidden], #recap-modal[hidden] { display: none; }
+      .modal-inner { width: min(780px, 95vw); text-align: center; }
+      #choice-title { margin: 0 0 14px; font-size: 16px; letter-spacing: 0.16em; color: #ffe29a; }
+      #choice-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+      .choice-card {
+        font: inherit; text-align: left; color: #f4e6c8;
+        background: #141b2bf4; border: 2px solid #728ab0; padding: 14px; cursor: pointer;
+        display: flex; flex-direction: column; gap: 8px; transition: transform 100ms ease, border-color 100ms ease;
+      }
+      .choice-card:hover, .choice-card.selected { border-color: #ffd978; transform: translateY(-3px); background: #1d2740; }
+      .choice-card.synergy { border-color: #5ee6ff; box-shadow: 0 0 18px #32c8ff44; }
+      .card-top { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+      .card-key { background: #e2b15a; color: #120e0a; font-weight: 700; padding: 1px 6px; }
+      .card-socket { color: #9eb8d8; }
+      .card-syn { margin-left: auto; background: #26c6ff; color: #08121c; font-weight: 700; padding: 1px 5px; }
+      .choice-card img { width: 42px; height: 42px; image-rendering: pixelated; align-self: center; }
+      .choice-card h3 { margin: 0; font-size: 15px; color: #ffe6a8; text-align: center; }
+      .choice-card p { margin: 0; font-size: 12px; line-height: 1.4; color: #d6e2f0; }
+      .choice-card small { font-size: 10px; color: #6ce8ff; }
+
+      /* End-of-Run Recap */
+      #recap-body {
+        width: min(580px, 94vw); background: #141926f8; border: 2px solid #e2b15a;
+        padding: 22px 24px; text-align: center;
+      }
+      .win-head { color: #ffe278; margin: 4px 0 8px; font-size: 28px; }
+      .loss-head { color: #ff7a68; margin: 4px 0 8px; font-size: 28px; }
+      .recap-seed { font-size: 12px; color: #9ec8f0; margin-bottom: 14px; }
+      .recap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+      .recap-grid div { background: #0e131e; border: 1px solid #3c4d6b; padding: 8px 6px; }
+      .recap-grid span { display: block; font-size: 10px; color: #9ab2cc; }
+      .recap-grid strong { font-size: 16px; color: #fff2cc; }
+      .recap-shards { font-size: 13px; color: #ffaa4c; font-weight: 700; margin-bottom: 12px; }
+      .recap-relics { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-bottom: 16px; }
+      .recap-relic {
+        display: inline-flex; align-items: center; gap: 5px; font-size: 11px;
+        background: #1c2438; border: 1px solid #728ab0; padding: 3px 7px;
+      }
+      .recap-relic img { width: 18px; height: 18px; image-rendering: pixelated; }
+      .recap-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+      .recap-actions button:not(.primary) {
+        font: inherit; font-size: 13px; color: #f4e6c8; background: #20283c;
+        border: 1px solid #7e98c0; padding: 8px 16px; cursor: pointer;
+      }
     </style>
   </head>
   <body>
     <div id="hud">
-      <div id="top">
-        <div id="pips"></div>
-        <img id="key" alt="" src="./px/iron_key.png" />
+      <div id="top-left">
+        <div class="vital-row">
+          <div id="pips"></div>
+          <div id="shields"></div>
+        </div>
+        <div class="meta-pills">
+          <span class="pill" id="room-badge">ROOM 1/5 · SUNLIT COURTYARD</span>
+          <span class="pill" id="seed-badge">DAILY</span>
+        </div>
+        <div id="relic-tray"></div>
       </div>
-      <button id="post-toggle" type="button">Pixel + CRT</button>
-      <div id="backend"></div>
-      <div id="boss" hidden>
-        <span>ARMORED BEETLE</span>
-        <div class="track"><div id="boss-fill"></div></div>
+
+      <div id="top-center">
+        <div id="score-bar">
+          <span>SCORE <strong id="score-val">0</strong></span>
+          <span id="shard-val">0◆</span>
+        </div>
+        <div id="combo-wrap" hidden>
+          <div id="combo-val">2 HIT · x1.0</div>
+          <div class="mini-track"><div id="combo-fill"></div></div>
+        </div>
+        <div id="boss" hidden>
+          <span id="boss-name">SOVEREIGN BEETLE</span>
+          <div class="track"><div id="boss-fill"></div></div>
+        </div>
       </div>
-      <div id="objective">Painting the yard…</div>
-      <p id="help">WASD move · mouse aim · click sword · right-click spin · Space dodge · P picture · G softer shake · R restart</p>
-      <div id="banner" hidden></div>
+
+      <div id="top-right">
+        <div class="btn-row">
+          <button id="post-toggle" class="hud-btn" type="button">Style: HD-2D</button>
+          <button id="quality-toggle" class="hud-btn" type="button">Quality: High</button>
+          <button id="opts-toggle" class="hud-btn" type="button">Options</button>
+        </div>
+        <div id="backend"></div>
+        <div id="opts-popover" hidden>
+          <label><input type="checkbox" id="opt-shake" /> Soften Screen Shake [G]</label>
+          <label><input type="checkbox" id="opt-assist" /> Guardian Assist (-35% Dmg)</label>
+          <label><input type="checkbox" id="opt-contrast" /> High-Contrast Telegraphs</label>
+          <label><input type="checkbox" id="opt-mute" /> Mute Audio [M]</label>
+        </div>
+      </div>
+
+      <div id="weapon-box">
+        <img id="weapon-icon" src="./px/icons/sword.png" alt="" />
+        <div class="weapon-info">
+          <div id="weapon-name">Knight Broadsword</div>
+          <div class="cd-row"><span>[E] Javelin</span><div class="cd-bar"><div id="javelin-fill"></div></div></div>
+          <div class="cd-row"><span>[RMB] Spin</span><div class="cd-bar"><div id="spin-fill"></div></div></div>
+        </div>
+      </div>
+
+      <div id="objective">Preparing the dungeon…</div>
+      <p id="help">WASD move · Mouse aim · LMB/J sword · RMB/K spin · Space dodge · E/L javelin · Tab weapon · P style · V quality · R restart</p>
+
+      <div id="room-toast" hidden>
+        <div id="room-toast-title"></div>
+        <div id="room-toast-sub"></div>
+      </div>
+
+      <div id="door-layer"></div>
+      <div id="float-layer"></div>
+
+      <div id="choice-modal" hidden>
+        <div class="modal-inner">
+          <h2 id="choice-title">CHOOSE A RELIC</h2>
+          <div id="choice-cards"></div>
+        </div>
+      </div>
+
+      <div id="recap-modal" hidden>
+        <div id="recap-body"></div>
+      </div>
+
       <div id="title">
-        <div class="card" id="title-card">
-          <p class="kicker">A PROPOSAL</p>
-          <h1>Pixel Knight</h1>
-          <p>Hand-drawn sprites stand in a lit 3D yard. Push the crates, take the iron key, and face the beetle.</p>
-          <p id="title-ready">Painting sprites…</p>
+        <div class="title-card">
+          <div class="title-head">
+            <p class="kicker">PILOT E2 · GEMINI NEON PASS</p>
+            <h1>Pixel Knight HD-2D</h1>
+            <p class="subtitle">Normal-mapped lit pixel sprites, dynamic torch shadows, tilt-shift depth-of-field, bloom, 3D LUT grading, TSL water/lava, and a 5-room seeded roguelite run.</p>
+            <p id="title-ready">Loading sprites & generating normal maps…</p>
+          </div>
+          <div class="seed-bar">
+            <input id="seed-input" type="text" maxlength="24" placeholder="SEED" aria-label="Run Seed" />
+            <button id="daily-btn" class="secondary" type="button">★ Daily Seed</button>
+            <button id="rand-btn" class="secondary" type="button">Random</button>
+            <button id="play-btn" class="primary" type="button">Play Run</button>
+          </div>
+          <div class="sanctuary-box">
+            <div class="sanctuary-head">
+              <h2>SANCTUARY UPGRADES (PERSISTENT)</h2>
+              <span id="meta-shards">0 Ember Shards</span>
+            </div>
+            <div id="meta-stats">Runs: 0 · Wins: 0 · Best: 0</div>
+            <div id="meta-list"></div>
+          </div>
         </div>
       </div>
     </div>

@@ -1,9 +1,10 @@
 import type { AABB } from './collision';
 import { moveCircle } from './collision';
 import type { SpriteRig } from './billboard';
-import { TUNE } from './tune';
+import type { BuildStats } from './relics';
+import { TUNE, WEAPONS, type WeaponId } from './tune';
 
-export type Buffers = { attack: number; dodge: number; spin: number };
+export type Buffers = { attack: number; dodge: number; spin: number; javelin: number };
 
 export type Attack = {
   damage: number;
@@ -13,6 +14,10 @@ export type Attack = {
   oz: number;
   fx: number;
   fz: number;
+  knockback: number;
+  isFinisher: boolean;
+  isSpin: boolean;
+  isDashStrike: boolean;
 };
 
 export type Player = {
@@ -21,34 +26,48 @@ export type Player = {
   r: number;
   hp: number;
   maxHp: number;
+  shield: number;
+  maxShield: number;
+  weapon: WeaponId;
   facingX: number;
   facingZ: number;
   vx: number;
   vz: number;
   state: 'idle' | 'attack' | 'spin' | 'dodge' | 'hurt' | 'dead';
   stateT: number;
-  swing: 1 | 2;
+  swing: 1 | 2 | 3;
   swingDur: number;
-  combo: boolean;
+  comboQueued: boolean;
+  hitCounter: number;
+  dashStrikeT: number;
+  hasteT: number;
+  guaranteedCrit: boolean;
   iframes: number;
+  perfectDodgeWindow: number;
   spinCd: number;
   dodgeCd: number;
+  javelinCd: number;
+  javelinMaxCd: number;
   dodgeX: number;
   dodgeZ: number;
   hitIds: Set<number>;
   attack: Attack | null;
-  cue: 'swing' | 'spin' | 'dodge' | null;
+  cue: 'swing' | 'heavy' | 'spin' | 'dodge' | 'javelin' | null;
   alive: boolean;
   rig: SpriteRig;
 };
 
-export function createPlayer(rig: SpriteRig): Player {
-  const p = {
+export function createPlayer(rig: SpriteRig, stats: BuildStats): Player {
+  const maxHp = TUNE.playerHp + stats.maxHpBonus;
+  return {
     x: 0,
-    z: 12,
+    z: 9,
     r: TUNE.playerRadius,
-    hp: TUNE.playerHp,
-    maxHp: TUNE.playerHp,
+    hp: maxHp,
+    maxHp,
+    shield: stats.roomShields,
+    maxShield: stats.roomShields,
+    weapon: 'sword',
     facingX: 0,
     facingZ: -1,
     vx: 0,
@@ -56,11 +75,18 @@ export function createPlayer(rig: SpriteRig): Player {
     state: 'idle',
     stateT: 0,
     swing: 1,
-    swingDur: TUNE.swing1,
-    combo: false,
+    swingDur: WEAPONS.sword.swingDur[0],
+    comboQueued: false,
+    hitCounter: 0,
+    dashStrikeT: 0,
+    hasteT: 0,
+    guaranteedCrit: false,
     iframes: 0,
+    perfectDodgeWindow: 0,
     spinCd: 0,
     dodgeCd: 0,
+    javelinCd: 0,
+    javelinMaxCd: TUNE.javelinCd * stats.javelinCdMult,
     dodgeX: 0,
     dodgeZ: -1,
     hitIds: new Set<number>(),
@@ -68,14 +94,16 @@ export function createPlayer(rig: SpriteRig): Player {
     cue: null,
     alive: true,
     rig,
-  } satisfies Player;
-  return p;
+  };
 }
 
-export function resetPlayer(p: Player): void {
-  p.x = 0;
-  p.z = 12;
+export function resetPlayerForRun(p: Player, stats: BuildStats, x = 0, z = 9): void {
+  p.maxHp = TUNE.playerHp + stats.maxHpBonus;
   p.hp = p.maxHp;
+  p.maxShield = stats.roomShields;
+  p.shield = stats.roomShields;
+  p.x = x;
+  p.z = z;
   p.facingX = 0;
   p.facingZ = -1;
   p.vx = 0;
@@ -83,10 +111,17 @@ export function resetPlayer(p: Player): void {
   p.state = 'idle';
   p.stateT = 0;
   p.swing = 1;
-  p.combo = false;
+  p.comboQueued = false;
+  p.hitCounter = 0;
+  p.dashStrikeT = 0;
+  p.hasteT = 0;
+  p.guaranteedCrit = false;
   p.iframes = 0;
+  p.perfectDodgeWindow = 0;
   p.spinCd = 0;
   p.dodgeCd = 0;
+  p.javelinCd = 0;
+  p.javelinMaxCd = TUNE.javelinCd * stats.javelinCdMult;
   p.hitIds.clear();
   p.attack = null;
   p.cue = null;
@@ -95,6 +130,22 @@ export function resetPlayer(p: Player): void {
   p.rig.scaleX.value = 1;
   p.rig.scaleY.value = 1;
   p.rig.flash.value = 0;
+  p.rig.emissive.value.set(0, 0, 0);
+}
+
+export function refreshPlayerRoom(p: Player, stats: BuildStats, x: number, z: number): void {
+  p.x = x;
+  p.z = z;
+  p.vx = 0;
+  p.vz = 0;
+  p.facingX = 0;
+  p.facingZ = -1;
+  p.state = 'idle';
+  p.stateT = 0;
+  p.attack = null;
+  p.maxShield = stats.roomShields;
+  p.shield = stats.roomShields;
+  p.javelinMaxCd = TUNE.javelinCd * stats.javelinCdMult;
 }
 
 function face(p: Player, x: number, z: number): void {
@@ -105,26 +156,28 @@ function face(p: Player, x: number, z: number): void {
   }
 }
 
-function beginSwing(p: Player, which: 1 | 2): void {
+function beginSwing(p: Player, which: 1 | 2 | 3): void {
+  const spec = WEAPONS[p.weapon];
   p.state = 'attack';
   p.stateT = 0;
   p.swing = which;
-  p.swingDur = which === 1 ? TUNE.swing1 : TUNE.swing2;
-  p.combo = false;
+  const hasteFactor = p.hasteT > 0 ? 0.82 : 1;
+  p.swingDur = spec.swingDur[which - 1] * hasteFactor;
+  p.comboQueued = false;
   p.hitIds.clear();
-  p.cue = 'swing';
+  p.cue = which === 3 || p.weapon === 'halberd' ? 'heavy' : 'swing';
 }
 
-function beginSpin(p: Player): void {
+function beginSpin(p: Player, stats: BuildStats): void {
   p.state = 'spin';
   p.stateT = 0;
-  p.combo = false;
+  p.comboQueued = false;
   p.hitIds.clear();
-  p.spinCd = TUNE.spinCd;
+  p.spinCd = TUNE.spinCd * stats.spinCdMult;
   p.cue = 'spin';
 }
 
-function beginDodge(p: Player, wishX: number, wishZ: number): void {
+function beginDodge(p: Player, wishX: number, wishZ: number, stats: BuildStats): void {
   const d = Math.hypot(wishX, wishZ);
   if (d > 0.2) face(p, wishX, wishZ);
   p.dodgeX = p.facingX;
@@ -132,8 +185,10 @@ function beginDodge(p: Player, wishX: number, wishZ: number): void {
   p.state = 'dodge';
   p.stateT = 0;
   p.attack = null;
-  p.iframes = Math.max(p.iframes, TUNE.dodgeIFrame);
-  p.dodgeCd = TUNE.dodgeCd;
+  p.iframes = Math.max(p.iframes, TUNE.dodgeIFrame * stats.dodgeIFrameMult);
+  p.perfectDodgeWindow = 0.2;
+  p.dodgeCd = TUNE.dodgeCd * stats.dodgeCdMult;
+  p.dashStrikeT = TUNE.dodgeTime + TUNE.dashStrikeWindow;
   p.vx = 0;
   p.vz = 0;
   p.cue = 'dodge';
@@ -148,12 +203,19 @@ export function updatePlayer(
   buffers: Buffers,
   solids: readonly AABB[],
   control: boolean,
+  stats: BuildStats,
 ): void {
   p.cue = null;
   p.iframes = Math.max(0, p.iframes - dt);
+  p.perfectDodgeWindow = Math.max(0, p.perfectDodgeWindow - dt);
+  p.dashStrikeT = Math.max(0, p.dashStrikeT - dt);
+  p.hasteT = Math.max(0, p.hasteT - dt);
   p.spinCd = Math.max(0, p.spinCd - dt);
   p.dodgeCd = Math.max(0, p.dodgeCd - dt);
+  p.javelinCd = Math.max(0, p.javelinCd - dt);
+  p.javelinMaxCd = TUNE.javelinCd * stats.javelinCdMult;
   p.attack = null;
+
   if (!p.alive) {
     p.state = 'dead';
     p.stateT += dt;
@@ -172,64 +234,87 @@ export function updatePlayer(
     face(p, wishX, wishZ);
   }
 
-  const late = p.state === 'attack' && p.stateT > p.swingDur * 0.62;
-  if (p.state === 'idle' || late) {
-    if (buffers.spin > 0 && p.spinCd <= 0) {
-      buffers.spin = 0;
-      beginSpin(p);
-    } else if (buffers.dodge > 0 && p.dodgeCd <= 0) {
-      buffers.dodge = 0;
-      beginDodge(p, wishX, wishZ);
-    } else if (buffers.attack > 0 && p.state === 'idle') {
-      buffers.attack = 0;
-      beginSwing(p, 1);
-    } else if (late && buffers.attack > 0) {
-      buffers.attack = 0;
-      p.combo = true;
-    }
-  } else if (p.state === 'hurt' && buffers.dodge > 0 && p.dodgeCd <= 0 && p.stateT > 0.08) {
+  const canCancelToDodge = p.state === 'idle'
+    || (p.state === 'attack' && p.stateT > p.swingDur * 0.45)
+    || (p.state === 'hurt' && p.stateT > 0.08);
+
+  const lateAttack = p.state === 'attack' && p.stateT > p.swingDur * 0.56;
+
+  // Javelin cast works cleanly from idle or late attack recovery
+  if ((p.state === 'idle' || lateAttack) && buffers.javelin > 0 && p.javelinCd <= 0) {
+    buffers.javelin = 0;
+    p.javelinCd = p.javelinMaxCd;
+    p.cue = 'javelin';
+  } else if (canCancelToDodge && buffers.dodge > 0 && p.dodgeCd <= 0) {
     buffers.dodge = 0;
-    beginDodge(p, wishX, wishZ);
+    beginDodge(p, wishX, wishZ, stats);
+  } else if ((p.state === 'idle' || lateAttack) && buffers.spin > 0 && p.spinCd <= 0) {
+    buffers.spin = 0;
+    beginSpin(p, stats);
+  } else if (p.state === 'idle' && buffers.attack > 0) {
+    buffers.attack = 0;
+    beginSwing(p, 1);
+  } else if (lateAttack && buffers.attack > 0 && p.swing < 3) {
+    buffers.attack = 0;
+    p.comboQueued = true;
   }
 
   p.stateT += dt;
+  const spec = WEAPONS[p.weapon];
 
   if (p.state === 'attack') {
-    const active = p.swing === 1 ? p.stateT >= 0.1 && p.stateT <= 0.24 : p.stateT >= 0.08 && p.stateT <= 0.2;
+    const idx = p.swing - 1;
+    const startFrac = p.swing === 3 ? 0.24 : 0.22;
+    const endFrac = p.swing === 3 ? 0.68 : 0.62;
+    const active = p.stateT >= p.swingDur * startFrac && p.stateT <= p.swingDur * endFrac;
     if (active) {
+      const isDash = p.dashStrikeT > 0;
+      const isFinisher = p.swing === 3;
       p.attack = {
-        damage: 1,
-        range: p.swing === 1 ? 1.28 : 1.4,
-        arc: p.swing === 1 ? 1.9 : 2.15,
-        ox: p.x + p.facingX * 0.38,
-        oz: p.z + p.facingZ * 0.38,
+        damage: spec.damage[idx] + (isFinisher ? stats.finisherBonusDmg : 0) + (isDash ? 1 : 0),
+        range: spec.range[idx] + (isDash ? 0.25 : 0),
+        arc: spec.arc[idx],
+        ox: p.x + p.facingX * 0.36,
+        oz: p.z + p.facingZ * 0.36,
         fx: p.facingX,
         fz: p.facingZ,
+        knockback: spec.knockback * stats.knockbackMult * (isFinisher ? 1.35 : 1),
+        isFinisher,
+        isSpin: false,
+        isDashStrike: isDash,
       };
-      const step = moveCircle(p.x, p.z, p.r, p.facingX * TUNE.lunge * dt, p.facingZ * TUNE.lunge * dt, solids);
+      const lungeSpeed = spec.lunge * (isDash ? 1.45 : 1);
+      const step = moveCircle(p.x, p.z, p.r, p.facingX * lungeSpeed * dt, p.facingZ * lungeSpeed * dt, solids);
       p.x = step.x;
       p.z = step.z;
     }
     if (p.stateT >= p.swingDur) {
-      if (p.combo && p.swing === 1) beginSwing(p, 2);
-      else p.state = 'idle';
+      if (p.comboQueued && p.swing < 3) {
+        beginSwing(p, (p.swing + 1) as 2 | 3);
+      } else {
+        p.state = 'idle';
+      }
     }
   } else if (p.state === 'spin') {
-    if (p.stateT >= 0.1 && p.stateT <= 0.4) {
+    if (p.stateT >= 0.08 && p.stateT <= 0.38) {
       p.attack = {
-        damage: 2,
-        range: 1.82,
+        damage: spec.spinDmg + stats.finisherBonusDmg,
+        range: spec.spinRange,
         arc: 7,
         ox: p.x,
         oz: p.z,
         fx: p.facingX,
         fz: p.facingZ,
+        knockback: spec.knockback * stats.knockbackMult * 1.25,
+        isFinisher: true,
+        isSpin: true,
+        isDashStrike: false,
       };
     }
     if (p.stateT >= TUNE.spinTime) p.state = 'idle';
   } else if (p.state === 'dodge') {
     const k = 1 - p.stateT / TUNE.dodgeTime;
-    const speed = TUNE.dodgeSpeed * (0.35 + 0.65 * Math.max(0, k));
+    const speed = TUNE.dodgeSpeed * stats.moveSpeedMult * (0.38 + 0.62 * Math.max(0, k));
     const step = moveCircle(p.x, p.z, p.r, p.dodgeX * speed * dt, p.dodgeZ * speed * dt, solids);
     p.x = step.x;
     p.z = step.z;
@@ -242,12 +327,14 @@ export function updatePlayer(
   } else {
     const len = Math.hypot(wishX, wishZ) || 1;
     const scale = Math.hypot(wishX, wishZ) > 1 ? 1 / len : 1;
+    const hasteMult = p.hasteT > 0 ? 1.28 : 1;
+    const speed = TUNE.playerSpeed * stats.moveSpeedMult * hasteMult;
     const step = moveCircle(
       p.x,
       p.z,
       p.r,
-      wishX * scale * TUNE.playerSpeed * dt + p.vx * dt,
-      wishZ * scale * TUNE.playerSpeed * dt + p.vz * dt,
+      wishX * scale * speed * dt + p.vx * dt,
+      wishZ * scale * speed * dt + p.vz * dt,
       solids,
     );
     p.x = step.x;
@@ -259,14 +346,51 @@ export function updatePlayer(
   p.vz *= decay;
   p.rig.walking.value = p.state === 'idle' && Math.hypot(wishX, wishZ) > 0.15 ? 1 : 0;
 
+  // Subtle cyan/gold aura when Haste or Guaranteed Crit is active
+  if (p.guaranteedCrit) {
+    p.rig.emissive.value.set(0.55, 0.42, 0.08);
+  } else if (p.hasteT > 0) {
+    p.rig.emissive.value.set(0.12, 0.45, 0.65);
+  } else {
+    p.rig.emissive.value.set(0, 0, 0);
+  }
+
   buffers.attack = Math.max(0, buffers.attack - dt);
   buffers.dodge = Math.max(0, buffers.dodge - dt);
   buffers.spin = Math.max(0, buffers.spin - dt);
+  buffers.javelin = Math.max(0, buffers.javelin - dt);
 }
 
-export function hurtPlayer(p: Player, amount: number, dirX: number, dirZ: number, knock: number): boolean {
-  if (!p.alive || p.iframes > 0) return false;
-  p.hp = Math.max(0, p.hp - amount);
+export type HurtOutcome = 'hit' | 'shield' | 'perfect' | 'immune';
+
+export function hurtPlayer(
+  p: Player,
+  amount: number,
+  dirX: number,
+  dirZ: number,
+  knock: number,
+  assistMode: boolean,
+): HurtOutcome {
+  if (!p.alive) return 'immune';
+  if (p.iframes > 0) {
+    if (p.state === 'dodge' && p.perfectDodgeWindow > 0) {
+      p.perfectDodgeWindow = 0;
+      return 'perfect';
+    }
+    return 'immune';
+  }
+  if (p.shield > 0) {
+    p.shield -= 1;
+    p.iframes = TUNE.hurtIFrame * 0.8;
+    p.vx = dirX * knock * 0.5;
+    p.vz = dirZ * knock * 0.5;
+    p.rig.flash.value = 0.85;
+    return 'shield';
+  }
+
+  // Hades-style Assist Mode reduces heavy hits smoothly without zeroing danger
+  const finalDmg = assistMode ? Math.max(1, Math.round(amount * 0.65)) : amount;
+  p.hp = Math.max(0, p.hp - finalDmg);
   p.iframes = TUNE.hurtIFrame;
   p.vx = dirX * knock;
   p.vz = dirZ * knock;
@@ -280,7 +404,7 @@ export function hurtPlayer(p: Player, amount: number, dirX: number, dirZ: number
     p.state = 'hurt';
     p.stateT = 0;
   }
-  return true;
+  return 'hit';
 }
 
 export function coneHit(a: Attack, x: number, z: number, r: number): boolean {

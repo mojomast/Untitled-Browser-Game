@@ -1,0 +1,646 @@
+import {
+  BoxGeometry,
+  Color,
+  CylinderGeometry,
+  Group,
+  Mesh,
+  MeshStandardNodeMaterial,
+  PlaneGeometry,
+  PointLight,
+  type Scene,
+} from 'three/webgpu';
+import type { Bank } from './assets';
+import { createBillboard, type SpriteRig } from './billboard';
+import type { AABB } from './collision';
+import { createEnemy, type Enemy, type EnemyKind } from './enemy';
+import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
+import type { QualityTier } from './particles';
+import type { SeededRng } from './rng';
+import { createFlipbook, createPortalPad, type Flipbook } from './vfx';
+
+export type RoomKind = 'courtyard' | 'crypt' | 'forge' | 'puzzle' | 'sanctuary' | 'elite' | 'boss';
+
+export type RoomReward = 'relic' | 'heal' | 'shards' | 'boss';
+
+export type RoomExit = {
+  side: 'west' | 'east' | 'center';
+  x: number;
+  z: number;
+  nextKind: RoomKind;
+  nextTitle: string;
+  rewardLabel: string;
+  reward: RoomReward;
+  pad: Mesh;
+  gateMesh: Mesh;
+  gateBaseX: number;
+  gateDir: number;
+  solid: AABB;
+};
+
+export type PushBlock = {
+  id: 'vault';
+  mesh: Mesh;
+  x: number;
+  z: number;
+  half: number;
+  sliding: boolean;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  slide: number;
+};
+
+export type TorchRig = {
+  x: number;
+  z: number;
+  light: PointLight;
+  baseIntensity: number;
+  phase: number;
+  flame: Flipbook;
+};
+
+export type RoomBlueprint = {
+  index: number; // 0..4
+  total: number;
+  kind: RoomKind;
+  title: string;
+  reward: RoomReward;
+  choices: { kind: RoomKind; title: string; reward: RoomReward; rewardLabel: string }[];
+};
+
+export type BuiltRoom = {
+  group: Group;
+  blueprint: RoomBlueprint;
+  bounds: AABB;
+  solids: AABB[];
+  lavaZones: AABB[];
+  blocks: PushBlock[];
+  plate: Mesh | null;
+  plateX: number;
+  plateZ: number;
+  chestClosed: SpriteRig | null;
+  chestOpen: SpriteRig | null;
+  altar: SpriteRig | null;
+  campfire: SpriteRig | null;
+  interactPos: { x: number; z: number; kind: 'altar' | 'campfire' } | null;
+  props: SpriteRig[];
+  torches: TorchRig[];
+  godRays: Mesh[];
+  exits: RoomExit[];
+  enemies: Enemy[];
+  spawnX: number;
+  spawnZ: number;
+  fogHex: number;
+  bgHex: number;
+  sunHex: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  emberHex: number;
+};
+
+export const TOTAL_ROOMS = 5;
+
+export function roomTitle(kind: RoomKind): string {
+  switch (kind) {
+    case 'courtyard': return 'Sunlit Courtyard';
+    case 'crypt': return 'Flooded Cloister';
+    case 'forge': return 'Magma Forge';
+    case 'puzzle': return 'Vault of the Plate';
+    case 'sanctuary': return 'Lantern Sanctuary';
+    case 'elite': return 'Obsidian Gauntlet';
+    case 'boss': return "Sovereign's Sanctum";
+  }
+}
+
+export function roomRewardMeta(kind: RoomKind): { reward: RoomReward; label: string } {
+  switch (kind) {
+    case 'puzzle': return { reward: 'relic', label: 'Crate Vault · Relic + Heal' };
+    case 'sanctuary': return { reward: 'heal', label: 'Campfire · Heal or Relic' };
+    case 'forge': return { reward: 'relic', label: 'Magma Arena · Relic + Shards' };
+    case 'elite': return { reward: 'relic', label: 'Elite Trial · Relic + 35 Shards' };
+    case 'boss': return { reward: 'boss', label: 'Final Boss · Sovereign' };
+    default: return { reward: 'relic', label: 'Combat · Relic Shrine' };
+  }
+}
+
+/** Generate the next room blueprint & 2 branching exit choices deterministically from the seed. */
+export function makeBlueprint(index: number, kind: RoomKind, rng: SeededRng): RoomBlueprint {
+  const { reward } = roomRewardMeta(kind);
+  const choices: RoomBlueprint['choices'] = [];
+  const nextIndex = index + 1;
+
+  if (nextIndex === TOTAL_ROOMS - 1) {
+    const meta = roomRewardMeta('boss');
+    choices.push({ kind: 'boss', title: roomTitle('boss'), reward: meta.reward, rewardLabel: meta.label });
+  } else if (nextIndex < TOTAL_ROOMS - 1) {
+    let pool: RoomKind[];
+    if (nextIndex === 1) pool = ['crypt', 'puzzle', 'forge'];
+    else if (nextIndex === 2) pool = ['forge', 'sanctuary', 'crypt'];
+    else pool = ['elite', 'sanctuary', 'forge'];
+
+    const picked = rng.shuffle(pool).slice(0, 2);
+    // Ensure Sanctuary is often offered mid-run for strategic healing
+    if (nextIndex === 2 && !picked.includes('sanctuary')) {
+      picked[1] = 'sanctuary';
+    }
+    if (nextIndex === 3 && !picked.includes('elite')) {
+      picked[0] = 'elite';
+    }
+    for (const k of picked) {
+      const m = roomRewardMeta(k);
+      choices.push({ kind: k, title: roomTitle(k), reward: m.reward, rewardLabel: m.label });
+    }
+  }
+
+  return {
+    index,
+    total: TOTAL_ROOMS,
+    kind,
+    title: roomTitle(kind),
+    reward,
+    choices,
+  };
+}
+
+export function disposeRoom(scene: Scene, room: BuiltRoom | null): void {
+  if (!room) return;
+  scene.remove(room.group);
+  for (const e of room.enemies) {
+    scene.remove(e.rig.mesh);
+    scene.remove(e.lane.mesh);
+    scene.remove(e.disc.mesh);
+  }
+  for (const t of room.torches) {
+    scene.remove(t.flame.mesh);
+  }
+}
+
+export function buildRoom(
+  scene: Scene,
+  bank: Bank,
+  blueprint: RoomBlueprint,
+  rng: SeededRng,
+  quality: QualityTier,
+): BuiltRoom {
+  const group = new Group();
+  scene.add(group);
+
+  const kind = blueprint.kind;
+  const halfW = kind === 'boss' ? 12.2 : 11.4;
+  const halfD = kind === 'boss' ? 10.8 : 9.8;
+  const bounds: AABB = { minX: -halfW + 0.8, maxX: halfW - 0.8, minZ: -halfD + 0.8, maxZ: halfD - 0.8 };
+
+  const solids: AABB[] = [];
+  const lavaZones: AABB[] = [];
+  const blocks: PushBlock[] = [];
+  const props: SpriteRig[] = [];
+  const torches: TorchRig[] = [];
+  const godRays: Mesh[] = [];
+  const exits: RoomExit[] = [];
+  const enemies: Enemy[] = [];
+
+  // Theme lighting & atmosphere palette per room type (Octopath HD-2D color contrast!)
+  const themes: Record<RoomKind, {
+    bg: number; fog: number; sun: number; sunInt: number;
+    hemiSky: number; hemiGround: number; ember: number; shaftHex: number;
+  }> = {
+    courtyard: { bg: 0x1b2738, fog: 0x1f2d42, sun: 0xffe4b5, sunInt: 2.9, hemiSky: 0x9fc2f0, hemiGround: 0x3b2f24, ember: 0xffa64a, shaftHex: 0xffe8b0 },
+    crypt: { bg: 0x101c2c, fog: 0x132236, sun: 0xb8d8ff, sunInt: 2.2, hemiSky: 0x6ea0dc, hemiGround: 0x1d2530, ember: 0x5ce0ff, shaftHex: 0xaad8ff },
+    forge: { bg: 0x22100d, fog: 0x2a1410, sun: 0xffb37a, sunInt: 2.1, hemiSky: 0xd98a66, hemiGround: 0x381510, ember: 0xff5e1e, shaftHex: 0xffb86a },
+    puzzle: { bg: 0x1c1928, fog: 0x221e30, sun: 0xffe2a8, sunInt: 2.6, hemiSky: 0x9aa8d8, hemiGround: 0x332722, ember: 0xffc855, shaftHex: 0xffe69c },
+    sanctuary: { bg: 0x112228, fog: 0x162c32, sun: 0xffdf9e, sunInt: 2.5, hemiSky: 0x8ccfb8, hemiGround: 0x27332a, ember: 0x8cffb8, shaftHex: 0xcfffe0 },
+    elite: { bg: 0x1a1026, fog: 0x221533, sun: 0xdcb8ff, sunInt: 2.3, hemiSky: 0x9e7ee0, hemiGround: 0x241830, ember: 0xd966ff, shaftHex: 0xd8b0ff },
+    boss: { bg: 0x1c0d12, fog: 0x261218, sun: 0xffc288, sunInt: 2.4, hemiSky: 0xb87a82, hemiGround: 0x2c1414, ember: 0xff5a22, shaftHex: 0xffcc7a },
+  };
+  const theme = themes[kind];
+
+  // Outer surround floor (only clean seamless tiles: grass & moss)
+  const outerTex = kind === 'courtyard' || kind === 'sanctuary' ? bank.grass : bank.moss;
+  const outerTint = kind === 'courtyard' || kind === 'sanctuary' ? 0x5c7d42 : 0x2c323e;
+  const surround = new Mesh(new PlaneGeometry(90, 90), tiledStandard(outerTex, 18, 18, outerTint, 0.94));
+  surround.rotation.x = -Math.PI / 2;
+  surround.position.y = -0.02;
+  surround.receiveShadow = true;
+  group.add(surround);
+
+  // Main chamber floor (clean seamless tiles tinted per biome)
+  const floorTex =
+    kind === 'forge' || kind === 'boss' ? bank.brick
+      : kind === 'sanctuary' ? bank.moss
+        : bank.dungeon;
+  const floorTint =
+    kind === 'forge' ? 0xd0a898
+      : kind === 'boss' ? 0xc49a96
+        : kind === 'crypt' ? 0xbad0e6
+          : kind === 'elite' ? 0xd2bce8
+            : kind === 'courtyard' ? 0xeee5d4
+              : 0xe6dfd2;
+
+  const mainFloor = new Mesh(
+    new PlaneGeometry(halfW * 2, halfD * 2),
+    tiledStandard(floorTex, halfW, halfD, floorTint, 0.86, 0.06, 1.05),
+  );
+  mainFloor.rotation.x = -Math.PI / 2;
+  mainFloor.position.y = 0.01;
+  mainFloor.receiveShadow = true;
+  group.add(mainFloor);
+
+  // Wall builder helper
+  let wallFlip = false;
+  const addWall = (x: number, z: number, w: number, d: number, h = 2.75) => {
+    const tex = wallFlip ? bank.wallAlt : bank.wall;
+    wallFlip = !wallFlip;
+    const mat = tiledStandard(tex, Math.max(1, w / 2), Math.max(1, h / 1.4), 0xece8e2, 0.92, 0.05, 1.15);
+    const mesh = new Mesh(new BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, h / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    solids.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+  };
+
+  // South, West, East outer walls
+  addWall(0, halfD + 0.4, halfW * 2 + 1.6, 0.8);
+  addWall(-halfW - 0.4, 0, 0.8, halfD * 2 + 1.6);
+  addWall(halfW + 0.4, 0, 0.8, halfD * 2 + 1.6);
+
+  // North wall with 0, 1, or 2 exit doorways
+  const doorWood = tiledStandard(bank.wood, 1, 2, 0x8d5a32, 0.72, 0.08, 0.8);
+  const addExitDoor = (side: RoomExit['side'], doorX: number, choice: RoomBlueprint['choices'][number]) => {
+    const gateW = 2.6;
+    const gateMesh = new Mesh(new BoxGeometry(gateW, 2.35, 0.34), doorWood);
+    gateMesh.position.set(doorX, 1.18, -halfD - 0.1);
+    gateMesh.castShadow = true;
+    gateMesh.receiveShadow = true;
+    group.add(gateMesh);
+
+    const padHex =
+      choice.reward === 'boss' ? 0xff4428
+        : choice.reward === 'heal' ? 0x44f0a8
+          : choice.kind === 'elite' ? 0xd268ff
+            : 0xffc844;
+    const pad = createPortalPad(padHex, 1.25);
+    pad.position.set(doorX, 0.07, -halfD + 0.95);
+    pad.visible = false;
+    group.add(pad);
+
+    exits.push({
+      side,
+      x: doorX,
+      z: -halfD + 0.7,
+      nextKind: choice.kind,
+      nextTitle: choice.title,
+      rewardLabel: choice.rewardLabel,
+      reward: choice.reward,
+      pad,
+      gateMesh,
+      gateBaseX: doorX,
+      gateDir: side === 'west' ? -1 : 1,
+      solid: { minX: doorX - gateW / 2, maxX: doorX + gateW / 2, minZ: -halfD - 0.55, maxZ: -halfD + 0.35 },
+    });
+  };
+
+  if (blueprint.choices.length === 0) {
+    // Boss room: solid north wall
+    addWall(0, -halfD - 0.4, halfW * 2 + 1.6, 0.8);
+  } else if (blueprint.choices.length === 1) {
+    const gap = 1.4;
+    const segW = halfW - gap + 0.8;
+    addWall(-(gap + segW / 2), -halfD - 0.4, segW, 0.8);
+    addWall(gap + segW / 2, -halfD - 0.4, segW, 0.8);
+    addExitDoor('center', 0, blueprint.choices[0]);
+  } else {
+    // Two north doorways at x = -5.2 and x = +5.2 (gap width 2.8 each)
+    const d1 = -5.2;
+    const d2 = 5.2;
+    const gapH = 1.4;
+    const leftW = halfW + d1 - gapH + 0.8;
+    addWall(-halfW - 0.8 + leftW / 2, -halfD - 0.4, leftW, 0.8);
+    const midW = (d2 - gapH) - (d1 + gapH);
+    addWall(0, -halfD - 0.4, midW, 0.8);
+    const rightW = halfW - d2 - gapH + 0.8;
+    addWall(halfW + 0.8 - rightW / 2, -halfD - 0.4, rightW, 0.8);
+    addExitDoor('west', d1, blueprint.choices[0]);
+    addExitDoor('east', d2, blueprint.choices[1]);
+  }
+
+  // Helpers for pillars, water pools, lava channels, props, torches, god-rays
+  const pillarMat = tiledStandard(bank.wall, 1.5, 2, 0xe8e4dc, 0.88, 0.06, 1.0);
+  const addPillar = (x: number, z: number, h = 2.6) => {
+    const mesh = new Mesh(new CylinderGeometry(0.54, 0.62, h, 8), pillarMat);
+    mesh.position.set(x, h / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    solids.push({ minX: x - 0.6, maxX: x + 0.6, minZ: z - 0.6, maxZ: z + 0.6 });
+  };
+
+  const addWaterPool = (x: number, z: number, w: number, d: number, blocking = false) => {
+    const mat = createWaterMaterial(Math.max(1, w / 2), Math.max(1, d / 2));
+    const mesh = new Mesh(new PlaneGeometry(w, d), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.035, z);
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    if (blocking) {
+      solids.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+    }
+  };
+
+  const addLavaChannel = (x: number, z: number, w: number, d: number) => {
+    const mat = createLavaMaterial(Math.max(1, w / 2), Math.max(1, d / 2));
+    const mesh = new Mesh(new PlaneGeometry(w, d), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.04, z);
+    group.add(mesh);
+    lavaZones.push({ minX: x - w / 2 + 0.15, maxX: x + w / 2 - 0.15, minZ: z - d / 2 + 0.15, maxZ: z + d / 2 - 0.15 });
+  };
+
+  const addProp = (
+    tex: Bank['barrel'],
+    x: number,
+    z: number,
+    w: number,
+    h: number,
+    opts?: { solid?: number; sway?: number; emissive?: [number, number, number] },
+  ) => {
+    const rig = createBillboard(tex, 1, 1, w, h, {
+      sway: opts?.sway ?? 0,
+      emissive: opts?.emissive,
+    });
+    rig.mesh.position.set(x, 0, z);
+    group.add(rig.mesh);
+    props.push(rig);
+    if (opts?.solid) {
+      const r = opts.solid;
+      solids.push({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r });
+    }
+    return rig;
+  };
+
+  const stickMat = tiledStandard(bank.wood, 1, 2, 0x6b442c, 0.85);
+  let shadowTorchCount = 0;
+  const maxShadowTorches = quality === 'low' ? 0 : quality === 'medium' ? 1 : 2;
+
+  const addTorch = (x: number, z: number, hex = 0xff8c38, intensity = 11) => {
+    const stick = new Mesh(new CylinderGeometry(0.11, 0.15, 1.15, 6), stickMat);
+    stick.position.set(x, 0.58, z);
+    stick.castShadow = true;
+    group.add(stick);
+
+    const light = new PointLight(hex, intensity, 13.5, 1.85);
+    light.position.set(x, 1.95, z);
+    if (shadowTorchCount < maxShadowTorches) {
+      light.castShadow = true;
+      light.shadow.mapSize.set(512, 512);
+      light.shadow.bias = -0.0012;
+      shadowTorchCount += 1;
+    }
+    group.add(light);
+
+    const flame = createFlipbook(bank.flame, 4, 0.72, 0.9, true, 'feet', 1.8);
+    flame.mesh.position.set(x, 1.12, z);
+    scene.add(flame.mesh);
+
+    torches.push({
+      x,
+      z,
+      light,
+      baseIntensity: intensity,
+      phase: rng.range(0, 6.28),
+      flame,
+    });
+  };
+
+  const addShaft = (x: number, z: number, rTop = 0.55, rBot = 1.65, h = 8.5, hex = theme.shaftHex, op = 0.17) => {
+    if (quality === 'low') return;
+    const shaft = createGodRayShaft(rTop, rBot, h, hex, op);
+    shaft.position.set(x, h * 0.44, z);
+    shaft.rotation.z = -0.34;
+    shaft.rotation.x = 0.08;
+    group.add(shaft);
+    godRays.push(shaft);
+  };
+
+  // Standard corner torches
+  addTorch(-halfW + 1.4, halfD - 1.5, kind === 'crypt' ? 0x5cc4ff : 0xff8c38, 12);
+  addTorch(halfW - 1.4, -halfD + 1.6, kind === 'elite' ? 0xd178ff : 0xff8c38, 12);
+  addTorch(-halfW + 1.4, -halfD + 1.6, 0xff8c38, 10);
+  addTorch(halfW - 1.4, halfD - 1.5, 0xff8c38, 10);
+
+  // Interactive room features
+  let plate: Mesh | null = null;
+  let plateX = 0;
+  let plateZ = 0;
+  let chestClosed: SpriteRig | null = null;
+  let chestOpen: SpriteRig | null = null;
+  let altar: SpriteRig | null = null;
+  let campfire: SpriteRig | null = null;
+  let interactPos: BuiltRoom['interactPos'] = null;
+
+  // Room-specific architecture, hazards, swaying foliage, volumetric rays & enemy squads
+  const spawnEnemy = (ek: EnemyKind, x: number, z: number, isElite = false) => {
+    const tex =
+      ek === 'skeleton' ? bank.skeleton
+        : ek === 'wisp' ? bank.wisp
+          : ek === 'golem' ? bank.golem
+            : bank.beetle;
+    const w = ek === 'boss' ? 2.35 : ek === 'golem' ? 1.72 : ek === 'skeleton' ? 1.12 : ek === 'wisp' ? 1.05 : 1.24;
+    const h = ek === 'boss' ? 2.4 : ek === 'golem' ? 1.92 : ek === 'skeleton' ? 1.52 : ek === 'wisp' ? 1.28 : 1.26;
+    const rig = createBillboard(tex, 3, 4, w, h, {
+      roughness: ek === 'golem' ? 0.9 : 0.65,
+      metalness: ek === 'beetle' || ek === 'boss' ? 0.25 : 0.08,
+    });
+    rig.mesh.position.set(x, 0, z);
+    scene.add(rig.mesh);
+    const hpScale = 1 + blueprint.index * 0.14;
+    const e = createEnemy(ek, x, z, rig, bounds, isElite, hpScale);
+    scene.add(e.lane.mesh);
+    scene.add(e.disc.mesh);
+    enemies.push(e);
+  };
+
+  if (kind === 'courtyard') {
+    addWaterPool(-6.8, 0.5, 3.4, 5.2, false);
+    addWaterPool(6.8, 0.5, 3.4, 5.2, false);
+    addPillar(-4.2, -3.2);
+    addPillar(4.2, -3.2);
+    addProp(bank.oakTree, -13.4, 5.5, 2.7, 3.2, { sway: 0.11 });
+    addProp(bank.oakTree, 13.4, 4.2, 2.7, 3.2, { sway: 0.11 });
+    addProp(bank.lanternTree, -13.4, -5.5, 2.5, 3.1, { sway: 0.09, emissive: [0.35, 0.24, 0.05] });
+    addProp(bank.lanternTree, 13.4, -5.5, 2.5, 3.1, { sway: 0.09, emissive: [0.35, 0.24, 0.05] });
+    addProp(bank.bush, -9.2, 7.6, 1.35, 1.15, { sway: 0.08 });
+    addProp(bank.berryBush, 9.2, 7.4, 1.4, 1.15, { sway: 0.08 });
+    addProp(bank.sign, -2.8, 6.2, 0.9, 1.45);
+    addProp(bank.barrel, 8.8, 4.8, 0.95, 1.15, { solid: 0.45 });
+    addShaft(-2.2, -3.4, 0.55, 1.85, 9.0, 0xffe8b2, 0.19);
+    addShaft(3.6, -2.4, 0.5, 1.6, 8.8, 0xffe8b2, 0.15);
+
+    // Gentle onboarding skirmish: 1 beetle + 1 skeleton framed in view
+    spawnEnemy('beetle', -3.2, -0.4);
+    spawnEnemy('skeleton', 3.1, -0.8);
+  } else if (kind === 'crypt') {
+    addWaterPool(0, -0.5, 4.4, 6.2, false);
+    addPillar(-5.4, 2.2);
+    addPillar(5.4, 2.2);
+    addPillar(-5.4, -3.6);
+    addPillar(5.4, -3.6);
+    addProp(bank.crystalProp, -9.4, 0.2, 1.25, 1.55, { solid: 0.5, emissive: [0.15, 0.55, 0.85] });
+    addProp(bank.crystalProp, 9.4, -1.2, 1.25, 1.55, { solid: 0.5, emissive: [0.15, 0.55, 0.85] });
+    addProp(bank.bush, -8.8, -7.2, 1.3, 1.1, { sway: 0.07 });
+    addShaft(0, -0.5, 1.1, 3.0, 11.5, 0xa8dcff, 0.2);
+
+    spawnEnemy('skeleton', -5.6, -0.6);
+    spawnEnemy('skeleton', 5.6, -0.6);
+    spawnEnemy('wisp', 0, -5.2);
+    if (blueprint.index >= 2) spawnEnemy('beetle', 3.6, -4.4);
+  } else if (kind === 'forge') {
+    // Glowing TSL lava trenches flanking the central bridge
+    addLavaChannel(-6.2, -0.5, 3.6, 8.2);
+    addLavaChannel(6.2, -0.5, 3.6, 8.2);
+    addPillar(-3.2, -4.4);
+    addPillar(3.2, -4.4);
+    addProp(bank.rock, -9.6, 5.2, 1.15, 0.95, { solid: 0.5 });
+    addProp(bank.rock, 9.6, 5.2, 1.15, 0.95, { solid: 0.5 });
+    addShaft(0, -1.8, 0.95, 2.8, 11.5, 0xffb866, 0.18);
+
+    // Extra warm lava glow light in the center
+    const magmaLight = new PointLight(0xff4a12, 9, 14, 1.8);
+    magmaLight.position.set(0, 1.2, -0.5);
+    group.add(magmaLight);
+
+    spawnEnemy('beetle', -1.8, -2.5);
+    spawnEnemy('wisp', -2.8, -5.8);
+    spawnEnemy('wisp', 2.8, -5.8);
+    if (blueprint.index >= 2) spawnEnemy('golem', 0, -4.2);
+  } else if (kind === 'puzzle') {
+    // Classic Pilot E push-crate vault room + small guard squad
+    addPillar(-6.2, 2.8);
+    addPillar(-6.2, -3.5);
+    addWaterPool(-8.2, -0.5, 2.4, 5.0, false);
+    addProp(bank.lamppost, 8.6, 3.8, 0.95, 2.0, { emissive: [0.55, 0.4, 0.1] });
+    addShaft(4.5, -2.0, 0.9, 2.5, 11.5, 0xffe49a, 0.22);
+
+    // Low alcove walls guiding the crate push onto the golden rune plate
+    addWall(4.8, 1.2, 5.8, 0.45, 1.1);
+    addWall(4.8, -1.6, 5.8, 0.45, 1.1);
+
+    const woodMat = tiledStandard(bank.wood, 2, 2, 0xe0b56a, 0.78, 0.05, 0.85);
+    const crateMesh = new Mesh(new BoxGeometry(1.44, 1.16, 1.44), woodMat);
+    crateMesh.position.set(3.2, 0.58, -0.2);
+    crateMesh.castShadow = true;
+    crateMesh.receiveShadow = true;
+    group.add(crateMesh);
+    blocks.push({
+      id: 'vault',
+      mesh: crateMesh,
+      x: 3.2,
+      z: -0.2,
+      half: 0.72,
+      sliding: false,
+      fromX: 3.2,
+      fromZ: -0.2,
+      toX: 3.2,
+      toZ: -0.2,
+      slide: 1,
+    });
+
+    plateX = 7.2;
+    plateZ = -0.2;
+    const plateMat = new MeshStandardNodeMaterial({
+      color: 0xf0c14a,
+      roughness: 0.4,
+      metalness: 0.3,
+      emissive: new Color(0xffb838),
+      emissiveIntensity: 0.75,
+    });
+    plate = new Mesh(new CylinderGeometry(0.75, 0.75, 0.09, 20), plateMat);
+    plate.position.set(plateX, 0.05, plateZ);
+    plate.receiveShadow = true;
+    group.add(plate);
+
+    chestClosed = addProp(bank.chestClosed, 7.2, -4.4, 1.25, 1.12);
+    chestOpen = addProp(bank.chestOpen, 7.2, -4.4, 1.25, 1.12, { emissive: [0.4, 0.3, 0.08] });
+    chestOpen.mesh.visible = false;
+
+    spawnEnemy('beetle', -3.2, -1.2);
+    spawnEnemy('skeleton', -1.8, -4.8);
+  } else if (kind === 'sanctuary') {
+    // Calm breather room: glowing campfire, swaying lantern trees, sacred altar
+    addWaterPool(-7.4, -2.5, 3.6, 5.2, false);
+    addWaterPool(7.4, -2.5, 3.6, 5.2, false);
+    addProp(bank.lanternTree, -8.5, 4.4, 2.3, 2.9, { sway: 0.09, emissive: [0.3, 0.45, 0.25] });
+    addProp(bank.lanternTree, 8.5, 4.4, 2.3, 2.9, { sway: 0.09, emissive: [0.3, 0.45, 0.25] });
+    addProp(bank.berryBush, -5.2, 6.2, 1.35, 1.1, { sway: 0.08 });
+    addProp(bank.berryBush, 5.2, 6.2, 1.35, 1.1, { sway: 0.08 });
+    addShaft(0, -1.5, 1.2, 3.2, 12, 0xcfffe0, 0.24);
+
+    campfire = addProp(bank.campfire, -2.4, -1.2, 1.25, 1.25, { emissive: [0.85, 0.42, 0.12] });
+    altar = addProp(bank.altar, 2.4, -1.2, 1.35, 1.5, { emissive: [0.22, 0.55, 0.65] });
+    const campLight = new PointLight(0xff9c44, 13, 14, 1.7);
+    campLight.position.set(-2.4, 1.5, -1.2);
+    group.add(campLight);
+    interactPos = { x: 0, z: -1.2, kind: 'campfire' };
+  } else if (kind === 'elite') {
+    addLavaChannel(-8.4, -1.0, 2.2, 6.4);
+    addLavaChannel(8.4, -1.0, 2.2, 6.4);
+    addPillar(-4.4, 1.8);
+    addPillar(4.4, 1.8);
+    addPillar(-4.4, -4.4);
+    addPillar(4.4, -4.4);
+    addProp(bank.crystalProp, 0, -7.8, 1.5, 1.85, { solid: 0.6, emissive: [0.65, 0.2, 0.95] });
+    addShaft(0, -2.2, 1.15, 3.0, 12, 0xd8a8ff, 0.22);
+
+    spawnEnemy('golem', 0, -2.6, true);
+    spawnEnemy('wisp', -4.2, -6.2);
+    spawnEnemy('wisp', 4.2, -6.2);
+  } else if (kind === 'boss') {
+    // Grand Sovereign's Sanctum: lava corners + four arena pillars + volumetric gold shafts
+    addLavaChannel(-9.6, -7.8, 3.6, 4.2);
+    addLavaChannel(9.6, -7.8, 3.6, 4.2);
+    addLavaChannel(-9.6, 7.2, 3.6, 4.2);
+    addLavaChannel(9.6, 7.2, 3.6, 4.2);
+    addPillar(-5.8, -3.8);
+    addPillar(5.8, -3.8);
+    addPillar(-5.8, 3.4);
+    addPillar(5.8, 3.4);
+    addShaft(0, -2.5, 1.4, 3.8, 13, 0xffd080, 0.25);
+    addShaft(-5.5, -1.0, 0.85, 2.2, 12, 0xffb866, 0.16);
+    addShaft(5.5, -1.0, 0.85, 2.2, 12, 0xffb866, 0.16);
+
+    spawnEnemy('boss', 0, -3.2, false);
+  }
+
+  return {
+    group,
+    blueprint,
+    bounds,
+    solids,
+    lavaZones,
+    blocks,
+    plate,
+    plateX,
+    plateZ,
+    chestClosed,
+    chestOpen,
+    altar,
+    campfire,
+    interactPos,
+    props,
+    torches,
+    godRays,
+    exits,
+    enemies,
+    spawnX: 0,
+    spawnZ: halfD - 4.0,
+    fogHex: theme.fog,
+    bgHex: theme.bg,
+    sunHex: theme.sun,
+    sunIntensity: theme.sunInt,
+    hemiSky: theme.hemiSky,
+    hemiGround: theme.hemiGround,
+    emberHex: theme.ember,
+  };
+}
