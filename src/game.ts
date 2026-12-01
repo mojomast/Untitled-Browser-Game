@@ -177,6 +177,32 @@ type GameOpts = AccessibilityOpts & {
   sfxVolume: number;
 };
 
+type E2EState = {
+  mode: string;
+  area: AreaId | null;
+  questIndex: number;
+  questId: string | null;
+  questsDone: number;
+  hp: number;
+  maxHp: number;
+  verbs: Verb[];
+  abilities: string[];
+  bossesDefeated: string[];
+  ended: boolean;
+  enemiesAlive: number;
+  roomCleared: boolean;
+  items: string[];
+};
+
+type E2EHook = {
+  skipDialogue: boolean;
+  state: () => E2EState;
+  teleport: (where: string, x?: number, z?: number) => boolean;
+  grant: (ability: string) => boolean;
+  defeatAll: () => void;
+  autoStep: () => { before: number; after: number };
+};
+
 export type Game = {
   startRun: (seed?: string) => void;
   startDaily: () => void;
@@ -458,6 +484,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const dialogueJobs: { lines: readonly Line[]; done?: () => void }[] = [];
   let dialoguePlaying = false;
   let dialogueDrain: (() => void) | null = null;
+  let e2eSkipDialogue = false;
   let activeScreen: Screen | null = null;
 
   const raycaster = new Raycaster();
@@ -639,7 +666,9 @@ export async function createGame(hud: Hud): Promise<Game> {
   let calmRemaining = 0;
   let endingRequested = false;
   let presentingEnding = false;
+  let endingReached = false;
   let storyGeneration = 0;
+  const defeatedBosses = new Set<string>();
   const newAchievements: string[] = [];
   let shopDamageMult = 1;
   let shopCritBonus = 0;
@@ -677,6 +706,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       job.done?.();
       pumpDialogue();
     });
+    if (e2eSkipDialogue) dialogue.skip();
   };
   const queueDialogue = (lines: readonly Line[], done?: () => void): void => {
     if (lines.length === 0) {
@@ -1465,6 +1495,39 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
   };
 
+  const grantVerb = (verb: Verb, x: number, z: number): void => {
+    if (verbs.has(verb)) return;
+    verbs.add(verb);
+    player.phaseVerb = verbs.has('phase');
+    audio.relic();
+    audio.stinger('grant');
+    particles.emitBurst(x, 1.1, z, 24, 'loot', 0x9cefff, 4.4);
+    floatAt(x, 1.8, z, verbName(verb), 'relic');
+    pushTags();
+  };
+
+  const grantWorldGear = (id: GearId, x: number, z: number): void => {
+    if (hasGear(meta.gear, id)) return;
+    meta.gear = grantGear(meta.gear, id);
+    saveMeta(meta);
+    syncBuild();
+    if (id === 'charm-slot') {
+      player.maxHp += 1;
+      player.hp += 1;
+      player.maxShield = buildStats.roomShields;
+      player.shield = Math.min(player.maxShield, player.shield + 1);
+    }
+    const marker = gearMarkers.find((item) => item.id === id);
+    marker?.mesh.removeFromParent();
+    gearMarkers = gearMarkers.filter((item) => item.id !== id);
+    audio.relic();
+    audio.stinger('grant');
+    particles.emitBurst(x, 1.1, z, 22, 'loot', id === 'dash-strike' ? 0x7cefff : 0xffd27a, 4.2);
+    floatAt(x, 1.8, z, id === 'dash-strike' ? 'GALE DASH' : 'HEART LOCKET', 'relic');
+    showPickup(id === 'dash-strike' ? 'Gale Dash' : 'Heart Locket');
+    pushTags();
+  };
+
   const grantRewardItem = (item: string | undefined): void => {
     if (!item) return;
     const def = RELICS.find((relic) => relic.id === item);
@@ -2145,7 +2208,9 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (journal.isOpen()) journal.close();
     storyGeneration += 1;
     presentingEnding = false;
+    endingReached = false;
     endingRequested = false;
+    defeatedBosses.clear();
     dialogueJobs.length = 0;
     dialoguePlaying = false;
     dialogue.skip();
@@ -2573,6 +2638,9 @@ export async function createGame(hud: Hud): Promise<Game> {
       spawnFoe(scene, bank, room, 'mite', enemy.x + 0.85, enemy.z + 0.2, { hpScale: foeScale() * 0.85 });
       spawnFoe(scene, bank, room, 'mite', enemy.x - 0.75, enemy.z + 0.35, { hpScale: foeScale() * 0.85 });
       floatAt(enemy.x, 1.6, enemy.z, 'SPLIT', 'hurt');
+    }
+    if (enemy.kind === 'boss' || enemy.kind === 'seneschal' || enemy.kind === 'harrier') {
+      defeatedBosses.add(enemy.name);
     }
     if (enemy.kind === 'boss') {
       runStats.bossDown = true;
@@ -3145,13 +3213,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           if (quest) hud.questToast('SHRINE · CHECKPOINT', quest.title, questHint(quest, questGlyphs()), `“${quest.voice}” — ${quest.speaker}`);
           pushTags();
         } else if (extra.kind === 'grant' && extra.verb && !verbs.has(extra.verb as Verb)) {
-          verbs.add(extra.verb as Verb);
-          player.phaseVerb = verbs.has('phase');
-          audio.relic();
-          audio.stinger('grant');
-          particles.emitBurst(extra.x, 1.1, extra.z, 24, 'loot', 0x9cefff, 4.4);
-          floatAt(extra.x, 1.8, extra.z, verbName(extra.verb as Verb), 'relic');
-          pushTags();
+          grantVerb(extra.verb as Verb, extra.x, extra.z);
         } else if (extra.kind === 'secret' && extra.secret && !meta.foundSecrets.includes(extra.id)) {
           meta.foundSecrets = [...meta.foundSecrets, extra.id];
           if (extra.secret === 'health') {
@@ -3170,24 +3232,7 @@ export async function createGame(hud: Hud): Promise<Game> {
           audio.stinger('secret');
           floatAt(extra.x, 1.8, extra.z, extra.secret === 'health' ? 'HEALTH SHARD' : 'STAMINA SHARD', 'relic');
         } else if (extra.kind === 'upgrade' && extra.upgrade && !hasGear(meta.gear, extra.upgrade)) {
-          meta.gear = grantGear(meta.gear, extra.upgrade);
-          saveMeta(meta);
-          syncBuild();
-          if (extra.upgrade === 'charm-slot') {
-            player.maxHp += 1;
-            player.hp += 1;
-            player.maxShield = buildStats.roomShields;
-            player.shield = Math.min(player.maxShield, player.shield + 1);
-          }
-          const marker = gearMarkers.find((item) => item.id === extra.upgrade);
-          marker?.mesh.removeFromParent();
-          gearMarkers = gearMarkers.filter((item) => item.id !== extra.upgrade);
-          audio.relic();
-          audio.stinger('grant');
-          particles.emitBurst(extra.x, 1.1, extra.z, 22, 'loot', extra.upgrade === 'dash-strike' ? 0x7cefff : 0xffd27a, 4.2);
-          floatAt(extra.x, 1.8, extra.z, extra.upgrade === 'dash-strike' ? 'GALE DASH' : 'HEART LOCKET', 'relic');
-          showPickup(extra.upgrade === 'dash-strike' ? 'Gale Dash' : 'Heart Locket');
-          pushTags();
+          grantWorldGear(extra.upgrade, extra.x, extra.z);
         }
       }
       for (const ex of room.exits) {
@@ -4079,6 +4124,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     const generation = storyGeneration;
     await waitForDialogue();
     if (generation !== storyGeneration) return;
+    endingReached = true;
     const ending = trackScreen(showEnding(SCRIPTS.ending.map((line) => line.text), {
       holdToSkip: settings.holdToSkip,
       reducedMotion: settings.reducedMotion,
@@ -4112,6 +4158,112 @@ export async function createGame(hud: Hud): Promise<Game> {
       abandon();
     }
   };
+
+  if (params.get('e2e') === '1') {
+    const currentQuestIndex = (): number => questIndex({ verbs, cleared, visited, won });
+    const hook: E2EHook = {
+      get skipDialogue(): boolean {
+        return e2eSkipDialogue;
+      },
+      set skipDialogue(value: boolean) {
+        e2eSkipDialogue = value;
+        if (value && dialogue.isOpen()) dialogue.skip();
+      },
+      state() {
+        const index = currentQuestIndex();
+        const gear = [
+          ...(meta.gear.dashStrike ? ['dash-strike'] : []),
+          ...(meta.gear.charmSlot ? ['charm-slot'] : []),
+        ];
+        const mode = !started ? 'title'
+          : endingReached ? 'ending'
+            : activeScreen ? 'screen'
+              : dialogue.isOpen() ? 'dialogue'
+                : modalMode !== 'none' ? modalMode
+                  : paused ? 'paused'
+                    : mapOpen ? 'map'
+                      : runOver ? 'over' : 'playing';
+        return {
+          mode,
+          area: areaId,
+          questIndex: index,
+          questId: QUESTS[index]?.id ?? null,
+          questsDone: index,
+          hp: player.hp,
+          maxHp: player.maxHp,
+          verbs: [...verbs],
+          abilities: [...verbs, ...gear],
+          bossesDefeated: [...defeatedBosses],
+          ended: endingReached,
+          enemiesAlive: room?.enemies.reduce((count, enemy) => count + (enemy.alive ? 1 : 0), 0) ?? 0,
+          roomCleared,
+          items: [...new Set([...extra.items, ...gear])],
+        };
+      },
+      teleport(where: string, x?: number, z?: number): boolean {
+        if (!started || runOver || !ALL_AREA_IDS.has(where as AreaId)) return false;
+        if (modalMode !== 'none') pickModal(0);
+        if (mapOpen) setMapOpen(false);
+        if (paused) setPaused(false);
+        const id = where as AreaId;
+        enterArea(id, null);
+        if (room && typeof x === 'number' && Number.isFinite(x) && typeof z === 'number' && Number.isFinite(z)) {
+          player.x = MathUtils.clamp(x, room.bounds.minX, room.bounds.maxX);
+          player.z = MathUtils.clamp(z, room.bounds.minZ, room.bounds.maxZ);
+          focus.x = player.x;
+          focus.z = player.z;
+        }
+        return areaId === id;
+      },
+      grant(ability: string): boolean {
+        if (!started || runOver) return false;
+        if (ability === 'phase' || ability === 'climb' || ability === 'grapple') {
+          grantVerb(ability, player.x, player.z);
+          return verbs.has(ability);
+        }
+        if (ability === 'dash-strike' || ability === 'charm-slot') {
+          grantWorldGear(ability, player.x, player.z);
+          return hasGear(meta.gear, ability);
+        }
+        return false;
+      },
+      defeatAll(): void {
+        if (!room) return;
+        for (const enemy of room.enemies) {
+          if (!enemy.alive) continue;
+          enemy.invuln = 0;
+          if (enemy.kind === 'gargoyle' && !enemy.awake) {
+            enemy.awake = true;
+            enemy.state = 'idle';
+            enemy.stateT = 0;
+          }
+          const lethalDamage = Math.max(1, enemy.hp * 4 + enemy.maxHp * 4 + 1);
+          damageEnemy(enemy, lethalDamage, enemy.facingX, enemy.facingZ, {
+            knockMult: 0,
+            source: 'melee',
+            pierce: true,
+          });
+        }
+      },
+      autoStep(): { before: number; after: number } {
+        const before = currentQuestIndex();
+        const step = QUESTS[before];
+        if (!started || runOver || !step) return { before, after: before };
+        if (!hook.teleport(step.target)) return { before, after: currentQuestIndex() };
+        if (step.done.kind === 'verb') {
+          hook.grant(step.done.verb);
+        } else if (step.done.kind === 'clear' || step.done.kind === 'boss') {
+          player.x = 0;
+          player.z = 0;
+          focus.x = 0;
+          focus.z = 0;
+          hook.defeatAll();
+        }
+        return { before, after: currentQuestIndex() };
+      },
+    };
+    (window as unknown as Record<string, unknown>).__pkE2E = hook;
+  }
 
   // Preview courtyard behind the title. The chosen oath applies once the run starts.
   loadRoom(0, 'courtyard', { swarm: false, thickShell: false, ashWarden: false });
