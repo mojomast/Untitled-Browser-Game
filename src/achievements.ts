@@ -14,7 +14,7 @@ export type RunStats = {
   perfectBoss: boolean;
 };
 
-export const LORE_TOTAL = 6;
+export const LORE_TOTAL = 16;
 export const SECRET_TOTAL = 6;
 export const AREA_TOTAL = 23;
 

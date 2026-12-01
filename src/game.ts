@@ -1,6 +1,8 @@
 import {
   ACESFilmicToneMapping,
+  BoxGeometry,
   Color,
+  ConeGeometry,
   DirectionalLight,
   Fog,
   HemisphereLight,
@@ -80,6 +82,7 @@ import {
 import { TUNE, WEAPONS } from './tune';
 import {
   AREA_COUNT,
+  AREAS,
   areaById,
   auditReachability,
   gateHint,
@@ -94,9 +97,41 @@ import {
 import { actionGlyph, defaultBinds, loadBinds, saveBinds, type Action, type Binds } from './pad';
 import { QUESTS, nextExit, questHint, questIndex } from './quest';
 import { createPool, createRing, spawn, updateFlipbooks } from './vfx';
+import { AREA_CARDS, BARK_SPOTS, BARKS, BarkScheduler, SCRIPTS, SPEAKERS, type Line } from './story';
+import { DialoguePanel, showAreaCard, showBark } from './dialogue';
+import { completion, LORE, type CodexState } from './codex';
+import { JournalPanel, showPickup } from './journal';
+import { difficulty, foeBudget, INTENSITY, ngPlus, REST_AREAS, restDuration, type DifficultyId } from './pacing';
+import { ACHIEVEMENTS, emptyStats, evaluate, statsRows, type RunStats } from './achievements';
+import {
+  showAchievementToast,
+  showAchievementsList,
+  showCredits,
+  showEnding,
+  showIntro,
+  showStats,
+  type Screen,
+} from './endscreens';
+import {
+  addAchievements,
+  addArea,
+  addKill,
+  addLore,
+  parseSave,
+  questBeats,
+  SAVE_KEY,
+  serialize,
+  type CodexSave,
+} from './storyflow';
+import { BESTIARY } from './bestiary';
+import { roomExtent } from './roomsize';
 
 const GRADES: Grade[] = ['hd2d', 'pixel', 'crt', 'clean'];
 const QUALITIES: QualityTier[] = ['low', 'medium', 'high', 'ultra'];
+const QUEST_IDS: readonly string[] = QUESTS.map((quest) => quest.id);
+const FOE_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
+  BESTIARY.map((entry) => [entry.kind, entry.name]),
+);
 
 type GameOpts = AccessibilityOpts & {
   musicVolume: number;
@@ -150,6 +185,18 @@ export async function createGame(hud: Hud): Promise<Game> {
   console.info(`[pixel-knight-neon] renderer=${backend} particles=${isWebGPU ? 'WebGPU-Compute' : 'WebGL2-Instanced'}`);
 
   const meta: MetaState = loadMeta();
+  let save: CodexSave;
+  try {
+    save = parseSave(localStorage.getItem(SAVE_KEY));
+  } catch {
+    save = parseSave(null);
+  }
+  const saveCodex = (): void => {
+    try {
+      localStorage.setItem(SAVE_KEY, serialize(save));
+    } catch {
+    }
+  };
   const storedOpts = loadOpts() as AccessibilityOpts & { musicVolume?: number; sfxVolume?: number };
   const opts: GameOpts = {
     ...storedOpts,
@@ -266,6 +313,39 @@ export async function createGame(hud: Hud): Promise<Game> {
     nearestFoe: Infinity,
     playerHpFrac: 1,
   };
+  const dialogue = new DialoguePanel({
+    speed: save.textSpeed,
+    onSound: (kind) => {
+      if (kind === 'open') audio.key();
+    },
+  });
+  const barks = new BarkScheduler();
+  const journal = new JournalPanel({
+    onClose: () => audio.setPaused(started && (paused || mapOpen)),
+  });
+  const npcGeometry = new ConeGeometry(0.42, 1.25, 6);
+  const npcMaterial = new MeshStandardNodeMaterial({
+    color: 0x8ce8ff,
+    emissive: new Color(0x286b84),
+    emissiveIntensity: 0.7,
+    roughness: 0.72,
+    flatShading: true,
+  });
+  const loreGeometry = new BoxGeometry(0.58, 0.76, 0.08);
+  const loreMaterial = new MeshStandardNodeMaterial({
+    color: 0xffe4a0,
+    emissive: new Color(0xe2b15a),
+    emissiveIntensity: 1.1,
+    roughness: 0.58,
+  });
+  type NpcMarker = { speaker: string; mesh: Mesh };
+  type LoreMarker = { page: (typeof LORE)[number]; mesh: Mesh; phase: number };
+  let npcMarkers: NpcMarker[] = [];
+  let loreMarkers: LoreMarker[] = [];
+  const dialogueJobs: { lines: readonly Line[]; done?: () => void }[] = [];
+  let dialoguePlaying = false;
+  let dialogueDrain: (() => void) | null = null;
+  let activeScreen: Screen | null = null;
 
   const raycaster = new Raycaster();
   const ndc = new Vector2();
@@ -331,6 +411,15 @@ export async function createGame(hud: Hud): Promise<Game> {
   let trauma = 0;
   let acc = 0;
   let elapsed = 0;
+  let runStats: RunStats = emptyStats();
+  let runMods = ngPlus(difficulty(save.difficulty), save.cycle);
+  let damageFraction = 0;
+  let bossTookDamage = false;
+  let calmRemaining = 0;
+  let endingRequested = false;
+  let presentingEnding = false;
+  let storyGeneration = 0;
+  const newAchievements: string[] = [];
 
   // Modal state (Relic or Sanctuary choice)
   let modalMode: 'none' | 'relic' | 'sanctuary' | 'well' = 'none';
@@ -341,8 +430,95 @@ export async function createGame(hud: Hud): Promise<Game> {
   const focus = { x: 0, z: 6 };
   const buffers: Buffers = { attack: 0, heavy: 0, dodge: 0, spin: 0, javelin: 0 };
 
+  const pumpDialogue = (): void => {
+    if (dialoguePlaying) return;
+    const job = dialogueJobs.shift();
+    if (!job) {
+      const drained = dialogueDrain;
+      dialogueDrain = null;
+      drained?.();
+      return;
+    }
+    dialoguePlaying = true;
+    dialogue.play(job.lines, () => {
+      dialoguePlaying = false;
+      job.done?.();
+      pumpDialogue();
+    });
+  };
+  const queueDialogue = (lines: readonly Line[], done?: () => void): void => {
+    if (lines.length === 0) {
+      done?.();
+      return;
+    }
+    dialogueJobs.push({ lines, done });
+    pumpDialogue();
+  };
+  const queueScript = (key: string): void => {
+    if (key === 'ending') return;
+    const script = SCRIPTS[key];
+    if (script) queueDialogue(script);
+  };
+  const waitForDialogue = (): Promise<void> => {
+    if (!dialoguePlaying && !dialogue.isOpen() && dialogueJobs.length === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      dialogueDrain = resolve;
+    });
+  };
+  const trackScreen = <T extends Screen>(screen: T): T => {
+    activeScreen = screen;
+    void screen.done.then(() => {
+      if (activeScreen === screen) activeScreen = null;
+    });
+    return screen;
+  };
+  const codexView = (): CodexState => ({
+    lore: save.lore,
+    kills: save.kills,
+    areas: save.areas,
+    secrets: meta.foundSecrets,
+    upgrades: Object.keys(meta.upgrades).filter((key) => meta.upgrades[key as MetaUpgradeKey] > 0),
+  });
+  const codexTotals = (): { areas: number; secrets: number; upgrades: number } => ({
+    areas: AREA_COUNT,
+    secrets: AREAS.filter((area) => area.secret !== undefined).length,
+    upgrades: Object.keys(meta.upgrades).length,
+  });
+  const syncRunStats = (): void => {
+    runStats.time = runElapsed;
+    runStats.kills = killsCount;
+    runStats.damageTaken = damageTaken;
+    runStats.lore = save.lore.length;
+    runStats.areas = save.areas.length;
+    runStats.maxCombo = maxCombo;
+  };
+  const checkAchievements = (): void => {
+    syncRunStats();
+    const earned = evaluate(runStats, save.achievements);
+    if (earned.length === 0) return;
+    save = addAchievements(save, earned);
+    saveCodex();
+    for (const id of earned) {
+      const achievement = ACHIEVEMENTS.find((entry) => entry.id === id);
+      if (achievement) showAchievementToast(achievement);
+      if (!newAchievements.includes(id)) newAchievements.push(id);
+    }
+  };
+  const journalData = () => {
+    syncRunStats();
+    return {
+      state: codexView(),
+      totals: codexTotals(),
+      stats: statsRows(runStats),
+      names: FOE_NAMES,
+    };
+  };
+
   const tickAudio = (dt: number) => {
-    if (!paused && !mapOpen) {
+    if (calmRemaining > 0) {
+      calmRemaining = Math.max(0, calmRemaining - dt);
+      audio.setIntensity(0);
+    } else if (!paused && !mapOpen && !dialogue.isOpen() && !journal.isOpen() && !activeScreen) {
       combatInput.awakeFoes = 0;
       combatInput.bossActive = false;
       combatInput.nearestFoe = Infinity;
@@ -405,13 +581,21 @@ export async function createGame(hud: Hud): Promise<Game> {
     player.javelinMaxCd = TUNE.javelinCd * buildStats.javelinCdMult;
   };
 
-  const rulesFor = (): RoomRules => ({
+  const rulesFor = (area?: AreaId): RoomRules => ({
     swarm: oathId === 'swarm',
     thickShell: modifiers.includes('thickShell'),
     ashWarden: oathId === 'glass',
+    foeHp: runMods.foeHp,
+    eliteChance: runMods.eliteChance,
+    remix: runMods.remix,
+    extraFoes: area
+      ? Math.max(0, foeBudget(area, runStats.difficulty, runStats.cycle) - foeBudget(area, 'normal', 0))
+      : 0,
   });
 
-  const foeScale = () => (1 + (room?.blueprint.index ?? 0) * 0.14) * (modifiers.includes('thickShell') ? 1.35 : 1);
+  const foeScale = () => (1 + (room?.blueprint.index ?? 0) * 0.14)
+    * (modifiers.includes('thickShell') ? 1.35 : 1) * runMods.foeHp;
+  const healAmount = (base: number): number => Math.max(1, Math.round(base * runMods.heal));
 
   const pushTags = () => {
     if (!started) {
@@ -467,6 +651,8 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const loadRoom = (index: number, kind: RoomKind, forced?: RoomRules) => {
     disposeRoom(scene, room);
+    npcMarkers = [];
+    loreMarkers = [];
     resetBursts();
 
     const use = forced ?? rulesFor();
@@ -551,6 +737,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (idx !== questShown) {
       const prev = questShown;
       questShown = idx;
+      for (const key of questBeats(prev, idx, QUEST_IDS)) queueScript(key);
       if (idx > (meta.questBest ?? 0)) {
         meta.questBest = idx;
         saveMeta(meta);
@@ -636,6 +823,79 @@ export async function createGame(hud: Hud): Promise<Game> {
       next,
       angle,
     });
+    if (endingRequested && idx === QUESTS.length && !presentingEnding) {
+      endingRequested = false;
+      void presentEnding();
+    }
+  };
+
+  const addStoryToRoom = (id: AreaId): void => {
+    npcMarkers = [];
+    loreMarkers = [];
+    if (!room) return;
+    const def = areaById(id);
+    const extent = roomExtent(def.size, def.kind);
+    let spotIndex = 0;
+    for (const spot of BARK_SPOTS) {
+      if (spot.area !== id) continue;
+      const side = spotIndex % 2 === 0 ? -1 : 1;
+      const candidates = [
+        { x: side * extent.halfW * 0.3, z: extent.halfD * (0.24 + spotIndex * 0.12) },
+        { x: -side * extent.halfW * 0.34, z: extent.halfD * 0.34 },
+        { x: side * extent.halfW * 0.18, z: extent.halfD * 0.52 },
+      ];
+      let chosen = candidates[0]!;
+      for (const candidate of candidates) {
+        if (!hitsAny(candidate.x, candidate.z, 0.55, room.solids)) {
+          chosen = candidate;
+          break;
+        }
+      }
+      const mesh = new Mesh(npcGeometry, npcMaterial);
+      mesh.position.set(chosen.x, 0.63, chosen.z);
+      room.group.add(mesh);
+      npcMarkers.push({ speaker: spot.speaker, mesh });
+      spotIndex += 1;
+    }
+    for (const page of LORE) {
+      if (page.area !== id || save.lore.includes(page.id)) continue;
+      const mesh = new Mesh(loreGeometry, loreMaterial);
+      mesh.position.set(page.dx * extent.halfW, 0.72, page.dz * extent.halfD);
+      room.group.add(mesh);
+      loreMarkers.push({ page, mesh, phase: loreMarkers.length * 1.7 });
+    }
+  };
+
+  const collectLore = (marker: LoreMarker): void => {
+    save = addLore(save, marker.page.id);
+    saveCodex();
+    marker.mesh.removeFromParent();
+    const index = loreMarkers.indexOf(marker);
+    if (index >= 0) loreMarkers.splice(index, 1);
+    runStats.lore = save.lore.length;
+    showPickup(marker.page.title);
+    audio.relic();
+    audio.stinger('secret');
+    checkAchievements();
+  };
+
+  const talkToNpc = (): boolean => {
+    if (!room || !player.alive || runOver || modalMode !== 'none') return false;
+    let nearest: NpcMarker | null = null;
+    let nearestDistance = 2.2;
+    for (const npc of npcMarkers) {
+      const distance = Math.hypot(player.x - npc.mesh.position.x, player.z - npc.mesh.position.z);
+      if (distance < nearestDistance) {
+        nearest = npc;
+        nearestDistance = distance;
+      }
+    }
+    if (!nearest) return false;
+    const speaker = nearest.speaker;
+    const rawLines = BARKS[speaker] ?? [];
+    const lines: Line[] = rawLines.map((text) => ({ speaker, text, mood: 'calm' }));
+    queueDialogue(lines, () => barks.quiet(speaker));
+    return true;
   };
 
   const enterArea = (id: AreaId, from: Dir | null) => {
@@ -643,7 +903,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     audio.setArea(id);
     disposeRoom(scene, room);
     resetBursts();
-    const use = rulesFor();
+    const use = rulesFor(id);
     const bp = makeBlueprint(visited.size, def.kind, rng, use.ashWarden);
     bp.areaId = id;
     bp.title = def.boss && use.ashWarden ? 'Ash Warden' : def.title;
@@ -671,6 +931,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (def.secret && !meta.foundSecrets.includes(`${id}-${def.secret}`)) {
       room.extras.push({ x: 6.6, z: 5.2, kind: 'secret', secret: def.secret, id: `${id}-${def.secret}` });
     }
+    addStoryToRoom(id);
 
     scene.background = new Color(room.bgHex);
     scene.fog = new Fog(room.fogHex, def.fogNear, def.fogFar);
@@ -701,6 +962,24 @@ export async function createGame(hud: Hud): Promise<Game> {
     areaId = id;
     entryDir = from;
     visited.add(id);
+    if (!save.areas.includes(id)) {
+      save = addArea(save, id);
+      saveCodex();
+      const card = AREA_CARDS[id];
+      if (card) {
+        const screen = activeScreen;
+        if (screen) {
+          void screen.done.then(() => {
+            if (areaId === id) showAreaCard(card.title, card.subtitle);
+          });
+        } else {
+          showAreaCard(card.title, card.subtitle);
+        }
+      }
+    }
+    runStats.areas = save.areas.length;
+    checkAchievements();
+    if (def.boss) bossTookDamage = false;
     const already = cleared.has(id);
     const quiet = def.kind === 'sanctuary' || def.squad === 'empty';
     roomCleared = already || quiet;
@@ -768,8 +1047,8 @@ export async function createGame(hud: Hud): Promise<Game> {
         badge: 'REST · VITALITY',
         icon: 'icons/chalice.png',
         desc: oathId === 'greed'
-          ? 'Greed Pact: restore only +1 HP and refill Aegis. No extra Max HP.'
-          : 'Restore +3 HP, gain +1 Max HP for this run, and refill Aegis.',
+          ? `Greed Pact: restore only +${healAmount(1)} HP and refill Aegis. No extra Max HP.`
+          : `Restore +${healAmount(3)} HP, gain +1 Max HP for this run, and refill Aegis.`,
       },
       {
         id: 'relic',
@@ -797,9 +1076,11 @@ export async function createGame(hud: Hud): Promise<Game> {
       {
         id: 'ambush',
         title: 'Break the Seal',
-        badge: 'FIGHT · CLEAN RELIC',
+        badge: REST_AREAS.includes('well') ? 'CLEAN RELIC · SAFE' : 'FIGHT · CLEAN RELIC',
         icon: 'icons/fang.png',
-        desc: 'Refuse the pact. Three shades rise. Win, and the relic is yours with no curse.',
+        desc: REST_AREAS.includes('well')
+          ? 'Refuse the pact. The keeper stills the shades; the relic is yours with no curse.'
+          : 'Refuse the pact. Three shades rise. Win, and the relic is yours with no curse.',
       },
     ];
     modalMode = 'well';
@@ -830,17 +1111,17 @@ export async function createGame(hud: Hud): Promise<Game> {
       if (opt.id === 'heal') {
         roomRewardClaimed = true;
         if (oathId === 'greed') {
-          player.hp = Math.min(player.maxHp, player.hp + 1);
+          player.hp = Math.min(player.maxHp, player.hp + healAmount(1));
         } else {
           player.maxHp += 1;
-          player.hp = Math.min(player.maxHp, player.hp + 3);
+          player.hp = Math.min(player.maxHp, player.hp + healAmount(3));
         }
         player.shield = player.maxShield;
         if (areaId) checkpoint = areaId;
         audio.heal();
         spawn(heals, player.x, 0.1, player.z, 0.45);
         particles.emitBurst(player.x, 0.8, player.z, 22, 'heal', 0x55ffaa, 3.6);
-        floatAt(player.x, 1.8, player.z, oathId === 'greed' ? '+1 HP' : '+3 HP · +1 MAX HP', 'heal');
+        floatAt(player.x, 1.8, player.z, oathId === 'greed' ? `+${healAmount(1)} HP` : `+${healAmount(3)} HP · +1 MAX HP`, 'heal');
       } else {
         openRelicModal();
       }
@@ -880,17 +1161,24 @@ export async function createGame(hud: Hud): Promise<Game> {
         pushTags();
       } else {
         room.ambush = true;
-        spawnFoe(scene, bank, room, 'shade', -2.2, -2.2, { hpScale: foeScale() });
-        spawnFoe(scene, bank, room, 'shade', 2.3, -3.1, { hpScale: foeScale() });
-        spawnFoe(scene, bank, room, 'moth', 0.2, -5.2, { hpScale: foeScale() });
-        audio.roar();
-        hud.flashRoomBanner('SEAL BROKEN', 'Shades answer. A clean relic waits if you win.');
+        if (areaId && REST_AREAS.includes(areaId)) {
+          audio.stinger('grant');
+          hud.flashRoomBanner('SEAL CALMED', 'The keeper stills the shades. A clean relic is yours.');
+        } else {
+          spawnFoe(scene, bank, room, 'shade', -2.2, -2.2, { hpScale: foeScale() });
+          spawnFoe(scene, bank, room, 'shade', 2.3, -3.1, { hpScale: foeScale() });
+          spawnFoe(scene, bank, room, 'moth', 0.2, -5.2, { hpScale: foeScale() });
+          audio.roar();
+          hud.flashRoomBanner('SEAL BROKEN', 'Shades answer. A clean relic waits if you win.');
+        }
       }
     }
   };
 
   const finishRun = (didWin: boolean) => {
     if (runOver) return;
+    syncRunStats();
+    saveCodex();
     runOver = true;
     won = didWin;
     if (didWin) {
@@ -907,6 +1195,10 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
     recordRunResult(meta, score, runShards, maxCombo, didWin, isDailyRun ? currentSeed : null);
     hud.refreshMeta(meta, opts);
+    if (didWin) {
+      endingRequested = true;
+      return;
+    }
     const graded = letterGrade({
       won: didWin,
       roomsCleared: roomsClearedCount,
@@ -955,6 +1247,28 @@ export async function createGame(hud: Hud): Promise<Game> {
   });
 
   const startRun = (customSeed?: string) => {
+    if (journal.isOpen()) journal.close();
+    storyGeneration += 1;
+    presentingEnding = false;
+    endingRequested = false;
+    dialogueJobs.length = 0;
+    dialoguePlaying = false;
+    dialogue.skip();
+    dialogueDrain?.();
+    dialogueDrain = null;
+    newAchievements.length = 0;
+    runStats = {
+      ...emptyStats(),
+      difficulty: save.difficulty,
+      cycle: save.cycle,
+      lore: save.lore.length,
+      areas: save.areas.length,
+    };
+    runMods = ngPlus(difficulty(save.difficulty), save.cycle);
+    damageFraction = 0;
+    bossTookDamage = false;
+    calmRemaining = 0;
+    hud.closeOptions();
     const clean = (customSeed ?? currentSeed).trim().toUpperCase() || getDailySeed();
     currentSeed = clean;
     isDailyRun = clean === getDailySeed();
@@ -1030,6 +1344,11 @@ export async function createGame(hud: Hud): Promise<Game> {
     player.hp = player.maxHp;
     player.maxStamina = 100 + meta.staminaShards * 15;
     player.stamina = player.maxStamina;
+    if (!save.seenIntro) {
+      save = { ...save, seenIntro: true };
+      saveCodex();
+      trackScreen(showIntro(SCRIPTS.intro.map((line) => line.text)));
+    }
     enterArea('courtyard', null);
   };
 
@@ -1299,6 +1618,9 @@ export async function createGame(hud: Hud): Promise<Game> {
     enemy.model = null;
     killsCount += 1;
     killHealCounter += 1;
+    save = addKill(save, enemy.kind);
+    saveCodex();
+    runStats.killsByKind[enemy.kind] = (runStats.killsByKind[enemy.kind] ?? 0) + 1;
     const baseScore = enemy.kind === 'boss' ? 1000
       : enemy.isElite ? 450
         : enemy.kind === 'golem' ? 280
@@ -1323,13 +1645,18 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (buildStats.hasVampiric && killHealCounter >= 5) {
       killHealCounter = 0;
       if (player.hp < player.maxHp) {
-        player.hp = Math.min(player.maxHp, player.hp + 1);
+        player.hp = Math.min(player.maxHp, player.hp + healAmount(1));
         audio.heal();
         spawn(heals, player.x, 0.1, player.z, 0.36);
-        floatAt(player.x, 1.7, player.z, '+1 HP', 'heal');
+        floatAt(player.x, 1.7, player.z, `+${healAmount(1)} HP`, 'heal');
       }
     }
 
+    if (enemy.kind === 'boss') {
+      runStats.bossDown = true;
+      runStats.perfectBoss = !bossTookDamage;
+    }
+    checkAchievements();
     if (enemy.kind === 'boss') {
       finishRun(true);
     } else {
@@ -1339,7 +1666,14 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const applyPlayerHurt = (amount: number, dirX: number, dirZ: number, knock: number) => {
     const priced = modifiers.includes('bloodPrice') ? amount + 1 : amount;
-    const outcome = hurtPlayer(player, priced, dirX, dirZ, knock, opts.assistMode);
+    let dealt = priced;
+    if (player.alive && player.iframes <= 0 && player.shield <= 0) {
+      damageFraction += priced * Math.min(3, runMods.foeDamage);
+      dealt = Math.floor(damageFraction);
+      damageFraction -= dealt;
+      if (dealt <= 0) return true;
+    }
+    const outcome = hurtPlayer(player, dealt, dirX, dirZ, knock, opts.assistMode);
     if (outcome === 'perfect') {
       perfectDodges += 1;
       gainFocus(26 * buildStats.perfectFocusMult);
@@ -1365,15 +1699,19 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (outcome === 'hit') {
       input.rumble(0.7, 0.35, 140, opts.rumble && !opts.reducedMotion);
       roomTookDamage = true;
-      damageTaken += opts.assistMode ? Math.max(1, Math.round(priced * 0.65)) : priced;
+      damageTaken += opts.assistMode ? Math.max(1, Math.round(dealt * 0.65)) : dealt;
+      if (areaId === 'sanctum') bossTookDamage = true;
       riposteGauge = Math.max(0, riposteGauge - 34);
       combo = 0;
       comboTimer = 0;
       audio.hurt();
       hitstop = Math.max(hitstop, TUNE.hitstopHurt);
       addShake(TUNE.shakeHurt);
-      floatAt(player.x, 1.6, player.z, `-${amount}`, 'hurt');
-      if (!player.alive) tryRevive();
+      floatAt(player.x, 1.6, player.z, `-${dealt}`, 'hurt');
+      if (!player.alive) {
+        runStats.deaths += 1;
+        tryRevive();
+      }
       return true;
     }
     return false;
@@ -1412,7 +1750,22 @@ export async function createGame(hud: Hud): Promise<Game> {
         particles.emitBurst(enemy.x, 0.8, enemy.z, 10, 'spark', 0x7cefff, 3.4);
       }
     }
-    if (control) resolveBlocks();
+    if (control) {
+      resolveBlocks();
+      for (const npc of npcMarkers) {
+        if (Math.hypot(player.x - npc.mesh.position.x, player.z - npc.mesh.position.z) > 4) continue;
+        const line = barks.pick(npc.speaker, runElapsed);
+        if (!line) continue;
+        const at = projectToScreen(npc.mesh.position.x, 1.75, npc.mesh.position.z);
+        if (at.visible) showBark(line, SPEAKERS[npc.speaker]?.name ?? npc.speaker, at.x, at.y);
+      }
+      for (let i = loreMarkers.length - 1; i >= 0; i -= 1) {
+        const marker = loreMarkers[i]!;
+        if (Math.hypot(player.x - marker.mesh.position.x, player.z - marker.mesh.position.z) <= 1.1) {
+          collectLore(marker);
+        }
+      }
+    }
 
     player.x = MathUtils.clamp(player.x, room.bounds.minX, room.bounds.maxX);
     player.z = MathUtils.clamp(player.z, room.bounds.minZ, room.bounds.maxZ);
@@ -1487,7 +1840,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         see,
         opts.highContrastTelegraphs,
         buildStats.wallSlamBonus,
-        modifiers.includes('keenHunt') ? 0.82 : 1,
+        (modifiers.includes('keenHunt') ? 0.82 : 1) * runMods.teleScale,
       );
 
       // Enemy knocked into lava takes sizzling bonus damage
@@ -1752,8 +2105,8 @@ export async function createGame(hud: Hud): Promise<Game> {
         if (room.chestOpen) room.chestOpen.mesh.visible = true;
         audio.key();
         particles.emitBurst(7.2, 0.8, -4.4, 24, 'loot', 0xffdd55, 4.5);
-        player.hp = Math.min(player.maxHp, player.hp + 2);
-        floatAt(7.2, 1.6, -4.4, 'VAULT OPEN! +2 HP', 'heal');
+        player.hp = Math.min(player.maxHp, player.hp + healAmount(2));
+        floatAt(7.2, 1.6, -4.4, `VAULT OPEN! +${healAmount(2)} HP`, 'heal');
       }
       const waveKinds: RoomKind[] = ['courtyard', 'crypt', 'forge', 'elite'];
       if (!waitingWell && allDead && puzzleSolved && room.wave === 0 && oathId === 'swarm' && waveKinds.includes(room.blueprint.kind)) {
@@ -1793,8 +2146,12 @@ export async function createGame(hud: Hud): Promise<Game> {
         runShards += clearShards;
         if (noHitBonus > 0) floatAt(player.x, 2.0, player.z, `NO-HIT +${noHitBonus}!`, 'relic');
         if (buildStats.hasVampiric && player.hp < player.maxHp) {
-          player.hp = Math.min(player.maxHp, player.hp + 1);
+          player.hp = Math.min(player.maxHp, player.hp + healAmount(1));
           spawn(heals, player.x, 0.1, player.z, 0.4);
+        }
+        if (room.blueprint.areaId) {
+          const intensity = INTENSITY[room.blueprint.areaId] ?? 0;
+          calmRemaining = Math.max(calmRemaining, restDuration(intensity));
         }
         audio.stinger('clear');
         audio.door();
@@ -1849,6 +2206,8 @@ export async function createGame(hud: Hud): Promise<Game> {
             player.stamina += 15;
           }
           saveMeta(meta);
+          runStats.secrets += 1;
+          checkAchievements();
           audio.relic();
           audio.stinger('secret');
           floatAt(extra.x, 1.8, extra.z, extra.secret === 'health' ? 'HEALTH SHARD' : 'STAMINA SHARD', 'relic');
@@ -2013,6 +2372,14 @@ export async function createGame(hud: Hud): Promise<Game> {
       for (const prop of room.props) {
         prop.yaw.value = lookYaw(prop.mesh.position.x, prop.mesh.position.z, camera.position.x, camera.position.z);
       }
+      loreMaterial.emissiveIntensity = 1.05 + Math.sin(elapsed * 2.4) * 0.35;
+      for (const npc of npcMarkers) {
+        npc.mesh.rotation.y = Math.atan2(camera.position.x - npc.mesh.position.x, camera.position.z - npc.mesh.position.z);
+      }
+      for (const marker of loreMarkers) {
+        marker.mesh.position.y = 0.72 + Math.sin(elapsed * 2 + marker.phase) * 0.12;
+        marker.mesh.rotation.y = elapsed * 0.65 + marker.phase;
+      }
       if (room.plate) {
         const mat = room.plate.material as unknown as { emissiveIntensity: number };
         mat.emissiveIntensity = plateDown() ? 1.9 : 0.55 + Math.sin(elapsed * 3.2) * 0.2;
@@ -2111,11 +2478,23 @@ export async function createGame(hud: Hud): Promise<Game> {
     particles.update(dt, elapsed);
   };
 
+  const openJournal = (): void => {
+    if (activeScreen || dialogue.isOpen() || journal.isOpen()) return;
+    hud.closeOptions();
+    journal.open(journalData());
+    audio.setPaused(true);
+  };
+  const openAchievements = (): void => {
+    if (activeScreen || dialogue.isOpen() || journal.isOpen()) return;
+    trackScreen(showAchievementsList(save.achievements));
+  };
+
   let lastMs = performance.now();
   const frame = (now: number) => {
     const rawDt = Math.min(0.05, Math.max(0, (now - lastMs) / 1000));
     lastMs = now;
     tickAudio(rawDt);
+    dialogue.update(rawDt);
 
     if (opts.reducedMotion) {
       slowmoT = 0;
@@ -2136,6 +2515,74 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (edges.quality) cycleQuality();
     if (edges.shake) toggleOption('softShake');
     if (edges.mute) toggleOption('muted');
+
+    if (activeScreen) {
+      if (input.device === 'pad' || edges.startBtn) {
+        const results = document.querySelector<HTMLElement>('.pk-ends-results-screen');
+        if (results && (edges.menuLeft || edges.menuRight || edges.menuUp || edges.menuDown)) {
+          const buttons = results.querySelectorAll<HTMLButtonElement>('.pk-ends-result-actions button');
+          if (buttons.length > 0) {
+            const focused = document.activeElement;
+            const current = Array.from(buttons).indexOf(focused as HTMLButtonElement);
+            const direction = edges.menuLeft || edges.menuUp ? -1 : 1;
+            const next = current < 0
+              ? (direction > 0 ? 0 : buttons.length - 1)
+              : (current + direction + buttons.length) % buttons.length;
+            buttons[next]!.focus({ preventScroll: true });
+          }
+        }
+        if (edges.menuConfirm || edges.interact || edges.attack || edges.startBtn) activeScreen.press();
+      }
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
+    if (journal.isOpen()) {
+      if (edges.menuLeft) journal.nav(-1, 0);
+      if (edges.menuRight) journal.nav(1, 0);
+      if (edges.menuUp) journal.nav(0, -1);
+      if (edges.menuDown) journal.nav(0, 1);
+      if (edges.menuConfirm) journal.press();
+      if (edges.pause || edges.journal || (edges.spin && input.device === 'pad')) journal.back();
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
+    if (dialogue.isOpen()) {
+      if (edges.pause || edges.startBtn) dialogue.skip();
+      else if (edges.attack || edges.interact || edges.menuConfirm) dialogue.press();
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
+    if (hud.optionsOpen()) {
+      if (edges.pause || edges.startBtn) hud.closeOptions();
+      else {
+        if (edges.menuLeft) hud.padMove(-1, 0);
+        if (edges.menuRight) hud.padMove(1, 0);
+        if (edges.menuUp) hud.padMove(0, -1);
+        if (edges.menuDown) hud.padMove(0, 1);
+        if (edges.menuConfirm) hud.padConfirm();
+      }
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
+    if (edges.journal && !runOver && modalMode === 'none') {
+      openJournal();
+      sync(0);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
 
     const uiOpen = !started || paused || mapOpen || runOver;
     if (uiOpen && modalMode === 'none') {
@@ -2209,6 +2656,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       return;
     }
 
+    const talkedToNpc = player.alive && !runOver && edges.interact ? talkToNpc() : false;
     if (player.alive && !runOver) {
       if (edges.swapWeapon) {
         player.weapon = player.weapon === 'sword' ? 'halberd' : 'sword';
@@ -2231,7 +2679,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         buffers.spin = TUNE.buffer;
         noteCoach('strike');
       }
-      if (edges.javelin) {
+      if (edges.javelin && !talkedToNpc) {
         buffers.javelin = TUNE.buffer;
         noteCoach('strike');
       }
@@ -2401,6 +2849,18 @@ export async function createGame(hud: Hud): Promise<Game> {
     hud.refreshMeta(meta, opts);
   };
 
+  const setDifficulty = (id: DifficultyId): void => {
+    save = { ...save, difficulty: id };
+    saveCodex();
+    hud.story(save.difficulty, save.textSpeed, save.cycle);
+  };
+  const setTextSpeed = (speed: CodexSave['textSpeed']): void => {
+    save = { ...save, textSpeed: speed };
+    dialogue.setSpeed(speed);
+    saveCodex();
+    hud.story(save.difficulty, save.textSpeed, save.cycle);
+  };
+
   const setDeadzone = (deadzone: number) => {
     opts.deadzone = Math.max(0.05, Math.min(0.45, deadzone));
     input.setDeadzone(opts.deadzone);
@@ -2463,7 +2923,42 @@ export async function createGame(hud: Hud): Promise<Game> {
     hud.hideRecap();
     hud.coach(null);
     hud.title(true, currentSeed, meta, opts);
+    hud.story(save.difficulty, save.textSpeed, save.cycle);
     loadRoom(0, 'courtyard', { swarm: false, thickShell: false, ashWarden: false });
+  };
+
+  const presentEnding = async (): Promise<void> => {
+    if (presentingEnding) return;
+    presentingEnding = true;
+    const generation = storyGeneration;
+    await waitForDialogue();
+    if (generation !== storyGeneration) return;
+    const ending = trackScreen(showEnding(SCRIPTS.ending.map((line) => line.text)));
+    await ending.done;
+    if (generation !== storyGeneration) return;
+    const credits = trackScreen(showCredits());
+    await credits.done;
+    if (generation !== storyGeneration) return;
+    syncRunStats();
+    const bestTime = save.bestTime === null ? runStats.time : Math.min(save.bestTime, runStats.time);
+    save = { ...save, bestTime: Math.max(0.001, bestTime), finished: save.finished + 1 };
+    saveCodex();
+    checkAchievements();
+    const results = trackScreen(showStats(runStats, {
+      completion: completion(codexView(), codexTotals()),
+      newAchievements: [...newAchievements],
+    }));
+    const choice = await results.choice;
+    if (generation !== storyGeneration) return;
+    if (choice === 'ngplus') {
+      save = { ...save, cycle: save.cycle + 1 };
+      saveCodex();
+      hud.story(save.difficulty, save.textSpeed, save.cycle);
+      startRun(currentSeed);
+    } else {
+      presentingEnding = false;
+      abandon();
+    }
   };
 
   // Preview courtyard behind the title. The chosen oath applies once the run starts.
@@ -2477,6 +2972,8 @@ export async function createGame(hud: Hud): Promise<Game> {
   hud.refreshBinds(binds, 'key', true);
   hud.title(true, currentSeed, meta, opts);
   hud.bindAudioSettings(setMusicVolume, setSfxVolume);
+  hud.bindStorySettings(setDifficulty, setTextSpeed, openJournal, openAchievements);
+  hud.story(save.difficulty, save.textSpeed, save.cycle);
 
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;

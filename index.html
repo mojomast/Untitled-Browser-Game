@@ -9,8 +9,8 @@
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #121722; color: #f4e6c8; }
       canvas { display: block; cursor: url('./px/ui/cursor.png') 4 2, crosshair; touch-action: none; }
-      button, input { font: inherit; }
-      button:focus-visible, input:focus-visible, .choice-card:focus-visible, .oath-card:focus-visible {
+      button, input, select { font: inherit; }
+      button:focus-visible, input:focus-visible, select:focus-visible, .choice-card:focus-visible, .oath-card:focus-visible {
         outline: 2px solid #7ce8ff; outline-offset: 2px;
       }
       body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after {
@@ -315,6 +315,10 @@
       .settings-grid { display: grid; gap: 10px; }
       .slider-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
       .slider-row input[type="range"] { flex: 1; min-height: 44px; }
+      .slider-row select {
+        flex: 1; min-height: 44px; padding: 6px 8px; color: #f4e6c8;
+        background: #182032; border: 1px solid #7e98c0;
+      }
       .pause-card { width: min(520px, 96vw); text-align: left; }
       .pause-card h2 { font-size: 28px; margin: 4px 0 6px; color: #ffe4a0; letter-spacing: 0.04em; }
       .pause-actions { justify-content: flex-start; margin: 12px 0; }
@@ -520,6 +524,7 @@
       <div id="top-right">
         <div class="btn-row">
           <button id="pause-btn" class="hud-btn" type="button">Pause</button>
+          <button id="journal-btn" class="hud-btn" type="button" title="Open journal [B / R3]">Journal [B]</button>
           <button id="post-toggle" class="hud-btn" type="button">Style: HD-2D</button>
           <button id="quality-toggle" class="hud-btn" type="button">Quality: High</button>
           <button id="opts-toggle" class="hud-btn" type="button" aria-expanded="false">Options</button>
@@ -532,6 +537,21 @@
           <div id="quest-next"><span id="quest-arrow" aria-hidden="true">➤</span><span id="quest-next-text"></span></div>
         </div>
         <div id="opts-popover" hidden>
+          <label class="slider-row">Difficulty
+            <select id="opt-difficulty" class="pad-target" aria-label="Difficulty for the next run">
+              <option value="story" title="Gentler foes, longer tells and generous heals for a first run.">Story</option>
+              <option value="normal" title="The intended knight's trial: fair tells, steady pressure.">Normal</option>
+              <option value="hard" title="Aggressive foes and short tells for a seasoned knight.">Hard</option>
+            </select>
+          </label>
+          <label class="slider-row">Text speed
+            <select id="opt-textspeed" class="pad-target" aria-label="Dialogue text speed">
+              <option value="slow">Slow</option>
+              <option value="normal">Normal</option>
+              <option value="fast">Fast</option>
+              <option value="instant">Instant</option>
+            </select>
+          </label>
           <label class="check"><input type="checkbox" id="opt-shake" /> Soft screen shake [G]</label>
           <label class="check"><input type="checkbox" id="opt-assist" /> Guardian Assist (−35% damage taken)</label>
           <label class="check"><input type="checkbox" id="opt-contrast" /> High-contrast telegraphs</label>
@@ -555,7 +575,7 @@
 
       <div id="coach" hidden><span id="coach-text"></span></div>
       <div id="objective">Preparing the dungeon…</div>
-      <p id="help">WASD move · Mouse aim · Click / J light · Right click / K heavy · Space dodge · Q riposte · C spin · E javelin · Esc pause</p>
+      <p id="help">WASD move · Mouse aim · Click / J light · Right click / K heavy · Space dodge · Q riposte · C spin · E javelin · B journal · Esc pause</p>
 
       <div id="room-toast" hidden>
         <div id="room-toast-title"></div>
@@ -631,6 +651,7 @@
             <p class="kicker">PILOT E2 · NEON</p>
             <h1>Pixel Knight</h1>
             <p class="subtitle">A seeded crypt of connected halls. Oaths still bind the run. New steps open old doors.</p>
+            <p id="title-run-mode" class="fine">Normal · applies to the next run</p>
             <p id="title-ready">Loading sprites and normal maps…</p>
           </div>
           <div class="tabs" role="tablist">
@@ -646,6 +667,10 @@
               <button id="daily-btn" class="secondary pad-target" type="button">Daily seed</button>
               <button id="rand-btn" class="secondary pad-target" type="button">Random</button>
               <button id="play-btn" class="primary pad-target" type="button">Begin run</button>
+            </div>
+            <div class="row-actions">
+              <button id="title-journal-btn" class="secondary pad-target" type="button">Journal</button>
+              <button id="title-achievements-btn" class="secondary pad-target" type="button">Achievements</button>
             </div>
             <div class="section-label">OATH — PICK ONE</div>
             <div id="oath-list"></div>
@@ -671,7 +696,7 @@
             <ul>
               <li>Move: WASD, arrows, left stick, or the on-screen stick. Aim: mouse or right stick.</li>
               <li>Light: click or J, or RT. Heavy: right click or K, or RB. Hold the heavy to charge a launcher. Spin: C or B. Javelin: E or Y.</li>
-              <li>Dodge: Space or LB. It cancels a swing. Riposte: Q or LT when the meter is full. It also cancels, and it fills poise. Grapple: F or X. Swap: Tab or L3. Map: M or View. Confirm: Enter or A.</li>
+              <li>Dodge: Space or LB. It cancels a swing. Riposte: Q or LT when the meter is full. It also cancels, and it fills poise. Grapple: F or X. Swap: Tab or L3. Map: M or View. Journal: B or R3. Confirm: Enter or A.</li>
               <li>Pause: Esc or Menu. Menus: stick or d-pad, A or Enter confirms. Prompts follow the last device you used.</li>
               <li>Rebind any action in Settings. Escape always pauses and never gets swallowed. Shoulders are the verbs you use every second. Face buttons are the rest.</li>
             </ul>
@@ -691,6 +716,21 @@
 
           <section id="panel-settings" class="panel" role="tabpanel" hidden>
             <div class="settings-grid">
+              <label class="slider-row">Difficulty
+                <select id="set-difficulty" class="pad-target" aria-label="Difficulty for the next run">
+                  <option value="story" title="Gentler foes, longer tells and generous heals for a first run.">Story</option>
+                  <option value="normal" title="The intended knight's trial: fair tells, steady pressure.">Normal</option>
+                  <option value="hard" title="Aggressive foes and short tells for a seasoned knight.">Hard</option>
+                </select>
+              </label>
+              <label class="slider-row">Text speed
+                <select id="set-textspeed" class="pad-target" aria-label="Dialogue text speed">
+                  <option value="slow">Slow</option>
+                  <option value="normal">Normal</option>
+                  <option value="fast">Fast</option>
+                  <option value="instant">Instant</option>
+                </select>
+              </label>
               <label class="slider-row">Volume <input id="set-volume" type="range" min="0" max="100" value="85" aria-label="Master volume" /></label>
               <label class="slider-row">Music <input id="set-music" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Music volume" /></label>
               <label class="slider-row">Effects <input id="set-sfx" class="pad-target" type="range" min="0" max="100" value="80" aria-label="Effects volume" /></label>

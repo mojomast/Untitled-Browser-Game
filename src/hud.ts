@@ -7,7 +7,9 @@ import {
   type MetaUpgradeKey,
 } from './meta';
 import type { QualityTier } from './particles';
+import { DIFFICULTIES, type DifficultyId } from './pacing';
 import type { Grade } from './post';
+import type { TextSpeed } from './story';
 import { getRelicDef, hasSynergy, type RelicDef, type RelicId } from './relics';
 import { MODIFIERS, OATHS, type ModifierId, type OathId } from './runmods';
 import type { MapCell } from './region';
@@ -117,6 +119,15 @@ export type Hud = {
   backend: (text: string) => void;
   refreshMeta: (meta: MetaState, opts: AccessibilityOpts) => void;
   bindAudioSettings: (onSetMusicVolume: (volume: number) => void, onSetSfxVolume: (volume: number) => void) => void;
+  bindStorySettings: (
+    onDifficulty: (id: DifficultyId) => void,
+    onTextSpeed: (speed: TextSpeed) => void,
+    onJournal: () => void,
+    onAchievements: () => void,
+  ) => void;
+  story: (difficulty: DifficultyId, textSpeed: TextSpeed, cycle: number) => void;
+  optionsOpen: () => boolean;
+  closeOptions: () => void;
   refreshSetup: (oath: OathId, modifiers: readonly ModifierId[]) => void;
   showRelicOffer: (offers: RelicDef[], owned: readonly RelicId[], selected: number) => void;
   showSanctuaryOffer: (options: SanctuaryOption[], selected: number) => void;
@@ -160,7 +171,7 @@ function focusPad(id: string): void {
 }
 
 function activePadLayer(): HTMLElement | null {
-  const ids = ['map-modal', 'pause-modal', 'modal', 'recap-modal', 'title'];
+  const ids = ['opts-popover', 'map-modal', 'pause-modal', 'modal', 'recap-modal', 'title'];
   for (const id of ids) {
     const el = document.getElementById(id);
     if (el && !el.hidden) return el;
@@ -235,6 +246,29 @@ export function bindHud(cb: HudCallbacks): Hud {
   let lastQuestKey = '';
   const oathList = document.getElementById('oath-list')!;
   const modList = document.getElementById('mod-list')!;
+  const titleRunMode = document.getElementById('title-run-mode')!;
+  const difficultyEls = ['opt-difficulty', 'set-difficulty'].map((id) => document.getElementById(id) as HTMLSelectElement);
+  const textSpeedEls = ['opt-textspeed', 'set-textspeed'].map((id) => document.getElementById(id) as HTMLSelectElement);
+  let handleDifficulty: (id: DifficultyId) => void = () => undefined;
+  let handleTextSpeed: (speed: TextSpeed) => void = () => undefined;
+  let handleJournal = (): void => undefined;
+  let handleAchievements = (): void => undefined;
+  for (const el of difficultyEls) {
+    el.addEventListener('change', () => handleDifficulty(el.value as DifficultyId));
+  }
+  for (const el of textSpeedEls) {
+    el.addEventListener('change', () => handleTextSpeed(el.value as TextSpeed));
+  }
+  for (const id of ['journal-btn', 'title-journal-btn']) {
+    document.getElementById(id)!.addEventListener('click', (e) => {
+      stop(e);
+      handleJournal();
+    });
+  }
+  document.getElementById('title-achievements-btn')!.addEventListener('click', (e) => {
+    stop(e);
+    handleAchievements();
+  });
 
   let lastMaxHp = -1;
   let lastHp = -1;
@@ -740,6 +774,11 @@ export function bindHud(cb: HudCallbacks): Hud {
       const picked = layer.querySelector<HTMLElement>('.pad-target.pad-focus')
         ?? layer.querySelector<HTMLElement>('.pad-target');
       if (!picked || picked.offsetParent === null) return false;
+      if (picked instanceof HTMLSelectElement) {
+        picked.selectedIndex = (picked.selectedIndex + 1) % picked.options.length;
+        picked.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
       picked.click();
       return true;
     },
@@ -785,6 +824,26 @@ export function bindHud(cb: HudCallbacks): Hud {
     bindAudioSettings: (onSetMusicVolume, onSetSfxVolume) => {
       handleMusicVolume = onSetMusicVolume;
       handleSfxVolume = onSetSfxVolume;
+    },
+
+    bindStorySettings: (onDifficulty, onTextSpeed, onJournal, onAchievements) => {
+      handleDifficulty = onDifficulty;
+      handleTextSpeed = onTextSpeed;
+      handleJournal = onJournal;
+      handleAchievements = onAchievements;
+    },
+
+    story: (difficulty, textSpeed, cycle) => {
+      for (const el of difficultyEls) el.value = difficulty;
+      for (const el of textSpeedEls) el.value = textSpeed;
+      const mode = DIFFICULTIES.find((entry) => entry.id === difficulty) ?? DIFFICULTIES[1]!;
+      titleRunMode.textContent = `${mode.name} · applies to the next run${cycle > 0 ? ` · NG+ ${cycle}` : ''}`;
+    },
+
+    optionsOpen: () => !optsPop.hidden,
+    closeOptions: () => {
+      optsPop.hidden = true;
+      optsBtn.setAttribute('aria-expanded', 'false');
     },
 
     refreshSetup: (oath, modifiers) => {

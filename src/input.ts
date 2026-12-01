@@ -34,6 +34,7 @@ export type Buttons = {
   /** Gamepad Start, separate from Escape so the title screen can begin a run. */
   startBtn: boolean;
   pick4: boolean;
+  journal: boolean;
 };
 
 export type TouchAction = 'attack' | 'heavy' | 'dodge' | 'spin' | 'javelin' | 'riposte' | 'pause';
@@ -103,9 +104,9 @@ export class Input {
   promptLine(): string {
     const g = (action: Action) => actionGlyph(action, this.device, this.mappingStandard, this.binds);
     if (this.device === 'pad') {
-      return `Stick move · Right stick aim · ${g('attack')} light · ${g('heavy')} heavy (hold) · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · ${g('pause')} pause`;
+      return `Stick move · Right stick aim · ${g('attack')} light · ${g('heavy')} heavy (hold) · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · R3 journal · ${g('pause')} pause`;
     }
-    return `WASD move · Mouse aim · Click / ${g('attack')} light · Right click / ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · Esc pause`;
+    return `WASD move · Mouse aim · Click / ${g('attack')} light · Right click / ${g('heavy')} heavy · ${g('dodge')} dodge · ${g('riposte')} riposte · ${g('spin')} spin · ${g('javelin')} javelin · ${g('grapple')} grapple · ${g('map')} map · B journal · Esc pause`;
   }
 
   /** True while the bound key or pad button is held. Used for the charged heavy. */
@@ -135,7 +136,8 @@ export class Input {
     this.canvas = canvas;
     window.addEventListener('keydown', (e) => {
       // Allow typing in the seed input field without hijacking keys
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement
+        || (e.target instanceof HTMLSelectElement && e.code !== 'Escape')) return;
       if (this.capture && e.code !== 'Escape') {
         e.preventDefault();
         const fn = this.capture;
@@ -312,7 +314,7 @@ export class Input {
       }
       this.prevAxisX = dirX;
       this.prevAxisY = dirY;
-      if (gpEdge(0) || gpEdge(1) || gpEdge(2) || gpEdge(3) || dirX !== 0 || dirY !== 0) this.device = 'pad';
+      if (gpEdge(0) || gpEdge(1) || gpEdge(2) || gpEdge(3) || gpEdge(11) || dirX !== 0 || dirY !== 0) this.device = 'pad';
     } else {
       this.prevAxisX = 0;
       this.prevAxisY = 0;
@@ -365,6 +367,7 @@ export class Input {
       map: boundKey('map') || boundPad('map'),
       pause: key('Escape') || boundKey('pause') || boundPad('pause') || this.virt.pause,
       startBtn: gpEdge(9),
+      journal: key('KeyB') || gpEdge(11),
     };
   }
 
@@ -374,7 +377,7 @@ export class Input {
       restart: false, grade: false, quality: false, shake: false, mute: false, start: false,
       pick1: false, pick2: false, pick3: false, pick4: false,
       menuLeft: false, menuRight: false, menuUp: false, menuDown: false, menuConfirm: false,
-      riposte: false, grapple: false, map: false, pause: false, startBtn: false,
+      riposte: false, grapple: false, map: false, pause: false, startBtn: false, journal: false,
     };
   }
 

@@ -19,6 +19,7 @@ import { createEnemy, type BossVariant, type Enemy, type EnemyKind } from './ene
 import { attachFoeModel } from './foemodels';
 import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
 import type { QualityTier } from './particles';
+import { REST_AREAS } from './pacing';
 import { buildPropLayer, type PropLayer } from './propkit';
 import { areaById, type AreaId } from './region';
 import { hashSeed, type SeededRng } from './rng';
@@ -32,6 +33,10 @@ export type RoomRules = {
   swarm: boolean;
   thickShell: boolean;
   ashWarden: boolean;
+  foeHp?: number;
+  eliteChance?: number;
+  remix?: boolean;
+  extraFoes?: number;
 };
 
 export type RoomReward = 'relic' | 'heal' | 'shards' | 'boss';
@@ -115,6 +120,8 @@ export type BuiltRoom = {
   godRays: Mesh[];
   exits: RoomExit[];
   enemies: Enemy[];
+  eliteChance: number;
+  foeRandom: () => number;
   spawnX: number;
   spawnZ: number;
   fogHex: number;
@@ -311,6 +318,8 @@ export type FoeRoom = {
   bounds: AABB;
   enemies: Enemy[];
   blueprint: { index: number };
+  eliteChance?: number;
+  foeRandom?: () => number;
 };
 
 /** Spawn one foe into a live room. Used by room build, swarm waves, and the Moonwell ambush. */
@@ -358,7 +367,10 @@ export function spawnFoe(
   rig.mesh.position.set(x, 0, z);
   scene.add(rig.mesh);
   const hpScale = opts?.hpScale ?? (1 + room.blueprint.index * 0.14);
-  const enemy = createEnemy(kind, x, z, rig, room.bounds, opts?.elite ?? false, hpScale, variant);
+  const eliteChance = room.eliteChance ?? 0;
+  const remixed = kind !== 'boss' && eliteChance > 0
+    && (room.foeRandom?.() ?? Math.random()) < eliteChance;
+  const enemy = createEnemy(kind, x, z, rig, room.bounds, (opts?.elite ?? false) || remixed, hpScale, variant);
   enemy.model = attachFoeModel(kind, rig.mesh);
   scene.add(enemy.lane.mesh);
   scene.add(enemy.disc.mesh);
@@ -400,6 +412,8 @@ export function buildRoom(
   const godRays: Mesh[] = [];
   const exits: RoomExit[] = [];
   const enemies: Enemy[] = [];
+  const eliteChance = rules.remix ? (rules.eliteChance ?? 0) : 0;
+  const foeRandom = (): number => rng.next();
 
   // Theme lighting & atmosphere palette per room type (Octopath HD-2D color contrast!)
   const themes: Record<RoomKind, {
@@ -750,8 +764,8 @@ export function buildRoom(
 
   // Room-specific architecture, hazards, swaying foliage, volumetric rays & enemy squads
   const spawnEnemy = (ek: EnemyKind, x: number, z: number, isElite = false) => {
-    const hpScale = (1 + blueprint.index * 0.14) * (rules.thickShell ? 1.35 : 1);
-    spawnFoe(scene, bank, { bounds, enemies, blueprint }, ek, x * spawnScaleX, z * spawnScaleZ, {
+    const hpScale = (1 + blueprint.index * 0.14) * (rules.thickShell ? 1.35 : 1) * (rules.foeHp ?? 1);
+    spawnFoe(scene, bank, { bounds, enemies, blueprint, eliteChance, foeRandom }, ek, x * spawnScaleX, z * spawnScaleZ, {
       elite: isElite,
       hpScale,
       variant: ek === 'boss' && rules.ashWarden ? 'warden' : 'sovereign',
@@ -959,6 +973,24 @@ export function buildRoom(
     spawnEnemy(extra, rng.range(-2.2, 2.2), -6.1, kind === 'elite');
   }
 
+  if (area && REST_AREAS.includes(area.id)) {
+    for (const foe of enemies.splice(0, enemies.length)) {
+      foe.model?.dispose();
+      foe.model = null;
+      scene.remove(foe.rig.mesh);
+      scene.remove(foe.lane.mesh);
+      scene.remove(foe.disc.mesh);
+    }
+  } else if (area) {
+    const extraFoes = Math.max(0, Math.floor(rules.extraFoes ?? 0));
+    const fodder: readonly EnemyKind[] = ['skeleton', 'mite'];
+    for (let i = 0; i < extraFoes; i += 1) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const row = Math.floor(i / 2);
+      spawnEnemy(fodder[i % fodder.length]!, side * (2.4 + (row % 3) * 1.2), -1.8 - (row % 2) * 2.2);
+    }
+  }
+
   if (area) {
     const landmarkScale = area.size === 'grand' ? 1.22 : area.size === 'large' ? 1.1 : 1;
     const landmark = buildLandmark(area.landmark, theme.ember, landmarkScale);
@@ -1037,6 +1069,8 @@ export function buildRoom(
     godRays,
     exits,
     enemies,
+    eliteChance,
+    foeRandom,
     spawnX: 0,
     spawnZ: halfD - 4.0,
     fogHex: theme.fog,

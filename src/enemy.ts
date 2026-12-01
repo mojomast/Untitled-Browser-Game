@@ -119,7 +119,7 @@ export function createEnemy(
           : kind === 'beetle' ? 5
             : kind === 'shade' || kind === 'lancer' || kind === 'chanter' ? 4
               : 3);
-  const maxHp = Math.max(2, Math.round(baseHp * (isElite ? 1.65 : 1) * hpScale));
+  const maxHp = Math.max(1, Math.round(baseHp * (isElite ? 1.65 : 1) * hpScale));
   const r = newSpec?.radius ?? (kind === 'boss'
     ? (variant === 'warden' ? 0.98 : 1.05)
     : kind === 'seneschal' ? 0.9
