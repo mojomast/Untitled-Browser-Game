@@ -110,6 +110,11 @@ import {
   type CodexSave,
 } from './storyflow';
 import { BESTIARY } from './bestiary';
+import { buy, MERCHANT, STOCK } from './shop';
+import { ShopPanel } from './shopui';
+import { accept, emptySide, onEvent, SIDE_QUESTS, sideStatus, turnIn, type SideEvent, type SideQuest } from './sidequests';
+import { ArenaRun, SET_PIECES, type SetPiece } from './setpieces';
+import { effectPlan, EXTRA_KEY, KNOWN_ITEMS, parseExtra, serializeExtra, type ExtraSave } from './extrasave';
 
 type AudioSettings = PlayerSettings & { musicVolume?: number; sfxVolume?: number };
 
@@ -121,6 +126,8 @@ function audioVolume(value: number | undefined): number {
 const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow', 'bellmead', 'saltglass', 'hush']);
 const QUEST_NAV_CELL = 1;
 const QUEST_IDS = QUESTS.map((quest) => quest.id);
+const SIDE_QUEST_BY_GIVER = new Map(SIDE_QUESTS.map((quest) => [quest.giver, quest] as const));
+const REWARD_CHARM_IDS: readonly CharmId[] = ['thornbloom', 'gale', 'mirror', 'whirlwind'];
 const QUEST_ENTRANCES: Record<string, { x: number; z: number }> = {
   'court>fen': { x: 0, z: 14.9 },
   'fen>court': { x: 0, z: 17 },
@@ -241,6 +248,14 @@ function readCodexSave(): CodexSave {
   }
 }
 
+function readExtraSave(): ExtraSave {
+  try {
+    return parseExtra(window.localStorage.getItem(EXTRA_KEY));
+  } catch {
+    return parseExtra(null);
+  }
+}
+
 export function createPilot(
   renderer: THREE.WebGPURenderer,
   input: Input,
@@ -250,6 +265,8 @@ export function createPilot(
 ): Pilot {
   const store = new ProgressionStore();
   let codexSave = readCodexSave();
+  let extra = readExtraSave();
+  extra = { ...extra, wallet: { ...extra.wallet, shards: store.data.shards } };
   let runMods = ngPlus(difficulty(codexSave.difficulty), codexSave.cycle);
   const questErrors = validateQuests(ZONES);
   if (questErrors.length > 0) throw new Error(questErrors.join(' '));
@@ -272,6 +289,9 @@ export function createPilot(
   const ambientParticles = createAmbientParticles(scene, mood, 260);
   const actors: Actor[] = [];
   const projectiles: Projectile[] = [];
+  const arenaFoes = new Set<Actor>();
+  const pendingArenaSpawns: { kind: string; x: number; z: number; left: number }[] = [];
+  let activeArena: { definition: SetPiece; run: ArenaRun; lock: World['arenaLocks'][string] } | null = null;
   const sparks = new Sparks(scene, 56);
   const feel = new Feel();
   const audio = new AudioBus();
@@ -320,6 +340,16 @@ export function createPilot(
   const ndc = new THREE.Vector2();
 
   let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' | 'map' = 'title';
+  const shop = new ShopPanel({
+    onBuy: purchaseStock,
+    onClose: () => audio.setPaused(mode === 'pause' || dialogue.isOpen() || journal.isOpen()),
+  });
+  let shopShield = 0;
+  let shopGreeting = 0;
+  let shopBark = 0;
+  const shopBoons = { crit: 0, dmg: 0, riposte: 0, speed: 0, revealMap: false, loreCompass: false };
+  let loreCompassHintArea = '';
+  let lastSideArea = '';
   let sightHold = 0;
   let sightVeilId = '';
   const explored = parseExplored(store.data.explored);
@@ -338,6 +368,7 @@ export function createPilot(
   let maxCombo = 0;
   let comboTimer = 0;
   let shardsEarned = 0;
+  let shardsBanked = false;
   let killsCount = 0;
   let parriesCount = 0;
   let damageTaken = 0;
@@ -375,6 +406,48 @@ export function createPilot(
       window.localStorage.setItem(SAVE_KEY, serialize(codexSave));
     } catch {
       return;
+    }
+  }
+
+  function saveExtra(): void {
+    try {
+      window.localStorage.setItem(EXTRA_KEY, serializeExtra(extra));
+    } catch {
+      return;
+    }
+  }
+
+  function currentShards(): number {
+    return Math.max(0, store.data.shards + (shardsBanked ? 0 : shardsEarned));
+  }
+
+  function syncWalletFromShards(persist = true): void {
+    extra = { ...extra, wallet: { ...extra.wallet, shards: currentShards() } };
+    if (persist) saveExtra();
+  }
+
+  function syncSideTracker(): void {
+    const lines: string[] = [];
+    for (const quest of SIDE_QUESTS) {
+      const status = sideStatus(quest, extra.side);
+      if (status !== 'active' && status !== 'ready') continue;
+      const speaker = SPEAKERS[quest.giver]?.name ?? quest.giver;
+      lines.push(status === 'ready' ? `${quest.title} · return to ${speaker}` : `${quest.title} · ${extra.side.progress[quest.id] ?? 0}/${quest.count}`);
+    }
+    hud.setSideQuests(lines);
+  }
+
+  function sideEvent(event: SideEvent): void {
+    const previous = extra.side;
+    const next = onEvent(previous, event);
+    if (next === previous) return;
+    extra = { ...extra, side: next };
+    saveExtra();
+    syncSideTracker();
+    for (const quest of SIDE_QUESTS) {
+      if (sideStatus(quest, next) === 'ready' && sideStatus(quest, previous) !== 'ready') {
+        hud.questToast(`Ready: ${quest.title}`, `Return to ${SPEAKERS[quest.giver]?.name ?? quest.giver}.`);
+      }
     }
   }
 
@@ -442,7 +515,7 @@ export function createPilot(
   }
 
   function pumpDialogue(): void {
-    if (activeScreen || dialogue.isOpen() || journal.isOpen()) return;
+    if (activeScreen || dialogue.isOpen() || journal.isOpen() || shop.isOpen()) return;
     const next = dialogueQueue.shift();
     if (next) {
       playLines(next);
@@ -464,7 +537,13 @@ export function createPilot(
     syncRunStats();
     const names: Record<string, string> = {};
     for (const entry of BESTIARY) names[entry.kind] = entry.name;
-    journal.open({ state: codexState(), totals: journalTotals(), stats: statsRows(runStats), names });
+    const extraLore = SIDE_QUESTS.filter((quest) => quest.reward.lore && codexSave.lore.includes(quest.reward.lore)).map((quest) => ({
+      id: quest.reward.lore ?? quest.id,
+      area: quest.area,
+      title: quest.reward.loreTitle ?? quest.title,
+      body: quest.reward.loreBody ?? '',
+    }));
+    journal.open({ state: codexState(), totals: journalTotals(), stats: statsRows(runStats), names, extraLore });
     audio.setPaused(true);
   }
 
@@ -583,6 +662,7 @@ export function createPilot(
       if (selectedIndex >= 0) selected.splice(selectedIndex, 1);
       codexSave = addLore(codexSave, marker.id);
       saveCodex();
+      sideEvent({ type: 'lore', id: marker.id });
       const page = LORE.find((entry) => entry.id === marker.id);
       showPickup(page?.title ?? marker.id);
       audio.page();
@@ -593,8 +673,30 @@ export function createPilot(
     }
   }
 
+  function updateLoreCompass(): void {
+    const area = zoneAt(player.x, player.z);
+    let glowing = false;
+    for (const marker of world.lorePages) {
+      const active = shopBoons.loreCompass && !marker.taken && marker.area === area;
+      marker.halo.visible = active;
+      marker.mesh.scale.setScalar(active ? 1.12 : 1);
+      if (!active) continue;
+      glowing = true;
+      const pulse = 1 + Math.sin(clock * 4 + marker.x) * 0.12;
+      marker.halo.scale.setScalar(pulse);
+    }
+    if (glowing && loreCompassHintArea !== area) {
+      loreCompassHintArea = area;
+      hud.say('Storyteller Compass: an unread page glows gold nearby.', 2.8);
+    }
+  }
+
   function updateAreaCard(): void {
     const id = zoneAt(player.x, player.z);
+    if (id !== 'wild' && id !== lastSideArea) {
+      lastSideArea = id;
+      sideEvent({ type: 'enter', area: id });
+    }
     if (id === 'wild' || codexSave.areas.includes(id)) return;
     const card = AREA_CARDS[id];
     if (!card) return;
@@ -607,6 +709,12 @@ export function createPilot(
 
   function updateStoryNpcs(): void {
     const area = zoneAt(player.x, player.z);
+    for (const npc of world.storyNpcs) {
+      const quest = SIDE_QUEST_BY_GIVER.get(npc.speaker);
+      const status = quest && quest.area === npc.area ? sideStatus(quest, extra.side) : 'done';
+      npc.questMark.visible = status === 'offered' || status === 'ready';
+      if (npc.questMark.visible) npc.questMark.rotation.y = clock * 1.4;
+    }
     for (const npc of world.storyNpcs) {
       if (npc.area !== area) {
         npc.near = false;
@@ -639,18 +747,72 @@ export function createPilot(
     return false;
   }
 
+  function sideLines(quest: SideQuest, key: 'offer' | 'progress' | 'done'): readonly Line[] {
+    return quest.lines[key].map((text): Line => ({ speaker: quest.giver, text, mood: key === 'done' ? 'happy' : 'calm' }));
+  }
+
+  function trySideQuestTalk(): boolean {
+    for (const npc of world.storyNpcs) {
+      if (Math.hypot(player.x - npc.x, player.z - npc.z) >= 1.65) continue;
+      const quest = SIDE_QUEST_BY_GIVER.get(npc.speaker);
+      if (!quest || quest.area !== npc.area) continue;
+      const status = sideStatus(quest, extra.side);
+      if (status === 'done') continue;
+      if (status === 'offered') {
+        playLines(sideLines(quest, 'offer'), () => {
+          extra = { ...extra, side: accept(extra.side, quest.id) };
+          saveExtra();
+          syncSideTracker();
+          hud.questToast(`Accepted: ${quest.title}`, `${quest.count} ${quest.kind === 'slay' ? 'targets' : 'steps'} to go.`);
+          barks.quiet(npc.speaker);
+        });
+      } else if (status === 'active') {
+        playLines(sideLines(quest, 'progress'), () => barks.quiet(npc.speaker));
+      } else {
+        playLines(sideLines(quest, 'done'), () => {
+          const result = turnIn(extra.side, quest.id);
+          if (!result.ok) return;
+          extra = { ...extra, side: result.state };
+          grantSideReward(quest);
+          saveExtra();
+          syncSideTracker();
+          hud.questToast(`Complete: ${quest.title}`, 'Your reward has been added to the journal and purse.');
+          barks.quiet(npc.speaker);
+        });
+      }
+      return true;
+    }
+    return false;
+  }
+
   function startNewGamePlus(): void {
+    const keptShards = currentShards();
+    resetArena();
     codexSave = { ...codexSave, cycle: codexSave.cycle + 1 };
+    extra = {
+      ...extra,
+      wallet: { ...extra.wallet, shards: keptShards },
+      side: emptySide(),
+      arenas: [],
+      items: [...extra.items],
+    };
     saveCodex();
+    saveExtra();
     store.resetProgress();
     store.data.settings = audioSettings;
+    store.data.shards = keptShards;
+    shardsEarned = 0;
     store.save();
     modifier = store.data.lastModifier;
     explored.clear();
+    if (shopBoons.revealMap) revealWholeMap(false);
+    lastSideArea = '';
+    loreCompassHintArea = '';
     runStats = { ...emptyStats(), difficulty: codexSave.difficulty, cycle: codexSave.cycle, lore: codexSave.lore.length, areas: codexSave.areas.length };
     finalBossStarted = false;
     applyDifficulty();
     restart(true);
+    syncSideTracker();
     for (const beat of questBeats(-1, 0, QUEST_IDS)) queueScript(beat);
   }
 
@@ -741,8 +903,9 @@ export function createPilot(
   }
 
   function startingMaxHp(): number {
-    if (modifier === 'glass') return 1;
-    return TUNE.baseHearts + store.rank('vitality') + (store.data.settings.gentleMode ? 2 : 0);
+    const extraHearts = (extra.wallet.bought['heartroot-braid'] ?? 0) + (extra.items.includes('thornbloom') ? 2 : 0);
+    if (modifier === 'glass') return 1 + extraHearts;
+    return TUNE.baseHearts + store.rank('vitality') + (store.data.settings.gentleMode ? 2 : 0) + extraHearts;
   }
 
   function scoreMul(): number {
@@ -880,8 +1043,159 @@ export function createPilot(
   }
 
   function addShards(amount: number): void {
+    if (shardsBanked) {
+      shardsEarned = 0;
+      shardsBanked = false;
+    }
     const bonus = 1 + store.rank('lucky_dew') * 0.25 + (build.has('compass') ? 0.5 : 0);
     shardsEarned += Math.max(1, Math.round(amount * bonus));
+    syncWalletFromShards();
+  }
+
+  function spendShards(amount: number): void {
+    const cost = Math.max(0, Math.floor(amount));
+    const fromRun = shardsBanked ? 0 : Math.min(Math.max(0, shardsEarned), cost);
+    shardsEarned -= fromRun;
+    store.data.shards = Math.max(0, store.data.shards - (cost - fromRun));
+    store.save();
+  }
+
+  function rebuildShopBoons(): void {
+    shopBoons.crit = 0;
+    shopBoons.dmg = 0;
+    shopBoons.riposte = 0;
+    shopBoons.speed = 0;
+    shopBoons.revealMap = false;
+    shopBoons.loreCompass = false;
+    for (const item of STOCK) {
+      const count = extra.wallet.bought[item.id] ?? 0;
+      if (count <= 0) continue;
+      const plan = effectPlan(item.effect);
+      shopBoons.crit += (plan.crit ?? 0) * count;
+      shopBoons.dmg += (plan.dmg ?? 0) * count;
+      shopBoons.riposte += (plan.riposte ?? 0) * count;
+      shopBoons.speed += (plan.speed ?? 0) * count;
+      shopBoons.revealMap ||= plan.revealMap === true;
+      shopBoons.loreCompass ||= plan.loreCompass === true;
+    }
+  }
+
+  function revealWholeMap(announce = true): void {
+    for (const zone of ZONES) codexSave = addArea(codexSave, zone.id);
+    for (let index = 0; index < MAP_COLS * MAP_ROWS; index++) explored.add(index);
+    store.data.explored = formatExplored(explored);
+    store.save();
+    saveCodex();
+    if (announce) hud.say('Sun-Dial Chart: every garden path and landmark is marked.', 3.2);
+  }
+
+  function applyEffectPlan(effect: string): void {
+    const plan = effectPlan(effect);
+    if (plan.heal) {
+      healPlayer(plan.heal);
+      audio.heal();
+    }
+    if (plan.shield) shopShield += plan.shield;
+    if (plan.maxHp) {
+      player.maxHp += plan.maxHp;
+      player.hp = Math.min(player.maxHp, player.hp + plan.maxHp);
+      audio.heal();
+    }
+    if (plan.revealMap) revealWholeMap();
+    if (plan.loreCompass) {
+      loreCompassHintArea = '';
+      hud.say('Storyteller Compass: unread lore in this area now glows gold.', 3.2);
+    }
+  }
+
+  function merchantSpeak(lines: readonly string[]): void {
+    const line = lines[shopBark % lines.length] ?? '';
+    shopBark++;
+    storyProjection.set(world.merchant.x, 1.7, world.merchant.z).project(rig.camera);
+    showBark(
+      line,
+      SPEAKERS[MERCHANT.speaker]?.name ?? MERCHANT.speaker,
+      (storyProjection.x * 0.5 + 0.5) * window.innerWidth,
+      (-storyProjection.y * 0.5 + 0.5) * window.innerHeight,
+    );
+    if (shop.isOpen()) {
+      syncWalletFromShards(false);
+      shop.update({ wallet: extra.wallet, cycle: codexSave.cycle, merchantName: MERCHANT.name, greeting: line });
+    }
+  }
+
+  function purchaseStock(id: string): void {
+    syncWalletFromShards(false);
+    const result = buy(extra.wallet, id, codexSave.cycle);
+    if (!result.ok) {
+      if (result.reason === 'funds') merchantSpeak(MERCHANT.broke);
+      else if (result.reason === 'soldout') hud.say('That stock is sold out.');
+      return;
+    }
+    const item = STOCK.find((entry) => entry.id === id);
+    if (!item) return;
+    spendShards(extra.wallet.shards - result.state.shards);
+    extra = { ...extra, wallet: result.state };
+    rebuildShopBoons();
+    applyEffectPlan(item.effect);
+    saveExtra();
+    audio.charm();
+    merchantSpeak(MERCHANT.thanks);
+  }
+
+  function openShop(): void {
+    if (mode !== 'play' || shop.isOpen() || dialogue.isOpen() || journal.isOpen() || activeScreen) return;
+    syncWalletFromShards(false);
+    const greeting = MERCHANT.greet[shopGreeting % MERCHANT.greet.length];
+    shopGreeting++;
+    shop.open({ wallet: extra.wallet, cycle: codexSave.cycle, merchantName: MERCHANT.name, greeting });
+    audio.page();
+    audio.setPaused(true);
+  }
+
+  function isRewardCharm(id: string): id is CharmId {
+    return REWARD_CHARM_IDS.some((entry) => entry === id);
+  }
+
+  function restoreExtraItems(): void {
+    for (const id of extra.items) {
+      if (!isRewardCharm(id)) continue;
+      const synergy = build.add(id);
+      store.noteCharm(id);
+      if (synergy) store.noteSynergy(synergy.id);
+    }
+  }
+
+  function grantItem(id: string): void {
+    if (!KNOWN_ITEMS.includes(id) || !isRewardCharm(id)) return;
+    if (!extra.items.includes(id)) extra = { ...extra, items: [...extra.items, id] };
+    const alreadyAttuned = build.has(id);
+    const synergy = build.add(id);
+    store.noteCharm(id);
+    if (!alreadyAttuned && id === 'thornbloom') {
+      player.maxHp += 2;
+      healPlayer(2);
+      audio.heal();
+    }
+    if (synergy) {
+      store.noteSynergy(synergy.id);
+      hud.say(`★ DUO SYNERGY: ${synergy.name} — ${synergy.desc}`, 4.2);
+    } else {
+      hud.say(`Reward charm: ${charmById(id).name}`, 2.8);
+    }
+    hud.setBuild(build, charmById);
+    saveExtra();
+  }
+
+  function grantSideReward(quest: SideQuest): void {
+    addShards(quest.reward.shards);
+    if (quest.reward.lore) {
+      codexSave = addLore(codexSave, quest.reward.lore);
+      saveCodex();
+      showPickup(quest.reward.loreTitle ?? quest.title);
+      audio.page();
+    }
+    if (quest.reward.item) grantItem(quest.reward.item);
   }
 
   function finishRun(victory: boolean): void {
@@ -892,6 +1206,7 @@ export function createPilot(
       questEvent('boss');
       if (store.data.questStep >= QUESTS.length) endingQueued = true;
     } else {
+      resetArena();
       runStats.deaths += 1;
       persistStats();
     }
@@ -912,6 +1227,8 @@ export function createPilot(
       motesFound,
       questCleared: questDone,
     });
+    shardsBanked = true;
+    syncWalletFromShards();
     if (victory) {
       mode = store.data.questStep >= QUESTS.length ? 'recap' : 'play';
       persistStats();
@@ -952,7 +1269,7 @@ export function createPilot(
   }
 
   function playerModifiers() {
-    const swift = 1 + store.rank('swift_paws') * 0.08 + (build.has('gale') ? 0.2 : 0);
+    const swift = (1 + store.rank('swift_paws') * 0.08 + (build.has('gale') ? 0.2 : 0)) * (1 + shopBoons.speed);
     return {
       speedMul: swift,
       rangeMul: build.has('gale') ? 1.28 : 1.0,
@@ -979,6 +1296,7 @@ export function createPilot(
       runStats.killsByKind[actor.kind] = (runStats.killsByKind[actor.kind] ?? 0) + 1;
       codexSave = addKill(codexSave, actor.kind);
       saveCodex();
+      sideEvent({ type: 'kill', kind: actor.kind });
       if (actor.kind === 'boss') runStats.bossDown = true;
       const intensity = INTENSITY[zoneAt(actor.x, actor.z)] ?? 0;
       if (intensity >= 0.7) calmLeft = Math.max(calmLeft, restDuration(intensity));
@@ -1025,6 +1343,7 @@ export function createPilot(
     },
     onBossHit: () => {},
     onPlayerDamage: (amount) => {
+      if (shopShield > 0) return;
       damageTaken += amount;
       runStats.damageTaken += amount;
       if (finalBossStarted && actors.some((actor) => actor.kind === 'boss' && actor.alive)) runStats.perfectBoss = false;
@@ -1093,7 +1412,7 @@ export function createPilot(
           }
         }
       } else if (attacker && attacker.alive) {
-        const res = applyDamageToActor(attacker, 1, 0, 0, actors, [], scene, selected, hooks, atmo, '#ffe888');
+        const res = applyDamageToActor(attacker, 1 + shopBoons.riposte, 0, 0, actors, [], scene, selected, hooks, atmo, '#ffe888');
         if (res.bossDead && !won) {
           won = true;
           audio.win();
@@ -1201,6 +1520,7 @@ export function createPilot(
     },
     onBuyBlessing: (id) => {
       if (store.buyBlessing(id)) {
+        syncWalletFromShards();
         audio.charm();
         if (mode === 'title') {
           hud.renderTitleMeta(store);
@@ -1302,6 +1622,8 @@ export function createPilot(
   }
 
   function abandonToTitle(): void {
+    resetArena();
+    if (shop.isOpen()) shop.close();
     mode = 'title';
     audio.setPaused(false);
     needsFresh = true;
@@ -1353,7 +1675,10 @@ export function createPilot(
   }
 
   function restart(newSeed = true): void {
+    const carriedShards = currentShards();
     flowEpoch++;
+    resetArena();
+    if (shop.isOpen()) shop.close();
     const interrupted = activeScreen;
     activeScreen = null;
     interrupted?.dispose();
@@ -1387,6 +1712,9 @@ export function createPilot(
     applyShortcuts(world, shortcutFlags());
     build.reset();
     resetPlayer(player, world.spawn.x, world.spawn.z, startingMaxHp());
+    restoreExtraItems();
+    shopShield = 0;
+    lastSideArea = '';
     spawnInitial();
     won = false;
     splitTold = false;
@@ -1399,6 +1727,10 @@ export function createPilot(
     maxCombo = 0;
     comboTimer = 0;
     shardsEarned = 0;
+    shardsBanked = false;
+    store.data.shards = carriedShards;
+    store.save();
+    syncWalletFromShards();
     killsCount = 0;
     parriesCount = 0;
     damageTaken = 0;
@@ -1421,6 +1753,7 @@ export function createPilot(
     hud.clearOverlays();
     hud.showTitle(false);
     hud.setBuild(build, charmById);
+    syncSideTracker();
     mode = 'play';
     persistStats();
     hud.syncCodex(codexSave.difficulty, codexSave.textSpeed, codexSave.cycle);
@@ -1450,6 +1783,7 @@ export function createPilot(
     if (mode !== 'map' || !store.data.shrinesLit.includes(id)) return;
     const shrine = world.shrines.find((s) => s.id === id);
     if (!shrine) return;
+    resetArena();
     placeAt(shrine.x, shrine.z + 0.7);
     mode = 'play';
     hud.showMap(false);
@@ -1467,6 +1801,10 @@ export function createPilot(
 
   function tryInteract(): boolean {
     const near = (x: number, z: number, r: number) => Math.hypot(player.x - x, player.z - z) < r;
+    if (zoneAt(player.x, player.z) === MERCHANT.area && near(world.merchant.x, world.merchant.z, 1.75)) {
+      openShop();
+      return true;
+    }
     for (const shrine of world.shrines) {
       if (!near(shrine.x, shrine.z, 1.35)) continue;
       const healed = healPlayer(player.maxHp);
@@ -1520,6 +1858,7 @@ export function createPilot(
       hud.say('The wind lays a bridge across the gale span.', 2.8);
       return true;
     }
+    if (trySideQuestTalk()) return true;
     if (tryStoryTalk()) return true;
     return false;
   }
@@ -1530,8 +1869,134 @@ export function createPilot(
     renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
+  function spawnArenaActor(kind: string, x: number, z: number): Actor {
+    if (kind === 'slime') return spawnSlime(scene, selected, x, z, 0, atmo);
+    if (kind === 'beetle') return spawnBeetle(scene, selected, x, z, atmo);
+    if (kind === 'lurker') return spawnLurker(scene, selected, x, z, atmo);
+    if (kind === 'moth') return spawnMoth(scene, selected, x, z, atmo);
+    if (kind === 'snapper') return spawnSnapper(scene, selected, x, z, atmo);
+    if (kind === 'wisp') return spawnWisp(scene, selected, x, z, atmo);
+    if (kind === 'thornling') return spawnThornling(scene, selected, x, z, atmo);
+    if (kind === 'mole') return spawnMole(scene, selected, x, z, atmo);
+    if (kind === 'stag') return spawnStag(scene, selected, x, z, atmo);
+    if (kind === 'glowcap') return spawnGlowcap(scene, selected, x, z, atmo);
+    return spawnSprite(scene, selected, x, z, atmo);
+  }
+
+  function sealArenaLock(lock: World['arenaLocks'][string], sealed: boolean): void {
+    lock.open = !sealed;
+    lock.bars.visible = sealed;
+  }
+
+  function resetArena(): void {
+    pendingArenaSpawns.length = 0;
+    for (const actor of arenaFoes) {
+      if (actor.alive) removeActor(actor, scene, selected);
+      const index = actors.indexOf(actor);
+      if (index >= 0) actors.splice(index, 1);
+    }
+    arenaFoes.clear();
+    if (activeArena) {
+      activeArena.run.reset();
+      sealArenaLock(activeArena.lock, false);
+      activeArena = null;
+    }
+  }
+
+  function arenaFoothold(definition: SetPiece): boolean {
+    if (player.state !== 'free' || zoneAt(player.x, player.z) !== definition.area) return false;
+    const zone = ZONES.find((entry) => entry.id === definition.area);
+    if (!zone) return false;
+    const centerX = (zone.rect.minX + zone.rect.maxX) * 0.5;
+    if (definition.area === 'burrows') return player.x < centerX - 0.4;
+    return player.x > centerX - 0.4;
+  }
+
+  function beginArena(definition: SetPiece): void {
+    const lock = world.arenaLocks[definition.area];
+    if (!lock) return;
+    const run = new ArenaRun(definition);
+    activeArena = { definition, run, lock };
+    sealArenaLock(lock, true);
+    for (const event of run.start()) {
+      if (event.type === 'intro') showAreaCard(definition.title, event.text);
+    }
+    audio.gate();
+  }
+
+  function arenaSpawnPoint(area: string, index: number): { x: number; z: number } {
+    const zone = ZONES.find((entry) => entry.id === area);
+    if (!zone) return { x: player.x, z: player.z };
+    const margin = 1.25;
+    const minX = zone.rect.minX + margin;
+    const maxX = zone.rect.maxX - margin;
+    const minZ = zone.rect.minZ + margin;
+    const maxZ = zone.rect.maxZ - margin;
+    const t = (0.2 + index * 0.61803398875) % 1;
+    const side = index % 4;
+    if (side === 0) return { x: minX + (maxX - minX) * t, z: minZ };
+    if (side === 1) return { x: maxX, z: minZ + (maxZ - minZ) * t };
+    if (side === 2) return { x: minX + (maxX - minX) * t, z: maxZ };
+    return { x: minX, z: minZ + (maxZ - minZ) * t };
+  }
+
+  function updateArena(dt: number): void {
+    if (!activeArena) {
+      for (const definition of SET_PIECES) {
+        if (extra.arenas.includes(definition.id) || !arenaFoothold(definition)) continue;
+        beginArena(definition);
+        break;
+      }
+      return;
+    }
+    const current = activeArena;
+    if (zoneAt(player.x, player.z) !== current.definition.area) {
+      resetArena();
+      return;
+    }
+    for (let index = pendingArenaSpawns.length - 1; index >= 0; index--) {
+      const pending = pendingArenaSpawns[index];
+      pending.left -= dt;
+      if (pending.left > 0) continue;
+      const actor = spawnArenaActor(pending.kind, pending.x, pending.z);
+      actor.grace = Math.max(actor.grace, 0.6);
+      actor.aggro = true;
+      scaleActor(actor);
+      actors.push(actor);
+      arenaFoes.add(actor);
+      pendingArenaSpawns.splice(index, 1);
+    }
+    let alive = pendingArenaSpawns.length;
+    for (const actor of arenaFoes) if (actor.alive) alive++;
+    const events = current.run.update(dt, alive);
+    for (const event of events) {
+      if (event.type === 'wave') {
+        let spawnIndex = event.index * 12;
+        for (const foe of event.foes) {
+          for (let count = 0; count < foe.count; count++) {
+            const point = arenaSpawnPoint(current.definition.area, spawnIndex++);
+            pendingArenaSpawns.push({ kind: foe.kind, x: point.x, z: point.z, left: 0.6 });
+            sparks.ring(point.x, point.z, 0.72, '#ffe08a', 0.6);
+          }
+        }
+      } else if (event.type === 'clear') {
+        sealArenaLock(current.lock, false);
+        hud.questToast(current.definition.title, event.text);
+        audio.stinger('clear');
+        if (!extra.arenas.includes(current.definition.id)) extra = { ...extra, arenas: [...extra.arenas, current.definition.id] };
+        addShards(event.reward.shards);
+        if (event.reward.item) grantItem(event.reward.item);
+        sideEvent({ type: 'arena', id: `arena:${current.definition.area}` });
+        saveExtra();
+        arenaFoes.clear();
+        activeArena = null;
+      }
+    }
+  }
+
   function activeWalls() {
     const list = world.walls.slice();
+    if (activeArena?.run.sealed && !activeArena.lock.open) list.push(activeArena.lock.box);
     if (world.gate.t < 0.72) list.push(world.gateBox);
     if (world.fenGate.t < 0.72) list.push(world.fenGate.box);
     for (const barrier of world.veilBarriers) {
@@ -1863,6 +2328,18 @@ export function createPilot(
       world.dressing.hopPads,
     );
 
+    if (stepped.hits.length > 0 && (shopBoons.dmg > 0 || shopBoons.crit > 0)) {
+      let critical = false;
+      for (const hit of stepped.hits) {
+        hit.damage *= 1 + shopBoons.dmg;
+        if (runRng() < shopBoons.crit) {
+          hit.damage *= 2;
+          critical = true;
+        }
+      }
+      if (critical) sparks.ring(player.x, player.z, 1.5, '#fff0a8', 0.24);
+    }
+
     if (stepped.attacked) {
       attackedOnce = true;
       feel.takeAttack();
@@ -2012,6 +2489,7 @@ export function createPilot(
       }
     }
 
+    const hpBeforeEnemies = player.hp;
     const result = updateEnemies(
       actors,
       projectiles,
@@ -2055,7 +2533,16 @@ export function createPilot(
       );
     }
 
-    if (result.playerHit) {
+    if (result.playerHit && shopShield > 0) {
+      player.hp = hpBeforeEnemies;
+      if (player.state === 'dead') player.state = 'free';
+      player.iframes = Math.max(player.iframes, 1);
+      player.flash = 1;
+      shopShield--;
+      audio.block();
+      sparks.ring(player.x, player.z, 1.6, '#b9ffe2', 0.34);
+      hud.say(`Bark Ward absorbed the hit${shopShield > 0 ? ` · ${shopShield} left` : ''}.`, 1.8);
+    } else if (result.playerHit) {
       const bossBigHit = actors.some(
         (actor) =>
           actor.alive &&
@@ -2221,9 +2708,11 @@ export function createPilot(
       }
 
       updateLore();
+      updateLoreCompass();
       updateAreaCard();
       updateStoryNpcs();
       updateMetro(dt);
+      updateArena(dt);
       if (updateFen()) return;
     }
 
@@ -2371,6 +2860,7 @@ export function createPilot(
     input.beginFrame(realDt);
     dialogue.update(realDt);
     pumpDialogue();
+    const shopWasOpen = shop.isOpen();
     const screen = activeScreen;
     if (screen) {
       if (input.menuEdge || input.cancelEdge) screen.dispose();
@@ -2387,16 +2877,25 @@ export function createPilot(
         journal.nav(input.navEdge === 'left' ? -1 : input.navEdge === 'right' ? 1 : 0, input.navEdge === 'up' ? -1 : input.navEdge === 'down' ? 1 : 0);
       }
       input.endFrame();
+    } else if (shopWasOpen) {
+      if (input.menuEdge || input.cancelEdge) shop.close();
+      else {
+        if (input.navEdge) {
+          shop.nav(input.navEdge === 'left' ? -1 : input.navEdge === 'right' ? 1 : 0, input.navEdge === 'up' ? -1 : input.navEdge === 'down' ? 1 : 0);
+        }
+        if (input.attackEdge || input.interactEdge || input.confirmEdge || input.startEdge) shop.press();
+      }
+      input.endFrame();
     } else if (input.journalEdge && (mode === 'play' || mode === 'title')) {
       openJournal();
       input.endFrame();
     }
-    if (input.attackEdge) feel.noteAttack();
-    if (input.heavyEdge) feel.noteHeavy();
-    if (input.dodgeEdge) feel.noteDodge();
-    if (input.burrowEdge) feel.noteBurrow();
-    if (input.glideEdge) feel.noteGlide();
-    if (input.pounceEdge) feel.notePounce();
+    if (!shopWasOpen && input.attackEdge) feel.noteAttack();
+    if (!shopWasOpen && input.heavyEdge) feel.noteHeavy();
+    if (!shopWasOpen && input.dodgeEdge) feel.noteDodge();
+    if (!shopWasOpen && input.burrowEdge) feel.noteBurrow();
+    if (!shopWasOpen && input.glideEdge) feel.noteGlide();
+    if (!shopWasOpen && input.pounceEdge) feel.notePounce();
     if (input.shakeEdge) {
       store.data.settings.reducedShake = !store.data.settings.reducedShake;
       store.save();
@@ -2408,7 +2907,7 @@ export function createPilot(
       applyMood(MOODS[(idx + 1) % MOODS.length].id, true);
     }
     let openedPause = false;
-    if (input.menuEdge) {
+    if (!shopWasOpen && input.menuEdge) {
       if (mode === 'play') {
         openPause();
         openedPause = true;
@@ -2426,11 +2925,11 @@ export function createPilot(
       }
     }
 
-    if (mode !== 'play' && input.navEdge) hud.moveFocus(input.navEdge);
-    if (mode !== 'play' && mode !== 'charm' && input.confirmEdge) hud.activateFocus();
-    if (mode === 'charm' && input.confirmEdge) hud.activateFocus();
-    if (mode !== 'play' && input.cancelEdge) hud.cancelTop();
-    if (input.mapEdge) {
+    if (!shopWasOpen && mode !== 'play' && input.navEdge) hud.moveFocus(input.navEdge);
+    if (!shopWasOpen && mode !== 'play' && mode !== 'charm' && input.confirmEdge) hud.activateFocus();
+    if (!shopWasOpen && mode === 'charm' && input.confirmEdge) hud.activateFocus();
+    if (!shopWasOpen && mode !== 'play' && input.cancelEdge) hud.cancelTop();
+    if (!shopWasOpen && input.mapEdge) {
       if (mode === 'play') {
         mode = 'map';
         hud.showMap(
@@ -2449,13 +2948,13 @@ export function createPilot(
     if (mode === 'title' && input.startEdge && !onTitleSecondary && !hud.helpOpen() && hud.settingsClosed()) start();
     else if (mode === 'pause' && input.startEdge && !openedPause && (focused === null || focused.id === 'resume' || !(focused instanceof HTMLElement && focused.closest('#pause')))) resume();
     else if (mode === 'charm' && input.choiceEdge !== null) hud.pickOfferIndex(input.choiceEdge);
-    else if (mode === 'play' && input.restartEdge) restart(true);
+    else if (!shopWasOpen && mode === 'play' && input.restartEdge) restart(true);
 
-    const worldFrozen = dialogue.isOpen() || journal.isOpen() || activeScreen !== null;
+    const worldFrozen = dialogue.isOpen() || journal.isOpen() || shop.isOpen() || activeScreen !== null;
     const simTime = mode === 'play' && !worldFrozen ? feel.consume(realDt) : 0;
     acc += simTime;
     let steps = 0;
-    while (acc >= TUNE.step && steps < 5 && mode === 'play' && !dialogue.isOpen() && !journal.isOpen() && !activeScreen) {
+    while (acc >= TUNE.step && steps < 5 && mode === 'play' && !dialogue.isOpen() && !journal.isOpen() && !shop.isOpen() && !activeScreen) {
       step(TUNE.step);
       acc -= TUNE.step;
       steps++;
@@ -2605,6 +3104,11 @@ export function createPilot(
   });
 
   // Initial setup
+  rebuildShopBoons();
+  restoreExtraItems();
+  syncWalletFromShards();
+  syncSideTracker();
+  hud.setBuild(build, charmById);
   applyShortcuts(world, shortcutFlags());
   if (store.data.secrets.includes('court-cache')) {
     const cache = scene.getObjectByName('secret-soil');

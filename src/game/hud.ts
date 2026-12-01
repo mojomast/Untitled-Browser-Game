@@ -148,6 +148,7 @@ export class Hud {
   private questTitle: HTMLElement;
   private questHint: HTMLElement;
   private questControls: HTMLElement;
+  private sideQuestLines: HTMLElement;
   private questArrow: HTMLElement;
   private questArrowHead: HTMLElement;
   private questDistance: HTMLElement;
@@ -155,6 +156,9 @@ export class Hud {
   private focusEl: HTMLElement | null = null;
   private questTarget: { x: number; z: number } | null = null;
   private questKey = '';
+  private sideQuestKey = '';
+  private sideQuestCount = 0;
+  private mainQuestActive = false;
   private questCompact = false;
   private reducedMotion = false;
   private questPingUntil = 0;
@@ -244,6 +248,7 @@ export class Hud {
     this.questTitle = must('#quest-title');
     this.questHint = must('#quest-hint');
     this.questControls = must('#quest-controls');
+    this.sideQuestLines = must('#side-quest-lines');
     this.questArrow = must('#quest-arrow');
     this.questArrowHead = must('#quest-arrow-head');
     this.questDistance = must('#quest-distance');
@@ -562,9 +567,14 @@ export class Hud {
     const key = step ? `${step.id}|${index}|${total}|${device}` : `done|${device}`;
     if (key === this.questKey) return;
     this.questKey = key;
-    this.questTracker.hidden = step === null;
+    this.mainQuestActive = step !== null;
+    this.updateQuestVisibility();
     this.questTarget = step ? { x: step.target.x, z: step.target.z } : null;
     if (!step) {
+      this.questStepLabel.textContent = this.sideQuestCount > 0 ? 'Side quests' : '';
+      this.questTitle.textContent = '';
+      this.questHint.textContent = '';
+      this.questControls.textContent = '';
       this.mapObjective.textContent = 'Objective: the garden quest chain is complete.';
       return;
     }
@@ -574,6 +584,26 @@ export class Hud {
     this.questControls.textContent =
       device === 'pad' ? 'Hold L3 to re-ping · Back opens the map' : device === 'touch' ? 'Map shows the current objective' : 'O compact · P re-ping · Tab map';
     this.mapObjective.textContent = `Objective ${index + 1}/${total}: ${step.title} — ${step.hint}`;
+  }
+
+  setSideQuests(lines: readonly string[]): void {
+    const key = lines.join('\n');
+    if (key === this.sideQuestKey) return;
+    this.sideQuestKey = key;
+    this.sideQuestCount = lines.length;
+    const rows = lines.map((line) => {
+      const row = document.createElement('div');
+      row.className = 'side-quest-line';
+      row.textContent = line;
+      return row;
+    });
+    this.sideQuestLines.replaceChildren(...rows);
+    if (!this.mainQuestActive) this.questStepLabel.textContent = lines.length > 0 ? 'Side quests' : '';
+    this.updateQuestVisibility();
+  }
+
+  private updateQuestVisibility(): void {
+    this.questTracker.hidden = !this.mainQuestActive && this.sideQuestCount === 0;
   }
 
   toggleQuestCompact(): boolean {

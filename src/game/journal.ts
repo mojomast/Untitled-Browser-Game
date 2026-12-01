@@ -17,11 +17,19 @@ export type JournalTotals = {
   upgrades: number;
 };
 
+export type JournalLorePage = {
+  id: string;
+  area: string;
+  title: string;
+  body: string;
+};
+
 export type JournalOpenData = {
   state: CodexState;
   totals: JournalTotals;
   stats: readonly [string, string][];
   names: Readonly<Record<string, string>>;
+  extraLore?: readonly JournalLorePage[];
 };
 
 type JournalTab = 'lore' | 'bestiary' | 'stats';
@@ -301,6 +309,10 @@ function clampIndex(index: number, length: number): number {
   return Math.min(length - 1, Math.max(0, Math.floor(index)));
 }
 
+function lorePages(data: JournalOpenData): readonly JournalLorePage[] {
+  return [...LORE, ...(data.extraLore ?? [])];
+}
+
 export class JournalPanel {
   private root: HTMLDivElement | null = null;
   private body: HTMLDivElement | null = null;
@@ -323,7 +335,7 @@ export class JournalPanel {
     this.data = data;
     this.build();
     this.openState = true;
-    this.loreIndex = clampIndex(this.loreIndex, LORE.length);
+    this.loreIndex = clampIndex(this.loreIndex, lorePages(data).length);
     this.bestiaryIndex = clampIndex(this.bestiaryIndex, Object.keys(JOURNAL).length);
     if (this.tabIndex < 0 || this.tabIndex >= TABS.length) this.tabIndex = 0;
     if (this.root) this.root.hidden = false;
@@ -360,8 +372,8 @@ export class JournalPanel {
 
     if (stepY !== 0) {
       const tab = TABS[this.tabIndex]?.[0] ?? 'lore';
-      if (tab === 'lore' && LORE.length > 0) {
-        this.loreIndex = clampIndex(this.loreIndex + stepY, LORE.length);
+      if (tab === 'lore' && lorePages(this.data).length > 0) {
+        this.loreIndex = clampIndex(this.loreIndex + stepY, lorePages(this.data).length);
       } else if (tab === 'bestiary') {
         this.bestiaryIndex = clampIndex(this.bestiaryIndex + stepY, Object.keys(JOURNAL).length);
       }
@@ -491,14 +503,15 @@ export class JournalPanel {
 
   private renderLore(container: HTMLDivElement, data: JournalOpenData): void {
     const found = new Set(data.state.lore);
-    this.loreIndex = clampIndex(this.loreIndex, LORE.length);
+    const pages = lorePages(data);
+    this.loreIndex = clampIndex(this.loreIndex, pages.length);
 
     const columns = element('div', 'journal-columns');
     const list = element('div', 'journal-list');
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', 'Lore pages');
 
-    LORE.forEach((page, index) => {
+    pages.forEach((page, index) => {
       const areaName = AREA_NAMES[page.area] ?? page.area;
       const label = found.has(page.id) ? page.title : `??? · ${areaName}`;
       const entry = element('button', 'journal-entry', label);
@@ -513,10 +526,10 @@ export class JournalPanel {
     });
 
     const detail = element('div', 'journal-detail');
-    if (LORE.length === 0) {
+    if (pages.length === 0) {
       detail.appendChild(element('p', 'journal-hint', 'No lore pages are known yet.'));
     } else {
-      const page = LORE[this.loreIndex];
+      const page = pages[this.loreIndex];
       const areaName = AREA_NAMES[page.area] ?? page.area;
       const isFound = found.has(page.id);
       detail.appendChild(element('p', 'journal-kicker', areaName));

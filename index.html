@@ -227,6 +227,19 @@
         color: rgba(255, 248, 238, 0.7);
         font: 10px/1.3 ui-sans-serif, system-ui, sans-serif;
       }
+      #side-quest-lines {
+        margin-top: 8px;
+        padding-top: 7px;
+        border-top: 1px solid rgba(242, 205, 120, 0.28);
+        color: rgba(255, 248, 238, 0.82);
+        font: 10.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+      }
+      #side-quest-lines:empty {
+        display: none;
+      }
+      .side-quest-line + .side-quest-line {
+        margin-top: 3px;
+      }
       #quest-tracker.compact {
         width: min(230px, calc(100vw - 32px));
         padding: 7px 11px;
@@ -868,6 +881,7 @@
       <div id="quest-title"></div>
       <div id="quest-hint"></div>
       <div id="quest-controls"></div>
+      <div id="side-quest-lines"></div>
     </div>
     <div id="quest-arrow" aria-hidden="true" hidden>
       <div id="quest-arrow-head"></div>

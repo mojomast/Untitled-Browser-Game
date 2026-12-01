@@ -160,10 +160,12 @@ export interface EnemySpawn {
 
 export interface LoreMarker {
   id: string;
+  area: string;
   x: number;
   z: number;
   taken: boolean;
   mesh: THREE.Group;
+  halo: THREE.Mesh;
 }
 
 export interface StoryNpc {
@@ -172,6 +174,15 @@ export interface StoryNpc {
   x: number;
   z: number;
   near: boolean;
+  mesh: THREE.Group;
+  questMark: THREE.Group;
+}
+
+export interface MerchantNpc {
+  speaker: string;
+  area: string;
+  x: number;
+  z: number;
   mesh: THREE.Group;
 }
 
@@ -214,6 +225,8 @@ export interface World {
   enemySpawns: EnemySpawn[];
   lorePages: LoreMarker[];
   storyNpcs: StoryNpc[];
+  merchant: MerchantNpc;
+  arenaLocks: Record<string, VeilBarrier>;
   bossSpawn: { x: number; z: number };
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
@@ -285,11 +298,13 @@ function buildStoryMarkers(
   scene: THREE.Scene,
   selected: THREE.Object3D[],
   atmo: AtmosphereUniforms,
-): { lorePages: LoreMarker[]; storyNpcs: StoryNpc[] } {
+): { lorePages: LoreMarker[]; storyNpcs: StoryNpc[]; merchant: MerchantNpc } {
   const paperGeometry = new THREE.BoxGeometry(0.42, 0.035, 0.56);
   const sealGeometry = new THREE.OctahedronGeometry(0.075, 0);
   const paperMaterial = pulseMaterial('#fff8dc', '#ffe29a', 0.85);
   const sealMaterial = emissiveCrystalMaterial('#ffbd75', '#ff8c55', 1.6);
+  const compassMaterial = emissiveCrystalMaterial('#fff7c7', '#ffd85c', 3.4);
+  const haloGeometry = new THREE.TorusGeometry(0.43, 0.035, 6, 20);
   const lorePages = LORE.map((page) => {
     const mesh = new THREE.Group();
     const paper = new THREE.Mesh(paperGeometry, paperMaterial);
@@ -297,11 +312,15 @@ function buildStoryMarkers(
     paper.rotation.y = 0.25;
     const seal = new THREE.Mesh(sealGeometry, sealMaterial);
     seal.position.set(0, 0.54, 0.08);
-    mesh.add(paper, seal);
+    const halo = new THREE.Mesh(haloGeometry, compassMaterial);
+    halo.position.y = 0.5;
+    halo.rotation.x = Math.PI / 2;
+    halo.visible = false;
+    mesh.add(paper, seal, halo);
     mesh.position.set(page.x, 0, page.z);
     scene.add(mesh);
     selected.push(mesh);
-    return { id: page.id, x: page.x, z: page.z, taken: false, mesh };
+    return { id: page.id, area: page.area, x: page.x, z: page.z, taken: false, mesh, halo };
   });
 
   const bodyGeometry = new THREE.CapsuleGeometry(0.2, 0.48, 3, 6);
@@ -317,6 +336,9 @@ function buildStoryMarkers(
     orchard: { x: -29.5, z: 7.5 },
     lamplighter: { x: 31.5, z: -12.5 },
   };
+  const questStemGeometry = new THREE.BoxGeometry(0.09, 0.3, 0.09);
+  const questDotGeometry = new THREE.OctahedronGeometry(0.07, 0);
+  const questMaterial = emissiveCrystalMaterial('#fff2a8', '#ffbf3c', 2.8);
   const storyNpcs = BARK_SPOTS.map((spot) => {
     const position = positions[spot.speaker] ?? { x: 0, z: 12 };
     let cloth = clothMaterials.get(spot.speaker);
@@ -332,13 +354,41 @@ function buildStoryMarkers(
     head.position.y = 1.08;
     const lamp = new THREE.Mesh(lampGeometry, lampMaterial);
     lamp.position.set(0.28, 0.72, 0.08);
-    mesh.add(body, head, lamp);
+    const questMark = new THREE.Group();
+    const stem = new THREE.Mesh(questStemGeometry, questMaterial);
+    stem.position.y = 1.7;
+    const dot = new THREE.Mesh(questDotGeometry, questMaterial);
+    dot.position.y = 1.43;
+    questMark.add(stem, dot);
+    questMark.visible = false;
+    mesh.add(body, head, lamp, questMark);
     mesh.position.set(position.x, 0, position.z);
     scene.add(mesh);
     selected.push(mesh);
-    return { speaker: spot.speaker, area: spot.area, x: position.x, z: position.z, near: false, mesh };
+    return { speaker: spot.speaker, area: spot.area, x: position.x, z: position.z, near: false, mesh, questMark };
   });
-  return { lorePages, storyNpcs };
+
+  const merchantMesh = new THREE.Group();
+  const merchantCloth = toonMaterial('#a34f7d', { rim: 0.38, atmo });
+  const merchantBody = shade(new THREE.Mesh(bodyGeometry, merchantCloth), false);
+  merchantBody.position.set(0, 0.52, 0);
+  const merchantHead = shade(new THREE.Mesh(headGeometry, skinMaterial), false);
+  merchantHead.position.set(0, 1.08, 0);
+  const merchantLamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), lampMaterial);
+  merchantLamp.position.set(0.5, 0.92, 0.12);
+  const stallMat = toonMaterial('#805239', { rim: 0.18, atmo });
+  const canopyMat = toonMaterial('#d886a8', { rim: 0.3, atmo });
+  const counter = shade(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.48, 0.55), stallMat), false);
+  counter.position.set(0, 0.24, -0.48);
+  const canopy = shade(new THREE.Mesh(new THREE.ConeGeometry(0.88, 0.42, 4), canopyMat), false);
+  canopy.position.set(0, 1.62, -0.36);
+  canopy.rotation.y = Math.PI / 4;
+  merchantMesh.add(merchantBody, merchantHead, merchantLamp, counter, canopy);
+  merchantMesh.position.set(-10.75, 0, 21.55);
+  scene.add(merchantMesh);
+  selected.push(merchantMesh);
+  const merchant: MerchantNpc = { speaker: 'tender', area: 'root', x: -10.75, z: 21.55, mesh: merchantMesh };
+  return { lorePages, storyNpcs, merchant };
 }
 
 function windField(
@@ -915,6 +965,23 @@ function buildVeilBarrier(
     ? { minX: x - 0.32, maxX: x + 0.32, minZ: z - 1.55, maxZ: z + 1.55 }
     : { minX: x - 1.55, maxX: x + 1.55, minZ: z - 0.32, maxZ: z + 0.32 };
   return { id, x, z, bars, box, open: false };
+}
+
+function buildArenaLocks(scene: THREE.Scene, atmo: AtmosphereUniforms): Record<string, VeilBarrier> {
+  const locks: Record<string, VeilBarrier> = {};
+  const doors = [
+    ['gale', 7.65, 18.35],
+    ['burrows', -20, 21.4],
+    ['mire', 24, 11.7],
+    ['cliffs', 24, -5.8],
+  ] as const;
+  for (const [area, x, z] of doors) {
+    const lock = buildVeilBarrier(scene, atmo, `arena-${area}`, x, z, 'x');
+    lock.open = true;
+    lock.bars.visible = false;
+    locks[area] = lock;
+  }
+  return locks;
 }
 
 function addWingGates(
@@ -1964,6 +2031,7 @@ export function buildWorld(
   );
 
   const storyMarkers = buildStoryMarkers(scene, selected, atmo);
+  const arenaLocks = buildArenaLocks(scene, atmo);
 
   const world: World = {
     walls,
@@ -2019,6 +2087,8 @@ export function buildWorld(
     enemySpawns,
     lorePages: storyMarkers.lorePages,
     storyNpcs: storyMarkers.storyNpcs,
+    merchant: storyMarkers.merchant,
+    arenaLocks,
     bossSpawn: { x: TUNE.boss.homeX, z: TUNE.boss.homeZ },
     sun,
     hemi,
@@ -2078,6 +2148,10 @@ export function resetWorld(world: World): void {
     prop.hp = prop.maxHp;
     prop.mesh.visible = true;
     prop.mesh.scale.setScalar(1);
+  }
+  for (const lock of Object.values(world.arenaLocks)) {
+    lock.open = true;
+    lock.bars.visible = false;
   }
   world.platesDone = false;
   world.bossAnnounced = false;
