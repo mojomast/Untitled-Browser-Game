@@ -137,3 +137,14 @@ Kimi bees for Kyle (t106u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swa
 - **Difficulty:** Story / Normal / Hard (Options). Story and Hard change telegraph length and damage, not only HP. Normal plays as before.
 - **Ending:** the Sovereign's fall plays the ending, then credits, then a results card (rank, time, foes, lore, completion, new achievements) with **New Game+** (tougher foes, elites, remixed spawns) or Title.
 - **Achievements:** 12+, none for just starting. Toasts in play and a list on the title screen.
+
+## 11. Wave 3: merchant, side quests, and arena fights (2026-12-01, still a proposal)
+
+Kimi bees for Kyle (t108u/t109u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swarm.md). Not a SPEC lock.
+
+- **Merchant.** Mira keeps a lantern shelf in the Lantern Sanctuary. Talk to her to open a shop panel. Eight items, paid in the run's shards: Hearth Tonic, Aegis Draught, Riposte Philtre, Whetted Edge, Keen Eye Sigil, Giantheart Charm, Chart of Halls and Lore Compass. They give heals, a hit shield, riposte charge, more damage, crits, max HP, a revealed map, and a pointer to lore. Shards you spend are not banked at the end of the run. Trinkets stay between runs.
+- **Side quests.** Six optional quests from the story cast: Beetle Tally, Hearth Stories, Pilgrimage to the Tide, Silence the Choir, The Gauntlet Vow, A Lamp for the Chapel. Accept, progress, and turn-in run through a pure status machine. Givers show a "!" when a quest is offered or ready, and the quest tracker lists active side quests under the main quest.
+- **Arena fights.** Set-piece rooms (Carillon Lockdown, The Third Bell Drill, Skybridge Last Watch and more). After you step past the room centre, the doors seal, waves spawn with a short telegraph, and the doors open when the last wave falls. Each fight gives shards and a relic. Dying or leaving resets the fight.
+- **Save.** Shop, quest, and arena progress live in a separate `pixel-knight-neon-extra-v1` save. A broken or missing save loads as empty and never touches the main save.
+- **Wave 4 modules landed with this build, not wired in yet:** settings (volume, key rebinding, colour-blind palettes, text size), fog-of-war, map markers, fast travel, minimap, damage numbers, controller glyphs, autosave, hold-to-skip. They are wired in the next pass.
+- **Checks.** Headless only: strict tsc, `node --test` (85 pass), a vite build at the pilot base, and a Playwright smoke of title, intro, play, and journal with no page errors. One coordinator fix on top of the bee patch: a strict-type guard on an area id in the side-quest toast.
