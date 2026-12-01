@@ -3,132 +3,650 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Little Fox Diorama</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f29a4a'/%3E%3C/svg%3E" />
+    <title>Little Fox Diorama — Gemini Neon Pass</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23f29142'/%3E%3C/svg%3E"
+    />
     <style>
       :root {
-        --ink: #2c2636;
-        --paper: #fff6ea;
-        --rose: #e07a6a;
-        --gold: #e2b15a;
-        --sky: #c5e4fb;
+        --ink: #272033;
+        --ink-soft: #6a5e74;
+        --paper: rgba(255, 248, 238, 0.94);
+        --paper-solid: #fff8ee;
+        --rose: #e36a6e;
+        --gold: #eab954;
+        --mint: #4fb890;
+        --sky: #bfe3fc;
+        --hud-scale: 1;
       }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--sky); }
-      canvas { display: block; }
-      button, p, h1, h2 { font-family: Georgia, "Iowan Old Style", Palatino, serif; }
-      #hud, #hint, #badge, #toast, #banner, #manual {
-        position: fixed; pointer-events: none; color: var(--ink);
+      body.large-hud {
+        --hud-scale: 1.2;
       }
-      #hud { top: 16px; left: 18px; }
-      #hearts { display: flex; gap: 4px; font: 26px/1 Georgia, serif; text-shadow: 0 1px 0 #fff; }
-      #hearts .on { color: var(--rose); }
-      #hearts .off { color: rgba(44, 38, 54, 0.28); }
-      #boss { margin-top: 10px; width: 220px; }
-      #boss-name { font: 13px/1.2 Georgia, serif; letter-spacing: 0.04em; margin-bottom: 4px; }
-      #boss-track { height: 8px; border-radius: 99px; background: rgba(255, 246, 234, 0.7); border: 1px solid rgba(44, 38, 54, 0.35); overflow: hidden; }
-      #boss-fill { height: 100%; width: 100%; background: #c9a0d8; }
-      #toast, #banner {
-        left: 50%; transform: translateX(-50%);
-        background: rgba(255, 246, 234, 0.92);
-        border: 1px solid rgba(44, 38, 54, 0.18);
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--sky);
+        user-select: none;
+      }
+      canvas {
+        display: block;
+      }
+      button,
+      select,
+      p,
+      h1,
+      h2,
+      h3 {
+        font-family: Georgia, 'Iowan Old Style', Palatino, serif;
+      }
+      .ui-sans {
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      #hud,
+      #hint,
+      #badge,
+      #toast,
+      #banner,
+      #manual,
+      #zone-pill,
+      #run-stats {
+        position: fixed;
+        pointer-events: none;
+        color: var(--ink);
+      }
+      #hud {
+        top: 14px;
+        left: 16px;
+        transform-origin: top left;
+        transform: scale(var(--hud-scale));
+      }
+      #hearts {
+        display: flex;
+        gap: 3px;
+        font: 26px/1 Georgia, serif;
+        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 6px rgba(39, 32, 51, 0.25);
+      }
+      #hearts .on {
+        color: var(--rose);
+      }
+      #hearts .off {
+        color: rgba(39, 32, 51, 0.26);
+      }
+      #sub-hud {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 6px;
+        align-items: center;
+      }
+      .pill {
+        background: var(--paper);
+        border: 1px solid rgba(39, 32, 51, 0.16);
         border-radius: 999px;
-        padding: 8px 16px;
-        font: 15px/1.3 Georgia, serif;
-        opacity: 0;
+        padding: 4px 10px;
+        font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink);
+        box-shadow: 0 3px 10px rgba(39, 32, 51, 0.08);
       }
-      #toast { bottom: 72px; transition: opacity 0.2s linear; }
-      #toast.show { opacity: 1; }
-      #banner { top: 18px; opacity: 1; }
-      #banner[hidden], #toast[hidden], #manual[hidden], #title[hidden], #end[hidden], #boss[hidden] { display: none; }
-      #hint {
-        left: 18px; bottom: 14px;
-        font: 12px/1.4 ui-sans-serif, system-ui, sans-serif;
-        color: rgba(44, 38, 54, 0.78);
-        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
-        max-width: 70ch;
+      .pill.gold {
+        background: rgba(255, 244, 212, 0.95);
+        border-color: rgba(210, 150, 40, 0.38);
       }
-      #badge {
-        right: 14px; bottom: 12px;
-        font: 11px/1 ui-sans-serif, system-ui, sans-serif;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: rgba(44, 38, 54, 0.55);
+      .pill.combo {
+        background: rgba(255, 232, 240, 0.96);
+        border-color: rgba(227, 106, 110, 0.45);
+        color: #9e2d40;
       }
-      #manual {
-        right: 18px; top: 18px; width: min(280px, 34vw);
+      #charm-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 7px;
+        max-width: 300px;
+      }
+      .charm-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: rgba(39, 32, 51, 0.84);
+        color: #fff8ee;
+        font: 600 11px/1.2 ui-sans-serif, system-ui, sans-serif;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+      }
+      .charm-chip.synergy {
+        background: linear-gradient(135deg, #5d3d8c, #a44a7c);
+        border-color: #ffd980;
+      }
+      #boss {
+        margin-top: 10px;
+        width: 240px;
+      }
+      #boss-name {
+        font: 13px/1.2 Georgia, serif;
+        letter-spacing: 0.04em;
+        margin-bottom: 4px;
+        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.75);
+      }
+      #boss-track {
+        height: 9px;
+        border-radius: 99px;
+        background: rgba(255, 248, 238, 0.78);
+        border: 1px solid rgba(39, 32, 51, 0.35);
+        overflow: hidden;
+      }
+      #boss-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #b584d6, #e68cb4);
+        transition: width 0.08s linear;
+      }
+
+      #zone-pill {
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--paper);
+        border: 1px solid rgba(39, 32, 51, 0.16);
+        border-radius: 999px;
+        padding: 5px 15px;
+        font: 13px/1.2 Georgia, serif;
+        letter-spacing: 0.03em;
+        box-shadow: 0 4px 14px rgba(39, 32, 51, 0.09);
+      }
+
+      #top-controls {
+        position: fixed;
+        top: 14px;
+        right: 16px;
+        display: flex;
+        gap: 6px;
+        z-index: 15;
+      }
+      .mini-btn {
+        appearance: none;
+        border: 1px solid rgba(39, 32, 51, 0.18);
         background: var(--paper);
         color: var(--ink);
+        border-radius: 999px;
+        padding: 6px 11px;
+        font: 600 12px/1 ui-sans-serif, system-ui, sans-serif;
+        cursor: pointer;
+        pointer-events: auto;
+        box-shadow: 0 3px 10px rgba(39, 32, 51, 0.08);
+      }
+      .mini-btn:hover {
+        background: #fff;
+      }
+
+      #settings-drawer {
+        position: fixed;
+        top: 52px;
+        right: 16px;
+        width: 266px;
+        background: var(--paper);
+        border: 1px solid rgba(39, 32, 51, 0.18);
+        border-radius: 14px;
+        padding: 14px 16px;
+        box-shadow: 0 14px 36px rgba(39, 32, 51, 0.18);
+        z-index: 25;
+        color: var(--ink);
+      }
+      #settings-drawer h3 {
+        margin: 0 0 10px;
+        font-size: 16px;
+        font-weight: normal;
+      }
+      .set-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+        font: 12px/1.3 ui-sans-serif, system-ui, sans-serif;
+      }
+      .set-row select {
+        font: 600 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+        padding: 4px 8px;
+        border-radius: 8px;
+        border: 1px solid rgba(39, 32, 51, 0.25);
+        background: #fff;
+        color: var(--ink);
+      }
+      .set-row input[type='checkbox'] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--ink);
+        cursor: pointer;
+      }
+
+      #toast,
+      #banner {
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--paper);
+        border: 1px solid rgba(39, 32, 51, 0.18);
+        border-radius: 999px;
+        padding: 8px 18px;
+        font: 15px/1.3 Georgia, serif;
+        box-shadow: 0 8px 24px rgba(39, 32, 51, 0.12);
+      }
+      #toast {
+        bottom: 64px;
+        opacity: 0;
+        transition: opacity 0.2s linear;
+        z-index: 12;
+      }
+      #toast.show {
+        opacity: 1;
+      }
+      #banner {
+        top: 54px;
+        z-index: 12;
+      }
+
+      #hint {
+        left: 16px;
+        bottom: 12px;
+        font: 11.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+        color: rgba(39, 32, 51, 0.82);
+        background: rgba(255, 248, 238, 0.72);
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+      #badge {
+        right: 16px;
+        bottom: 12px;
+        font: 600 11px/1 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(39, 32, 51, 0.72);
+        background: rgba(255, 248, 238, 0.72);
+        padding: 5px 10px;
+        border-radius: 999px;
+      }
+
+      #manual {
+        right: 16px;
+        top: 56px;
+        width: min(295px, 34vw);
+        background: var(--paper-solid);
+        color: var(--ink);
         border-radius: 6px 14px 10px 8px;
-        padding: 16px 16px 14px;
-        box-shadow: 0 10px 30px rgba(60, 40, 20, 0.15);
-        transform: rotate(-1.5deg);
+        padding: 15px 16px 14px;
+        box-shadow: 0 12px 32px rgba(55, 38, 20, 0.18);
+        transform: rotate(-1.2deg);
+        z-index: 14;
       }
-      #manual h2 { margin: 0 0 6px; font-size: 16px; font-weight: normal; }
-      #manual p { margin: 0; font-size: 14px; line-height: 1.45; }
-      #vignette {
-        position: fixed; inset: 0; pointer-events: none; opacity: 0;
-        background: radial-gradient(ellipse at center, transparent 45%, rgba(120, 40, 50, 0.55) 100%);
+      #manual h2 {
+        margin: 0 0 6px;
+        font-size: 16px;
+        font-weight: normal;
       }
-      #title, #end {
-        position: fixed; inset: 0;
-        display: grid; place-items: center;
-        background: linear-gradient(to top, rgba(197, 228, 251, 0.2), rgba(197, 228, 251, 0.05));
+      #manual p {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.48;
+      }
+
+      .overlay {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at center, rgba(39, 32, 51, 0.16), rgba(39, 32, 51, 0.42));
+        backdrop-filter: blur(3px);
+        z-index: 20;
       }
       .card {
-        width: min(440px, calc(100% - 36px));
-        background: rgba(255, 246, 234, 0.94);
+        width: min(520px, calc(100% - 32px));
+        background: var(--paper);
         color: var(--ink);
-        border-radius: 18px;
-        padding: 26px 28px 22px;
-        box-shadow: 0 18px 50px rgba(50, 40, 30, 0.16);
+        border-radius: 20px;
+        padding: 24px 26px 22px;
+        box-shadow: 0 22px 60px rgba(30, 22, 42, 0.28);
         text-align: center;
+        border: 1px solid rgba(39, 32, 51, 0.12);
       }
-      .kicker { margin: 0 0 6px; letter-spacing: 0.14em; text-transform: uppercase; font: 11px/1.2 ui-sans-serif, system-ui, sans-serif; color: #7a6a58; }
-      h1 { margin: 0 0 8px; font-size: 40px; font-weight: normal; }
-      h2 { margin: 0 0 8px; font-size: 28px; font-weight: normal; }
-      .card p { margin: 0 0 16px; font-size: 16px; line-height: 1.45; }
-      .fine { font: 12px/1.3 ui-sans-serif, system-ui, sans-serif !important; color: #7a6a58; }
-      button {
-        appearance: none; border: 0; cursor: pointer; pointer-events: auto;
-        background: var(--ink); color: var(--paper);
-        border-radius: 999px; padding: 10px 18px; font-size: 16px;
+      .card.wide {
+        width: min(720px, calc(100% - 32px));
       }
-      button:hover { background: #433b4e; }
+      .kicker {
+        margin: 0 0 6px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font: 600 11px/1.2 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink-soft);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 38px;
+        font-weight: normal;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 26px;
+        font-weight: normal;
+      }
+      .card p {
+        margin: 0 0 14px;
+        font-size: 15px;
+        line-height: 1.48;
+      }
+      .fine {
+        font: 12px/1.35 ui-sans-serif, system-ui, sans-serif !important;
+        color: var(--ink-soft);
+      }
+      .btn-row {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+      }
+      button.primary {
+        appearance: none;
+        border: 0;
+        cursor: pointer;
+        pointer-events: auto;
+        background: var(--ink);
+        color: var(--paper-solid);
+        border-radius: 999px;
+        padding: 10px 20px;
+        font-size: 15px;
+      }
+      button.primary:hover {
+        background: #423654;
+      }
+      button.secondary {
+        appearance: none;
+        border: 1px solid rgba(39, 32, 51, 0.25);
+        cursor: pointer;
+        pointer-events: auto;
+        background: rgba(255, 255, 255, 0.72);
+        color: var(--ink);
+        border-radius: 999px;
+        padding: 9px 16px;
+        font-size: 14px;
+      }
+      button.secondary:hover {
+        background: #fff;
+      }
+
+      /* Charm Picker Grid */
+      .charm-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 14px 0 8px;
+      }
+      @media (max-width: 680px) {
+        .charm-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .charm-card {
+        appearance: none;
+        text-align: left;
+        background: #fffcf7;
+        border: 2px solid rgba(39, 32, 51, 0.14);
+        border-radius: 14px;
+        padding: 14px;
+        cursor: pointer;
+        color: var(--ink);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+      }
+      .charm-card:hover {
+        transform: translateY(-3px);
+        border-color: var(--ink);
+        box-shadow: 0 10px 24px rgba(39, 32, 51, 0.14);
+      }
+      .charm-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .charm-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        font-size: 18px;
+        color: var(--ink);
+      }
+      .charm-slot {
+        font: 600 10px/1 ui-sans-serif, system-ui, sans-serif;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--ink-soft);
+      }
+      .charm-title {
+        font-size: 17px;
+        margin: 2px 0 0;
+      }
+      .charm-desc {
+        font: 12.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+        color: #463c54;
+        margin: 0;
+      }
+      .charm-syn-hint {
+        margin-top: auto;
+        font: 600 11px/1.3 ui-sans-serif, system-ui, sans-serif;
+        color: #7c3888;
+        background: rgba(217, 164, 255, 0.22);
+        padding: 4px 8px;
+        border-radius: 8px;
+      }
+
+      /* Recap & Blessings Grid */
+      .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin: 12px 0;
+      }
+      .stat-box {
+        background: rgba(255, 255, 255, 0.72);
+        border: 1px solid rgba(39, 32, 51, 0.1);
+        border-radius: 12px;
+        padding: 9px 6px;
+      }
+      .stat-val {
+        font: 700 18px/1.2 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink);
+      }
+      .stat-lbl {
+        font: 600 10px/1.2 ui-sans-serif, system-ui, sans-serif;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--ink-soft);
+        margin-top: 2px;
+      }
+      .rank-badge {
+        display: inline-grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #f7c95c, #f29142);
+        color: #fff;
+        font: 700 24px/1 Georgia, serif;
+        box-shadow: 0 6px 16px rgba(242, 145, 66, 0.35);
+        margin-bottom: 6px;
+      }
+      .blessing-list {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+        margin: 10px 0 6px;
+        text-align: left;
+      }
+      .blessing-btn {
+        appearance: none;
+        background: rgba(255, 255, 255, 0.8);
+        border: 1px solid rgba(39, 32, 51, 0.16);
+        border-radius: 12px;
+        padding: 9px 11px;
+        cursor: pointer;
+        color: var(--ink);
+      }
+      .blessing-btn:hover:not(:disabled) {
+        border-color: var(--ink);
+        background: #fff;
+      }
+      .blessing-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .blessing-top {
+        display: flex;
+        justify-content: space-between;
+        font: 700 12px/1.2 ui-sans-serif, system-ui, sans-serif;
+      }
+      .blessing-desc {
+        font: 11px/1.35 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink-soft);
+        margin-top: 3px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
-    <div id="vignette"></div>
     <div id="hud">
       <div id="hearts"></div>
+      <div id="sub-hud">
+        <span class="pill" id="timer-pill">0:00</span>
+        <span class="pill" id="score-pill">0 pts</span>
+        <span class="pill gold" id="shard-pill">✦ 0</span>
+        <span class="pill" id="relic-pill">◈ 0/3</span>
+        <span class="pill combo" id="combo-pill" hidden>x1</span>
+      </div>
+      <div id="charm-strip"></div>
       <div id="boss" hidden>
         <div id="boss-name">Moss Warden</div>
         <div id="boss-track"><div id="boss-fill"></div></div>
       </div>
     </div>
+
+    <div id="zone-pill">Sunlit Courtyard · Morning Glade</div>
+
+    <div id="top-controls">
+      <button id="mood-btn" class="mini-btn" type="button" title="Cycle Time-of-Day / Weather (M)">☀ Mood</button>
+      <button id="quality-btn" class="mini-btn" type="button" title="Cycle Graphics Quality">High</button>
+      <button id="settings-btn" class="mini-btn" type="button" title="Graphics & Accessibility (Esc)">⚙ Settings</button>
+    </div>
+
+    <div id="settings-drawer" hidden>
+      <h3>Graphics &amp; Accessibility</h3>
+      <div class="set-row">
+        <label for="opt-quality">Quality Tier</label>
+        <select id="opt-quality">
+          <option value="low">Low (Fastest)</option>
+          <option value="medium">Medium</option>
+          <option value="high">High (Denoised GTAO)</option>
+          <option value="ultra">Ultra</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <label for="opt-mood">Atmosphere</label>
+        <select id="opt-mood">
+          <option value="morning">Morning Glade</option>
+          <option value="dusk">Amber Dusk</option>
+          <option value="moonlit">Moonlit Dew</option>
+          <option value="sunshower">Sunshower Mist</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <label for="opt-shake">Reduced Screen Shake (V)</label>
+        <input id="opt-shake" type="checkbox" />
+      </div>
+      <div class="set-row">
+        <label for="opt-flash">Reduced Flash / Bloom</label>
+        <input id="opt-flash" type="checkbox" />
+      </div>
+      <div class="set-row">
+        <label for="opt-contrast">High-Contrast Telegraphs</label>
+        <input id="opt-contrast" type="checkbox" />
+      </div>
+      <div class="set-row">
+        <label for="opt-large-hud">Large HUD Text</label>
+        <input id="opt-large-hud" type="checkbox" />
+      </div>
+      <div class="set-row">
+        <label for="opt-gentle">Gentle Mode (+2 ♥, +40% i-frames)</label>
+        <input id="opt-gentle" type="checkbox" />
+      </div>
+    </div>
+
     <div id="toast"></div>
     <div id="banner" hidden></div>
+
     <div id="manual" hidden>
-      <h2>Page I — The garden gate</h2>
-      <p>Step on both sun-stones. They stay down, and the bars rise. A roll slips through a bite. The big slime becomes two, then two again.</p>
+      <h2>Page I — The Garden Ruins</h2>
+      <p>
+        Step on both <strong>Sun-Stones</strong> to raise the northern bars. <strong>Right-click / LB</strong> just before
+        a blow to <strong>Parry</strong> and deflect spore orbs. Cracked eastern stone hides a blossom and relic; charm
+        shrines wait in the west and east wings.
+      </p>
     </div>
-    <div id="hint">WASD move · mouse aim · click or J attack · Space dodge · right click block · R restart · V soften shake</div>
-    <div id="badge"></div>
-    <div id="title">
+
+    <div id="hint">
+      WASD/Stick move · Mouse/R-Stick aim · Click/J attack · Space dodge (then attack = Dash-Strike) · Right-click parry · M mood · R restart
+    </div>
+    <div id="badge">Loading…</div>
+
+    <div id="title" class="overlay">
       <div class="card">
-        <p class="kicker">Proposal · not a locked direction</p>
+        <p class="kicker">Pilot B2 · Gemini Neon Pass · Proposal</p>
         <h1>Little Fox Diorama</h1>
-        <p>A pastel garden ruin for usr-frank. Slimes split, two stones open the gate, and a warden waits past the bars.</p>
-        <button id="start" type="button">Step into the garden</button>
-        <p class="fine">Click, or press Enter</p>
+        <p>
+          Explore four connected garden wings, shatter hidden walls, combine verb-socketed Charms into Duo Synergies,
+          and defeat the Moss Warden.
+        </p>
+        <p class="fine" id="title-meta"></p>
+        <div id="title-blessings" class="blessing-list"></div>
+        <div class="btn-row">
+          <button id="start" class="primary" type="button">Step into the garden</button>
+        </div>
+        <p class="fine" style="margin-top: 10px">Keyboard + Mouse or Gamepad · Click or press Enter</p>
       </div>
     </div>
-    <div id="end" hidden>
+
+    <div id="charm-modal" class="overlay" hidden>
+      <div class="card wide">
+        <p class="kicker">Shrine Offering · Choose One Charm</p>
+        <h2>Attune a Garden Charm</h2>
+        <p class="fine">Click a card, press 1 / 2 / 3, or use Gamepad D-pad + A</p>
+        <div id="charm-cards" class="charm-grid"></div>
+      </div>
+    </div>
+
+    <div id="end" class="overlay" hidden>
       <div class="card">
-        <h2 id="end-title"></h2>
+        <div id="end-rank" class="rank-badge">A</div>
+        <p class="kicker" id="end-kicker">Run Complete</p>
+        <h2 id="end-title">The garden rests</h2>
         <p id="end-body"></p>
-        <button id="restart" type="button">Try again</button>
+        <div class="stat-grid" id="end-stats"></div>
+        <div id="end-blessings" class="blessing-list"></div>
+        <div class="btn-row">
+          <button id="new-run" class="primary" type="button">New Seeded Run</button>
+          <button id="replay-seed" class="secondary" type="button">Replay Same Seed</button>
+        </div>
       </div>
     </div>
+
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

@@ -1,8 +1,11 @@
 import * as THREE from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import type { UniformNode } from 'three/webgpu';
+import { uniform, vec3 } from 'three/tsl';
 import { lineBlocked, slide, wrapAngle, type AABB, type Circle } from './collision';
 import { TUNE } from './tune';
-import { shade, toonMaterial } from '../render/materials';
+import { shade, slashArcMaterial, toonMaterial } from '../render/materials';
+import type { AtmosphereUniforms } from '../render/moods';
+import type { BuildState } from './charms';
 
 export interface Target {
   id: number;
@@ -11,7 +14,7 @@ export interface Target {
   r: number;
   alive: boolean;
   grace: number;
-  kind: 'slime' | 'boss';
+  kind: 'slime' | 'beetle' | 'sprite' | 'boss';
 }
 
 export interface SwingHit {
@@ -19,6 +22,8 @@ export interface SwingHit {
   damage: number;
   dirX: number;
   dirZ: number;
+  comboIndex: number;
+  isDashStrike: boolean;
 }
 
 export type PlayerState = 'free' | 'attack' | 'dodge' | 'dead';
@@ -28,107 +33,269 @@ export interface Player {
   z: number;
   yaw: number;
   hp: number;
+  maxHp: number;
   state: PlayerState;
   stateT: number;
   combo: number;
   comboQueue: boolean;
+  isDashStrike: boolean;
+  dashStrikeTimer: number;
   iframes: number;
   flash: number;
+  parryTimer: number;
+  parryGlow: number;
   vx: number;
   vz: number;
+  moveSpeed: number;
   dodgeCd: number;
   attackYaw: number;
   dodgeX: number;
   dodgeZ: number;
   hitIds: Set<number>;
+  swingPulse: number;
+  walkCycle: number;
+  blinkTimer: number;
+  // Articulated rig nodes
   root: THREE.Group;
   yawPivot: THREE.Group;
-  sword: THREE.Group;
-  shield: THREE.Mesh;
+  hips: THREE.Group;
+  torso: THREE.Group;
+  headPivot: THREE.Group;
+  earL: THREE.Mesh;
+  earR: THREE.Mesh;
+  eyeL: THREE.Mesh;
+  eyeR: THREE.Mesh;
+  tailBase: THREE.Group;
+  tailMid: THREE.Group;
+  scarf: THREE.Group;
+  legFL: THREE.Group;
+  legFR: THREE.Group;
+  legBL: THREE.Group;
+  legBR: THREE.Group;
+  swordArm: THREE.Group;
+  shieldArm: THREE.Group;
+  shieldAura: THREE.Mesh;
   swipe: THREE.Mesh;
-  flashU: { value: number };
+  bladeGlowU: UniformNode<'color', THREE.Color>;
+  flashU: UniformNode<'float', number>;
   age: number;
 }
 
-export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Player {
+/** Builds a curved ribbon crescent geometry for expressive melee arcs. */
+function createSlashArcGeometry(): THREE.BufferGeometry {
+  const segs = 18;
+  const innerR = 0.52;
+  const outerR = 1.65;
+  const span = Math.PI * 0.88;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const a = -span * 0.5 + u * span;
+    const s = Math.sin(a);
+    const c = Math.cos(a);
+    positions.push(s * innerR, 0, c * innerR);
+    uvs.push(u, 0);
+    positions.push(s * outerR, 0, c * outerR);
+    uvs.push(u, 1);
+  }
+  for (let i = 0; i < segs; i++) {
+    const a = i * 2;
+    indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function makeLeg(furMat: THREE.Material, pawMat: THREE.Material): THREE.Group {
+  const g = new THREE.Group();
+  const upper = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.052, 0.24, 7), furMat));
+  upper.position.y = -0.11;
+  const paw = shade(new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), pawMat));
+  paw.scale.set(1.0, 0.72, 1.25);
+  paw.position.set(0, -0.23, 0.025);
+  g.add(upper, paw);
+  return g;
+}
+
+export function createPlayer(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  atmo: AtmosphereUniforms,
+): Player {
   const flashU = uniform(0);
-  const fur = toonMaterial('#f29a4a', flashU);
-  const belly = toonMaterial('#fff1dc', flashU);
-  const ink = toonMaterial('#2c2430', flashU);
-  const earIn = toonMaterial('#e07a6a', flashU);
-  const blade = toonMaterial('#f4f0e6');
-  const hilt = toonMaterial('#c9854a');
+  const bladeGlowU = uniform(new THREE.Color('#fff2cf'));
+
+  const fur = toonMaterial('#f29142', { flash: flashU, rim: 0.4, atmo });
+  const belly = toonMaterial('#fff2df', { flash: flashU, rim: 0.28, atmo });
+  const tunic = toonMaterial('#4ca68a', { flash: flashU, rim: 0.32, atmo });
+  const scarfMat = toonMaterial('#e46b68', { flash: flashU, rim: 0.35, atmo });
+  const ink = toonMaterial('#282030', { flash: flashU, rim: 0.15, atmo });
+  const earIn = toonMaterial('#e6827c', { flash: flashU, rim: 0.2, atmo });
+  const bladeMat = toonMaterial('#f7f3e9', { rim: 0.45, atmo });
+  bladeMat.emissiveNode = bladeGlowU.mul(0.32);
+  const hiltMat = toonMaterial('#c88547', { rim: 0.25, atmo });
+  const shieldWood = toonMaterial('#d69f68', { rim: 0.3, atmo });
 
   const root = new THREE.Group();
   const yawPivot = new THREE.Group();
+  const hips = new THREE.Group();
+  hips.position.y = 0.26;
+  const torso = new THREE.Group();
+  hips.add(torso);
+  yawPivot.add(hips);
   root.add(yawPivot);
 
-  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), fur));
-  body.scale.set(1, 0.82, 1.2);
-  body.position.y = 0.4;
-  const chest = shade(new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), belly));
-  chest.scale.set(0.9, 0.7, 0.7);
-  chest.position.set(0, 0.36, 0.16);
-  const head = shade(new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 12), fur));
-  head.position.set(0, 0.74, 0.28);
+  // Sculpted torso + cozy adventurer tunic
+  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 12), fur));
+  body.scale.set(0.96, 0.88, 1.18);
+  body.position.set(0, 0.2, -0.02);
+  const tunicMesh = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.31, 0.32, 12), tunic));
+  tunicMesh.position.set(0, 0.15, 0.02);
+  const belt = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.29, 0.06, 12), hiltMat));
+  belt.position.set(0, 0.1, 0.02);
+  const chest = shade(new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), belly));
+  chest.scale.set(0.88, 0.82, 0.68);
+  chest.position.set(0, 0.22, 0.18);
+  torso.add(body, tunicMesh, belt, chest);
+
+  // Expressive head with blinking eyes & independently twitching ears
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 0.44, 0.16);
+  const head = shade(new THREE.Mesh(new THREE.SphereGeometry(0.245, 16, 12), fur));
+  head.scale.set(1.06, 0.96, 1.02);
+  const cheekL = shade(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), belly));
+  const cheekR = shade(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), belly));
+  cheekL.position.set(-0.15, -0.04, 0.1);
+  cheekR.position.set(0.15, -0.04, 0.1);
   const snout = shade(new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), belly));
-  snout.scale.set(1, 0.8, 1.3);
-  snout.position.set(0, 0.68, 0.48);
-  const nose = shade(new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), ink));
-  nose.position.set(0, 0.7, 0.58);
-  const eyeGeo = new THREE.SphereGeometry(0.045, 8, 6);
+  snout.scale.set(0.95, 0.78, 1.38);
+  snout.position.set(0, -0.05, 0.22);
+  const nose = shade(new THREE.Mesh(new THREE.SphereGeometry(0.044, 8, 6), ink));
+  nose.position.set(0, -0.02, 0.34);
+
+  const eyeGeo = new THREE.SphereGeometry(0.046, 8, 6);
   const eyeL = shade(new THREE.Mesh(eyeGeo, ink));
   const eyeR = shade(new THREE.Mesh(eyeGeo, ink));
-  eyeL.position.set(-0.1, 0.8, 0.42);
-  eyeR.position.set(0.1, 0.8, 0.42);
-  const earGeo = new THREE.ConeGeometry(0.09, 0.28, 6);
+  eyeL.position.set(-0.105, 0.05, 0.185);
+  eyeR.position.set(0.105, 0.05, 0.185);
+
+  const earGeo = new THREE.ConeGeometry(0.092, 0.3, 6);
+  earGeo.translate(0, 0.14, 0);
   const earL = shade(new THREE.Mesh(earGeo, fur));
   const earR = shade(new THREE.Mesh(earGeo, fur));
-  earL.position.set(-0.12, 0.98, 0.22);
-  earR.position.set(0.12, 0.98, 0.22);
-  earL.rotation.z = 0.25;
-  earR.rotation.z = -0.25;
-  const innerGeo = new THREE.ConeGeometry(0.045, 0.16, 5);
+  earL.position.set(-0.13, 0.16, -0.03);
+  earR.position.set(0.13, 0.16, -0.03);
+  earL.rotation.z = 0.28;
+  earR.rotation.z = -0.28;
+  const innerGeo = new THREE.ConeGeometry(0.046, 0.18, 5);
+  innerGeo.translate(0, 0.1, 0);
   const inL = shade(new THREE.Mesh(innerGeo, earIn));
   const inR = shade(new THREE.Mesh(innerGeo, earIn));
-  inL.position.set(-0.12, 0.96, 0.26);
-  inR.position.set(0.12, 0.96, 0.26);
-  const tail = shade(new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), fur));
-  tail.scale.set(1, 1, 1.7);
-  tail.position.set(0, 0.48, -0.42);
-  const tailTip = shade(new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), belly));
-  tailTip.position.set(0, 0.52, -0.62);
+  inL.position.set(0, 0.02, 0.035);
+  inR.position.set(0, 0.02, 0.035);
+  earL.add(inL);
+  earR.add(inR);
+  headPivot.add(head, cheekL, cheekR, snout, nose, eyeL, eyeR, earL, earR);
+  torso.add(headPivot);
 
-  const sword = new THREE.Group();
-  const bladeMesh = shade(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.72), blade));
-  bladeMesh.position.set(0.02, 0, 0.36);
-  const guard = shade(new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.08), hilt));
-  const grip = shade(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.16), hilt));
-  grip.position.z = -0.08;
-  sword.add(bladeMesh, guard, grip);
-  sword.position.set(0.22, 0.52, 0.2);
+  // Flowing scarf collar + trailing tail
+  const collar = shade(new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.055, 7, 14), scarfMat));
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.33, 0.08);
+  torso.add(collar);
 
-  const swipeMat = new THREE.MeshBasicNodeMaterial();
-  swipeMat.transparent = true;
-  swipeMat.depthWrite = false;
-  swipeMat.opacity = 0.35;
-  swipeMat.color = new THREE.Color('#fff4d4');
-  const swipe = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.45), swipeMat);
-  swipe.rotation.x = -Math.PI / 2;
-  swipe.position.set(0, 0.08, 0.7);
+  const scarf = new THREE.Group();
+  scarf.position.set(0, 0.31, -0.1);
+  const scarfTail = shade(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.42), scarfMat));
+  scarfTail.position.set(0, -0.04, -0.2);
+  scarf.add(scarfTail);
+  torso.add(scarf);
+
+  // 2-joint articulated fox tail with cream tip
+  const tailBase = new THREE.Group();
+  tailBase.position.set(0, 0.16, -0.28);
+  const tailSeg1 = shade(new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), fur));
+  tailSeg1.scale.set(0.95, 0.95, 1.5);
+  tailSeg1.position.set(0, 0.05, -0.14);
+  tailBase.add(tailSeg1);
+  const tailMid = new THREE.Group();
+  tailMid.position.set(0, 0.08, -0.26);
+  const tailTip = shade(new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), belly));
+  tailTip.scale.set(0.9, 0.9, 1.45);
+  tailTip.position.set(0, 0.02, -0.12);
+  tailMid.add(tailTip);
+  tailBase.add(tailMid);
+  hips.add(tailBase);
+
+  // 4 articulated fox legs
+  const legFL = makeLeg(fur, ink);
+  legFL.position.set(-0.15, 0.02, 0.16);
+  const legFR = makeLeg(fur, ink);
+  legFR.position.set(0.15, 0.02, 0.16);
+  const legBL = makeLeg(fur, ink);
+  legBL.position.set(-0.15, 0.02, -0.16);
+  const legBR = makeLeg(fur, ink);
+  legBR.position.set(0.15, 0.02, -0.16);
+  hips.add(legFL, legFR, legBL, legBR);
+
+  // Right sword arm + sculpted rune sword
+  const swordArm = new THREE.Group();
+  swordArm.position.set(0.26, 0.26, 0.12);
+  const bladeMesh = shade(new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.05, 0.78), bladeMat));
+  bladeMesh.position.set(0.02, 0, 0.42);
+  const tipMesh = shade(new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 4), bladeMat));
+  tipMesh.rotation.x = Math.PI / 2;
+  tipMesh.rotation.y = Math.PI / 4;
+  tipMesh.position.set(0.02, 0, 0.88);
+  const guard = shade(new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.09), hiltMat));
+  const grip = shade(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.18), hiltMat));
+  grip.position.z = -0.1;
+  swordArm.add(bladeMesh, tipMesh, guard, grip);
+  torso.add(swordArm);
+
+  // Curved glowing crescent slash arc mounted at root height
+  const swipeMat = slashArcMaterial(bladeGlowU);
+  const swipe = new THREE.Mesh(createSlashArcGeometry(), swipeMat);
+  swipe.position.set(0, 0.56, 0.12);
   swipe.visible = false;
-  sword.add(swipe);
+  swipe.renderOrder = 3;
+  yawPivot.add(swipe);
 
-  const shieldMat = new THREE.MeshBasicNodeMaterial();
-  shieldMat.transparent = true;
-  shieldMat.depthWrite = false;
-  shieldMat.opacity = 0.0;
-  shieldMat.color = new THREE.Color('#d7f4ff');
-  const shield = new THREE.Mesh(new THREE.CircleGeometry(0.38, 16), shieldMat);
-  shield.position.set(0, 0.55, 0.46);
-  shield.visible = false;
+  // Left buckler shield arm + shimmering parry aura
+  const shieldArm = new THREE.Group();
+  shieldArm.position.set(-0.26, 0.25, 0.18);
+  const buckler = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 12), shieldWood));
+  buckler.rotation.x = Math.PI / 2;
+  const boss = shade(new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), hiltMat));
+  boss.position.z = 0.03;
+  shieldArm.add(buckler, boss);
+  torso.add(shieldArm);
 
-  yawPivot.add(body, chest, head, snout, nose, eyeL, eyeR, earL, earR, inL, inR, tail, tailTip, sword, shield);
+  const auraMat = new THREE.MeshStandardNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    roughness: 1,
+    metalness: 0,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  auraMat.colorNode = vec3(0, 0, 0);
+  auraMat.emissiveNode = bladeGlowU.mul(1.2);
+  auraMat.opacity = 0;
+  const shieldAura = new THREE.Mesh(new THREE.CircleGeometry(0.46, 20), auraMat);
+  shieldAura.position.set(0, 0.56, 0.5);
+  shieldAura.visible = false;
+  yawPivot.add(shieldAura);
+
   root.position.set(x, 0, z);
   scene.add(root);
   selected.push(root);
@@ -137,49 +304,82 @@ export function createPlayer(scene: THREE.Scene, selected: THREE.Object3D[], x: 
     x,
     z,
     yaw: Math.PI,
-    hp: TUNE.maxHearts,
+    hp: TUNE.baseHearts,
+    maxHp: TUNE.baseHearts,
     state: 'free',
     stateT: 0,
     combo: 0,
     comboQueue: false,
+    isDashStrike: false,
+    dashStrikeTimer: 0,
     iframes: 0,
     flash: 0,
+    parryTimer: 0,
+    parryGlow: 0,
     vx: 0,
     vz: 0,
+    moveSpeed: 0,
     dodgeCd: 0,
     attackYaw: Math.PI,
     dodgeX: 0,
     dodgeZ: -1,
     hitIds: new Set(),
+    swingPulse: 0,
+    walkCycle: 0,
+    blinkTimer: 2.5,
     root,
     yawPivot,
-    sword,
-    shield,
+    hips,
+    torso,
+    headPivot,
+    earL,
+    earR,
+    eyeL,
+    eyeR,
+    tailBase,
+    tailMid,
+    scarf,
+    legFL,
+    legFR,
+    legBL,
+    legBR,
+    swordArm,
+    shieldArm,
+    shieldAura,
     swipe,
+    bladeGlowU,
     flashU,
     age: 0,
   };
 }
 
-export function resetPlayer(player: Player, x: number, z: number): void {
+export function resetPlayer(player: Player, x: number, z: number, maxHp: number): void {
   player.x = x;
   player.z = z;
   player.yaw = Math.PI;
-  player.hp = TUNE.maxHearts;
+  player.maxHp = maxHp;
+  player.hp = maxHp;
   player.state = 'free';
   player.stateT = 0;
   player.combo = 0;
   player.comboQueue = false;
+  player.isDashStrike = false;
+  player.dashStrikeTimer = 0;
   player.iframes = 0;
   player.flash = 0;
+  player.parryTimer = 0;
+  player.parryGlow = 0;
   player.vx = 0;
   player.vz = 0;
+  player.moveSpeed = 0;
   player.dodgeCd = 0;
+  player.swingPulse = 0;
   player.hitIds.clear();
   player.root.rotation.z = 0;
   player.root.visible = true;
   player.swipe.visible = false;
-  player.shield.visible = false;
+  player.shieldAura.visible = false;
+  player.bladeGlowU.value.set('#fff2cf');
 }
 
 export interface PlayerInput {
@@ -191,15 +391,28 @@ export interface PlayerInput {
   attackHeld: boolean;
   dodge: boolean;
   block: boolean;
+  blockEdge: boolean;
 }
 
 export interface PlayerStep {
   hits: SwingHit[];
   attacked: boolean;
+  dashStruck: boolean;
   dodged: boolean;
+  swingActive: boolean;
+  swingX: number;
+  swingZ: number;
 }
 
-/** Moves the fox and returns swings that connected this step. */
+export interface PlayerModifiers {
+  speedMul: number;
+  rangeMul: number;
+  finisherBonus: number;
+  parryWindowMul: number;
+  iFrameMul: number;
+  bladeColor: string;
+}
+
 export function updatePlayer(
   player: Player,
   dt: number,
@@ -207,89 +420,163 @@ export function updatePlayer(
   walls: readonly AABB[],
   blocks: readonly Circle[],
   targets: readonly Target[],
+  mods: PlayerModifiers,
+  build: BuildState,
 ): PlayerStep {
   const hitsOut: SwingHit[] = [];
   let attacked = false;
+  let dashStruck = false;
   let dodged = false;
+  let swingActive = false;
+
+  player.bladeGlowU.value.set(mods.bladeColor);
+
   if (player.state === 'dead') {
-    player.root.rotation.z = THREE.MathUtils.damp(player.root.rotation.z, 1.15, 6, dt);
+    player.root.rotation.z = THREE.MathUtils.damp(player.root.rotation.z, 1.2, 6, dt);
     sync(player);
-    return { hits: hitsOut, attacked, dodged };
+    return { hits: hitsOut, attacked, dashStruck, dodged, swingActive: false, swingX: player.x, swingZ: player.z };
   }
 
   player.age += dt;
   player.iframes = Math.max(0, player.iframes - dt);
-  player.flash = Math.max(0, player.flash - dt * 3.2);
+  player.flash = Math.max(0, player.flash - dt * 3.4);
   player.dodgeCd = Math.max(0, player.dodgeCd - dt);
+  player.dashStrikeTimer = Math.max(0, player.dashStrikeTimer - dt);
+  player.parryTimer = Math.max(0, player.parryTimer - dt);
+  player.parryGlow = Math.max(0, player.parryGlow - dt * 3.2);
+  player.swingPulse = Math.max(0, player.swingPulse - dt * 4.5);
   player.flashU.value = player.flash;
+
+  if (input.blockEdge && player.state === 'free') {
+    player.parryTimer = TUNE.parryWindow * mods.parryWindowMul;
+  }
+  if (!input.block) {
+    player.parryTimer = Math.min(player.parryTimer, 0.05);
+  }
 
   const aimLen = Math.hypot(input.aimX, input.aimZ);
   if (player.state !== 'dodge' && player.state !== 'attack' && aimLen > 0.2) {
     player.yaw = Math.atan2(input.aimX, input.aimZ);
   }
 
+  const prevX = player.x;
+  const prevZ = player.z;
+  const baseSpeed = TUNE.playerSpeed * mods.speedMul;
+
   if (player.state === 'dodge') {
     player.stateT += dt;
-    const moved = slide(player.x, player.z, TUNE.playerRadius, player.dodgeX * TUNE.rollSpeed * dt, player.dodgeZ * TUNE.rollSpeed * dt, walls, blocks);
+    const moved = slide(
+      player.x,
+      player.z,
+      TUNE.playerRadius,
+      player.dodgeX * TUNE.rollSpeed * mods.speedMul * dt,
+      player.dodgeZ * TUNE.rollSpeed * mods.speedMul * dt,
+      walls,
+      blocks,
+    );
     player.x = moved.x;
     player.z = moved.z;
-    if (player.stateT >= TUNE.rollTime) player.state = 'free';
+    if (player.stateT >= TUNE.rollTime) {
+      player.state = 'free';
+      player.dashStrikeTimer = TUNE.dashStrikeWindow;
+    }
   } else if (player.state === 'attack') {
-    const spec = TUNE.attacks[player.combo];
+    const isDash = player.isDashStrike;
+    const spec = isDash ? TUNE.dashStrike : TUNE.attacks[player.combo];
     player.stateT += dt;
     const u = player.stateT / spec.time;
-    drift(player, input.moveX, input.moveZ, TUNE.playerSpeed * TUNE.attackMove * dt, walls, blocks);
-    if (u >= spec.active[0] && u <= spec.active[1]) {
-      collectHits(player, targets, spec.range, spec.arc, spec.damage, walls, blocks, hitsOut);
+
+    if (isDash && u < 0.55) {
+      const moved = slide(
+        player.x,
+        player.z,
+        TUNE.playerRadius,
+        Math.sin(player.attackYaw) * TUNE.dashStrike.lungeSpeed * dt,
+        Math.cos(player.attackYaw) * TUNE.dashStrike.lungeSpeed * dt,
+        walls,
+        blocks,
+      );
+      player.x = moved.x;
+      player.z = moved.z;
+    } else {
+      drift(player, input.moveX, input.moveZ, baseSpeed * TUNE.attackMove * dt, walls, blocks);
     }
-    if ((input.attack || input.attackHeld) && u >= TUNE.comboQueueStart) player.comboQueue = true;
+
+    if (u >= spec.active[0] && u <= spec.active[1]) {
+      swingActive = true;
+      player.swingPulse = 1;
+      const cyclone = isDash && build.hasSynergy('blossom_cyclone');
+      const range = spec.range * mods.rangeMul * (cyclone ? 1.55 : 1);
+      const arc = cyclone ? Math.PI * 2 : spec.arc * (build.has('gale') ? 1.18 : 1);
+      const dmg =
+        spec.damage +
+        (isDash ? (build.has('whirlwind') ? 1 : 0) + mods.finisherBonus : player.combo === 2 ? mods.finisherBonus : 0);
+      collectHits(player, targets, range, arc, dmg, player.combo, isDash, walls, blocks, hitsOut);
+    }
+
+    if ((input.attack || input.attackHeld) && u >= TUNE.comboQueueStart && !isDash) {
+      player.comboQueue = true;
+    }
     if (input.dodge && u >= TUNE.dodgeCancel && player.dodgeCd <= 0) {
-      beginDodge(player, input);
+      beginDodge(player, input, mods);
       dodged = true;
     } else if (player.stateT >= spec.time) {
-      if (player.comboQueue) {
+      if (player.comboQueue && !isDash) {
         player.combo = (player.combo + 1) % TUNE.attacks.length;
-        beginAttack(player);
+        beginAttack(player, false);
         attacked = true;
       } else {
         player.combo = 0;
         player.comboQueue = false;
+        player.isDashStrike = false;
         player.state = 'free';
         player.stateT = 0;
       }
     }
   } else {
     if (input.dodge && player.dodgeCd <= 0) {
-      beginDodge(player, input);
+      beginDodge(player, input, mods);
       dodged = true;
     } else if (input.attack || input.attackHeld) {
-      beginAttack(player);
+      const doDashStrike = player.dashStrikeTimer > 0;
+      beginAttack(player, doDashStrike);
       attacked = true;
-    }
-    else {
-      const speed = input.block ? TUNE.playerSpeed * TUNE.blockMove : TUNE.playerSpeed;
+      dashStruck = doDashStrike;
+    } else {
+      const speed = input.block ? baseSpeed * TUNE.blockMove : baseSpeed;
       drift(player, input.moveX, input.moveZ, speed * dt, walls, blocks);
     }
   }
 
   knock(player, dt, walls, blocks);
-  pose(player, input.block && player.state === 'free');
+  player.moveSpeed = Math.hypot(player.x - prevX, player.z - prevZ) / Math.max(0.001, dt);
+  pose(player, dt, input.block && player.state === 'free', build);
   sync(player);
-  return { hits: hitsOut, attacked, dodged };
+
+  return {
+    hits: hitsOut,
+    attacked,
+    dashStruck,
+    dodged,
+    swingActive,
+    swingX: player.x + Math.sin(player.attackYaw) * 1.1,
+    swingZ: player.z + Math.cos(player.attackYaw) * 1.1,
+  };
 }
 
-export function hurtPlayer(player: Player, damage: number, dirX: number, dirZ: number, blocked: boolean): boolean {
+export function hurtPlayer(player: Player, damage: number, dirX: number, dirZ: number, blocked: boolean, iFrameMul = 1): boolean {
   if (player.state === 'dead' || player.iframes > 0) return false;
   if (blocked) return false;
   player.hp -= damage;
-  player.iframes = TUNE.hurtIFrames;
+  player.iframes = TUNE.hurtIFrames * iFrameMul;
   player.flash = 1;
-  player.vx = dirX * 7;
-  player.vz = dirZ * 7;
+  player.vx = dirX * 7.2;
+  player.vz = dirZ * 7.2;
   if (player.state === 'attack') {
     player.state = 'free';
     player.combo = 0;
     player.comboQueue = false;
+    player.isDashStrike = false;
   }
   if (player.hp <= 0) {
     player.hp = 0;
@@ -298,25 +585,38 @@ export function hurtPlayer(player: Player, damage: number, dirX: number, dirZ: n
   return true;
 }
 
-export function isBlocking(player: Player, fromX: number, fromZ: number, blocking: boolean): boolean {
-  if (!blocking || player.state !== 'free') return false;
+export function checkBlock(
+  player: Player,
+  fromX: number,
+  fromZ: number,
+  blocking: boolean,
+): 'none' | 'block' | 'parry' {
+  if (!blocking || player.state !== 'free') return 'none';
   const fx = Math.sin(player.yaw);
   const fz = Math.cos(player.yaw);
   const dx = fromX - player.x;
   const dz = fromZ - player.z;
   const len = Math.hypot(dx, dz) || 1;
-  return fx * (dx / len) + fz * (dz / len) > 0.25;
+  const dotVal = fx * (dx / len) + fz * (dz / len);
+  if (player.parryTimer > 0 && dotVal > -0.15) {
+    player.parryGlow = 1;
+    player.parryTimer = 0;
+    return 'parry';
+  }
+  return dotVal > 0.22 ? 'block' : 'none';
 }
 
-function beginAttack(player: Player): void {
+function beginAttack(player: Player, dashStrike: boolean): void {
   player.state = 'attack';
   player.stateT = 0;
+  player.isDashStrike = dashStrike;
+  player.dashStrikeTimer = 0;
   player.comboQueue = false;
   player.attackYaw = player.yaw;
   player.hitIds.clear();
 }
 
-function beginDodge(player: Player, input: PlayerInput): void {
+function beginDodge(player: Player, input: PlayerInput, mods: PlayerModifiers): void {
   const len = Math.hypot(input.moveX, input.moveZ);
   if (len > 0.1) {
     player.dodgeX = input.moveX / len;
@@ -328,10 +628,11 @@ function beginDodge(player: Player, input: PlayerInput): void {
   player.yaw = Math.atan2(player.dodgeX, player.dodgeZ);
   player.state = 'dodge';
   player.stateT = 0;
-  player.dodgeCd = TUNE.rollCooldown;
-  player.iframes = Math.max(player.iframes, TUNE.rollIFrames);
+  player.dodgeCd = TUNE.rollCooldown / Math.max(0.8, mods.speedMul);
+  player.iframes = Math.max(player.iframes, TUNE.rollIFrames * mods.iFrameMul);
   player.combo = 0;
   player.comboQueue = false;
+  player.isDashStrike = false;
   player.vx = 0;
   player.vz = 0;
 }
@@ -364,6 +665,8 @@ function collectHits(
   range: number,
   arc: number,
   damage: number,
+  comboIndex: number,
+  isDashStrike: boolean,
   walls: readonly AABB[],
   blocks: readonly Circle[],
   out: SwingHit[],
@@ -377,8 +680,10 @@ function collectHits(
     const dist = Math.hypot(dx, dz);
     if (dist > range + target.r) continue;
     if (lineBlocked(player.x, player.z, target.x, target.z, walls, blocks)) continue;
-    const ang = Math.atan2(dx, dz);
-    if (Math.abs(wrapAngle(ang - player.attackYaw)) > arc * 0.5) continue;
+    if (arc < Math.PI * 1.99) {
+      const ang = Math.atan2(dx, dz);
+      if (Math.abs(wrapAngle(ang - player.attackYaw)) > arc * 0.5) continue;
+    }
     player.hitIds.add(target.id);
     const len = dist || 1;
     out.push({
@@ -386,35 +691,112 @@ function collectHits(
       damage,
       dirX: dist === 0 ? fx : dx / len,
       dirZ: dist === 0 ? fz : dz / len,
+      comboIndex,
+      isDashStrike,
     });
   }
 }
 
-function pose(player: Player, blocking: boolean): void {
-  const spec = TUNE.attacks[player.combo] ?? TUNE.attacks[0];
+function pose(player: Player, dt: number, blocking: boolean, build: BuildState): void {
+  const runRatio = Math.min(1, player.moveSpeed / TUNE.playerSpeed);
+  player.walkCycle += dt * (2.6 + runRatio * 12.5);
+
+  // Expressive eye blink
+  player.blinkTimer -= dt;
+  if (player.blinkTimer <= -0.11) player.blinkTimer = 2.6 + Math.random() * 2.8;
+  const eyeScaleY = player.blinkTimer < 0 ? 0.16 : 1;
+  player.eyeL.scale.y = eyeScaleY;
+  player.eyeR.scale.y = eyeScaleY;
+
+  // Ear perk & gentle twitch
+  const earTwitch = Math.sin(player.age * 3.1) * 0.05;
+  player.earL.rotation.x = -runRatio * 0.25 + earTwitch;
+  player.earR.rotation.x = -runRatio * 0.25 - earTwitch * 0.6;
+
+  // 4-leg articulated trot/gallop cycle
+  const stride = Math.sin(player.walkCycle) * 0.62 * runRatio;
+  const opp = Math.sin(player.walkCycle + Math.PI) * 0.62 * runRatio;
+  player.legFL.rotation.x = stride;
+  player.legBR.rotation.x = stride;
+  player.legFR.rotation.x = opp;
+  player.legBL.rotation.x = opp;
+
+  // Tail wag & counter-balance
+  const wagFreq = 4.2 + runRatio * 6.0;
+  player.tailBase.rotation.y = Math.sin(player.age * wagFreq) * (0.24 + runRatio * 0.18);
+  player.tailBase.rotation.x = 0.22 - runRatio * 0.16;
+  player.tailMid.rotation.y = Math.sin(player.age * wagFreq - 0.9) * 0.3;
+
+  // Billowing scarf trails with speed
+  player.scarf.rotation.x = 0.15 + runRatio * 0.55 + Math.sin(player.age * 7.5) * 0.1;
+  player.scarf.rotation.y = Math.cos(player.age * 5.2) * (0.12 + runRatio * 0.18);
+
+  // Breathing & stride bounce
+  const breath = Math.sin(player.age * 3.2) * 0.03;
+  player.torso.scale.set(1 - breath * 0.5, 1 + breath, 1);
+
   if (player.state === 'attack') {
+    const spec = player.isDashStrike ? TUNE.dashStrike : TUNE.attacks[player.combo] ?? TUNE.attacks[0];
     const u = Math.min(1, player.stateT / spec.time);
-    const swing = u < 0.5 ? u * 2 : 1 - (u - 0.5) * 2;
+    const swingEase = 1 - Math.pow(1 - Math.min(1, u * 1.45), 3);
     const side = player.combo % 2 === 0 ? 1 : -1;
-    const spin = player.combo === 2 ? u * Math.PI * 2 : side * (-0.9 + 1.8 * swing);
-    player.sword.rotation.y = spin;
+
+    if (player.isDashStrike) {
+      player.torso.rotation.x = 0.28;
+      player.torso.rotation.y = 0;
+      player.swordArm.rotation.set(0, 0, 0);
+      player.swordArm.position.set(0.18, 0.26, 0.26 + Math.sin(u * Math.PI) * 0.32);
+      const cyclone = build.hasSynergy('blossom_cyclone');
+      player.swipe.scale.setScalar(cyclone ? 1.55 : 1.05);
+      player.swipe.rotation.y = cyclone ? u * Math.PI * 2 : 0;
+    } else if (player.combo === 2) {
+      // 3rd hit spinning cleave
+      const spin = u * Math.PI * 2;
+      player.torso.rotation.y = spin;
+      player.torso.rotation.x = 0.14;
+      player.swordArm.rotation.y = 0.35;
+      player.swordArm.position.set(0.28, 0.26, 0.16);
+      player.swipe.scale.setScalar(build.has('gale') ? 1.35 : 1.16);
+      player.swipe.rotation.y = spin;
+    } else {
+      const ang = side * (-1.35 + 2.75 * swingEase);
+      player.torso.rotation.y = ang * 0.42;
+      player.torso.rotation.x = 0.12;
+      player.swordArm.rotation.y = ang;
+      player.swordArm.position.set(0.24, 0.26, 0.16);
+      player.swipe.scale.setScalar(build.has('gale') ? 1.2 : 1.0);
+      player.swipe.rotation.y = ang * 0.4;
+    }
     player.swipe.visible = u >= spec.active[0] && u <= spec.active[1];
-    player.swipe.rotation.z = spin;
   } else {
-    player.sword.rotation.y = 0.15;
+    player.torso.rotation.y = THREE.MathUtils.damp(player.torso.rotation.y, 0, 12, dt);
+    player.torso.rotation.x = THREE.MathUtils.damp(player.torso.rotation.x, runRatio * 0.16, 10, dt);
+    player.swordArm.position.set(0.26, 0.26 + Math.sin(player.age * 3.2) * 0.015, 0.12);
+    player.swordArm.rotation.set(0, 0.2 + Math.sin(player.walkCycle) * 0.12 * runRatio, 0);
     player.swipe.visible = false;
   }
-  player.shield.visible = blocking;
-  const mat = player.shield.material as THREE.MeshBasicNodeMaterial;
-  mat.opacity = blocking ? 0.45 : 0;
+
+  // Shield & parry stance
+  const shieldRaise = blocking ? 1 : 0;
+  player.shieldArm.position.x = THREE.MathUtils.lerp(-0.26, -0.06, shieldRaise);
+  player.shieldArm.position.z = THREE.MathUtils.lerp(0.16, 0.34, shieldRaise);
+  player.shieldArm.rotation.y = THREE.MathUtils.lerp(-0.35, 0.05, shieldRaise);
+
+  const showAura = blocking || player.parryGlow > 0.05;
+  player.shieldAura.visible = showAura;
+  const auraMat = player.shieldAura.material as THREE.MeshStandardNodeMaterial;
+  auraMat.opacity = player.parryGlow > 0.05 ? 0.8 : blocking ? (player.parryTimer > 0 ? 0.58 : 0.36) : 0;
+  player.shieldAura.scale.setScalar(1 + player.parryGlow * 0.45);
+
+  // Dodge tuck & somersault
   if (player.state === 'dodge') {
     const u = player.stateT / TUNE.rollTime;
-    player.yawPivot.rotation.x = Math.sin(u * Math.PI) * 0.9;
-    player.yawPivot.position.y = Math.sin(u * Math.PI) * 0.12;
+    player.hips.rotation.x = u * Math.PI * 2;
+    player.hips.position.y = 0.28 + Math.sin(u * Math.PI) * 0.24;
   } else {
-    player.yawPivot.rotation.x = 0;
-    const bob = player.state === 'free' ? Math.sin(player.age * 9) * 0.04 : 0;
-    player.yawPivot.position.y = bob;
+    player.hips.rotation.x = 0;
+    const strideBob = Math.abs(Math.sin(player.walkCycle)) * 0.08 * runRatio;
+    player.hips.position.y = 0.26 + strideBob;
   }
 }
 

@@ -1,14 +1,19 @@
 import * as THREE from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import type { UniformNode } from 'three/webgpu';
+import { uniform, vec3 } from 'three/tsl';
 import { hits, lineBlocked, slide, type AABB, type Circle } from './collision';
 import { TUNE } from './tune';
-import { ringMaterial, shade, toonMaterial, windMaterial } from '../render/materials';
+import { emissiveCrystalMaterial, ringMaterial, shade, toonMaterial, windMaterial } from '../render/materials';
+import type { AtmosphereUniforms } from '../render/moods';
+import type { BuildState } from './charms';
 import type { Player, SwingHit } from './player';
-import { hurtPlayer, isBlocking } from './player';
+import { checkBlock, hurtPlayer } from './player';
+
+export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss';
 
 export interface Actor {
   id: number;
-  kind: 'slime' | 'boss';
+  kind: EnemyKind;
   gen: number;
   x: number;
   z: number;
@@ -17,9 +22,9 @@ export interface Actor {
   hp: number;
   maxHp: number;
   yaw: number;
-  state: 'idle' | 'chase' | 'telegraph' | 'attack' | 'recover';
+  state: 'idle' | 'chase' | 'telegraph' | 'attack' | 'recover' | 'stunned';
   stateT: number;
-  pattern: 'slam' | 'charge';
+  pattern: 'slam' | 'charge' | 'volley';
   flash: number;
   grace: number;
   alive: boolean;
@@ -28,22 +33,48 @@ export interface Actor {
   phase2: boolean;
   summoned: boolean;
   struck: boolean;
+  // Status effects from Charms
+  burnTimer: number;
+  burnTick: number;
+  chillTimer: number;
   root: THREE.Group;
-  body: THREE.Mesh;
+  body: THREE.Group;
   ring: THREE.Mesh;
-  ringFill: { value: number };
+  ringFill: UniformNode<'float', number>;
   lane: THREE.Mesh;
-  flashU: { value: number };
+  flashU: UniformNode<'float', number>;
+  statusTintU: UniformNode<'color', THREE.Color>;
+  statusMixU: UniformNode<'float', number>;
   age: number;
+}
+
+export interface Projectile {
+  id: number;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  r: number;
+  friendly: boolean;
+  damage: number;
+  life: number;
+  mesh: THREE.Mesh;
+  colorHex: string;
 }
 
 export interface EnemyHooks {
   onSplit: (x: number, z: number) => void;
   onDie: (actor: Actor) => void;
   onBossHit: (ratio: number) => void;
-  onRoar: () => void;
-  sparks: (x: number, y: number, z: number, n?: number) => void;
+  onRoar: (x: number, z: number) => void;
   onBlock: () => void;
+  onParry: (x: number, z: number, attacker?: Actor) => void;
+  onDeflect: (x: number, z: number) => void;
+  onSteamBurst: (x: number, z: number) => void;
+  onLightning: (fromX: number, fromZ: number, toX: number, toZ: number) => void;
+  onStun: (actor: Actor) => void;
+  sparks: (x: number, y: number, z: number, n?: number, hex?: string) => void;
+  ring: (x: number, z: number, r: number, hex?: string, dur?: number) => void;
 }
 
 let nextId = 1;
@@ -52,30 +83,84 @@ export function living(actors: readonly Actor[]): Actor[] {
   return actors.filter((a) => a.alive);
 }
 
-export function spawnSlime(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number, gen: number): Actor {
+export function spawnProjectile(
+  scene: THREE.Scene,
+  list: Projectile[],
+  opts: {
+    x: number;
+    z: number;
+    vx: number;
+    vz: number;
+    r?: number;
+    friendly: boolean;
+    damage: number;
+    life?: number;
+    colorHex: string;
+  },
+): Projectile {
+  const r = opts.r ?? TUNE.sprite.orbRadius;
+  const mat = emissiveCrystalMaterial(opts.colorHex, opts.colorHex, 5.0);
+  const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(r, 1), mat);
+  mesh.position.set(opts.x, 0.56, opts.z);
+  scene.add(mesh);
+  const proj: Projectile = {
+    id: nextId++,
+    x: opts.x,
+    z: opts.z,
+    vx: opts.vx,
+    vz: opts.vz,
+    r,
+    friendly: opts.friendly,
+    damage: opts.damage,
+    life: opts.life ?? 2.6,
+    mesh,
+    colorHex: opts.colorHex,
+  };
+  list.push(proj);
+  return proj;
+}
+
+export function clearProjectiles(scene: THREE.Scene, list: Projectile[]): void {
+  for (const p of list) scene.remove(p.mesh);
+  list.length = 0;
+}
+
+export function spawnSlime(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  gen: number,
+  atmo: AtmosphereUniforms,
+): Actor {
   const g = Math.min(2, Math.max(0, gen));
   const radius = TUNE.slime.radius[g];
   const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
   const fill = uniform(0);
-  const colors = ['#6fcead', '#8ee0b8', '#d5f6e6'];
-  const mat = toonMaterial(colors[g], flashU);
+
+  const colors = ['#66cfa8', '#88e0b6', '#cbf5e0'];
+  const mat = toonMaterial(colors[g], { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.42, atmo });
   const root = new THREE.Group();
-  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), mat));
-  body.scale.setScalar(radius);
-  body.position.y = radius;
+  const body = new THREE.Group();
+  const dome = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), mat));
+  body.add(dome);
   const eyeGeo = new THREE.SphereGeometry(0.16, 8, 6);
-  const ink = toonMaterial('#243028');
+  const ink = toonMaterial('#243028', { atmo });
   const eyeL = shade(new THREE.Mesh(eyeGeo, ink));
   const eyeR = shade(new THREE.Mesh(eyeGeo, ink));
   eyeL.position.set(-0.32, 0.28, 0.78);
   eyeR.position.set(0.32, 0.28, 0.78);
   body.add(eyeL, eyeR);
+  body.scale.setScalar(radius);
+  body.position.y = radius;
   root.add(body);
   root.position.set(x, 0, z);
   scene.add(root);
   selected.push(root);
 
-  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial('#ff8b6a', fill));
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial('#ff8866', fill, atmo));
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.06;
   ring.visible = false;
@@ -101,75 +186,284 @@ export function spawnSlime(scene: THREE.Scene, selected: THREE.Object3D[], x: nu
     stateT: 0,
     pattern: 'slam',
     flash: 0,
-    grace: 0.35,
+    grace: 0.32,
     alive: true,
     r: radius,
     aggro: false,
     phase2: false,
     summoned: false,
     struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
     root,
     body,
     ring,
     ringFill: fill,
     lane,
     flashU,
+    statusTintU,
+    statusMixU,
     age: Math.random() * 4,
   };
 }
 
-export function spawnBoss(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number): Actor {
+/** Armored forest beetle: telegraphs a bright lane charge; flips stunned on wall-slam or Parry! */
+export function spawnBeetle(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  atmo: AtmosphereUniforms,
+): Actor {
   const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
   const fill = uniform(0);
-  const mat = toonMaterial('#c9a0d8', flashU);
+
+  const shellMat = toonMaterial('#5876b8', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.5, atmo });
+  const hornMat = toonMaterial('#f2c46d', { flash: flashU, rim: 0.4, atmo });
+  const bellyMat = toonMaterial('#353954', { flash: flashU, atmo });
+
   const root = new THREE.Group();
-  const body = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), mat));
-  body.scale.set(1.15, 0.95, 1.15);
-  body.scale.multiplyScalar(TUNE.boss.radius);
-  body.position.y = TUNE.boss.radius * 0.95;
-  const belly = shade(new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), toonMaterial('#f0d4f6', flashU)));
-  belly.position.set(0, -0.05, 0.55);
-  body.add(belly);
-  const eyeGeo = new THREE.SphereGeometry(0.12, 8, 6);
-  const ink = toonMaterial('#2a2230');
-  const eyeL = shade(new THREE.Mesh(eyeGeo, ink));
-  const eyeR = shade(new THREE.Mesh(eyeGeo, ink));
-  eyeL.position.set(-0.28, 0.22, 0.82);
-  eyeR.position.set(0.28, 0.22, 0.82);
-  body.add(eyeL, eyeR);
-  const crown = new THREE.Group();
-  const petalGeo = new THREE.ConeGeometry(0.14, 0.36, 5);
-  petalGeo.translate(0, 0.18, 0);
-  const petalMat = windMaterial('#f4b6c8', 0.55, uniform(0));
-  for (let i = 0; i < 5; i++) {
-    const petal = shade(new THREE.Mesh(petalGeo, petalMat));
-    const a = (i / 5) * Math.PI * 2;
-    petal.position.set(Math.cos(a) * 0.34, 0.82, Math.sin(a) * 0.34);
-    petal.rotation.z = Math.cos(a) * 0.35;
-    crown.add(petal);
-  }
-  body.add(crown);
+  const body = new THREE.Group();
+
+  const shell = shade(new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 12), shellMat));
+  shell.scale.set(1.0, 0.72, 1.28);
+  shell.position.y = 0.42;
+  const seam = shade(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 1.15), bellyMat));
+  seam.position.set(0, 0.5, -0.05);
+  const head = shade(new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), bellyMat));
+  head.position.set(0, 0.32, 0.58);
+  const horn = shade(new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.45, 6), hornMat));
+  horn.rotation.x = Math.PI * 0.35;
+  horn.position.set(0, 0.44, 0.88);
+  const eyeGeo = new THREE.SphereGeometry(0.065, 6, 5);
+  const eyeMat = emissiveCrystalMaterial('#ffdd66', '#ffaa22', 3.0);
+  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+  eyeL.position.set(-0.18, 0.38, 0.74);
+  eyeR.position.set(0.18, 0.38, 0.74);
+  body.add(shell, seam, head, horn, eyeL, eyeR);
   root.add(body);
   root.position.set(x, 0, z);
   scene.add(root);
   selected.push(root);
 
-  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 36), ringMaterial('#e85d4c', fill));
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 24), ringMaterial('#ff964f', fill, atmo));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.visible = false;
+  scene.add(ring);
+
+  const laneMat = new THREE.MeshStandardNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    roughness: 1,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  laneMat.colorNode = vec3(0, 0, 0);
+  laneMat.emissiveNode = uniform(new THREE.Color('#ff7a3b')).mul(1.1);
+  laneMat.opacity = 0.45;
+  const laneGeo = new THREE.PlaneGeometry(1.05, 4.6);
+  laneGeo.rotateX(-Math.PI / 2);
+  laneGeo.translate(0, 0.06, 2.3);
+  const lane = new THREE.Mesh(laneGeo, laneMat);
+  lane.visible = false;
+  lane.renderOrder = 2;
+  scene.add(lane);
+
+  return {
+    id: nextId++,
+    kind: 'beetle',
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp: TUNE.beetle.hp,
+    maxHp: TUNE.beetle.hp,
+    yaw: 0,
+    state: 'idle',
+    stateT: 0,
+    pattern: 'charge',
+    flash: 0,
+    grace: 0.35,
+    alive: true,
+    r: TUNE.beetle.radius,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
+    root,
+    body,
+    ring,
+    ringFill: fill,
+    lane,
+    flashU,
+    statusTintU,
+    statusMixU,
+    age: Math.random() * 4,
+  };
+}
+
+/** Ranged hovering mushroom spirit firing glowing, sword-deflectable spore orbs. */
+export function spawnSprite(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  atmo: AtmosphereUniforms,
+): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+
+  const capMat = toonMaterial('#e8789a', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.48, atmo });
+  const stemMat = toonMaterial('#fff0dc', { flash: flashU, rim: 0.25, atmo });
+  const spotMat = emissiveCrystalMaterial('#ffe8a6', '#ffd25c', 2.8);
+
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const stem = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.44, 10), stemMat));
+  stem.position.y = 0.56;
+  const cap = shade(new THREE.Mesh(new THREE.ConeGeometry(0.48, 0.38, 12), capMat));
+  cap.position.y = 0.9;
+  const glowOrb = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), spotMat);
+  glowOrb.position.set(0, 0.65, 0.22);
+  body.add(stem, cap, glowOrb);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial('#ff72c4', fill, atmo));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.visible = false;
+  ring.renderOrder = 2;
+  scene.add(ring);
+
+  const lane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ring.material);
+  lane.visible = false;
+  scene.add(lane);
+
+  return {
+    id: nextId++,
+    kind: 'sprite',
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp: TUNE.sprite.hp,
+    maxHp: TUNE.sprite.hp,
+    yaw: 0,
+    state: 'idle',
+    stateT: 0,
+    pattern: 'volley',
+    flash: 0,
+    grace: 0.35,
+    alive: true,
+    r: TUNE.sprite.radius,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
+    root,
+    body,
+    ring,
+    ringFill: fill,
+    lane,
+    flashU,
+    statusTintU,
+    statusMixU,
+    age: Math.random() * 4,
+  };
+}
+
+/** The Moss Warden mini-boss with swaying blossom crown & 3 readable attack patterns. */
+export function spawnBoss(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  x: number,
+  z: number,
+  atmo: AtmosphereUniforms,
+): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+
+  const mat = toonMaterial('#c298d6', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.45, atmo });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const dome = shade(new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), mat));
+  body.add(dome);
+
+  const belly = shade(new THREE.Mesh(new THREE.SphereGeometry(0.56, 12, 10), toonMaterial('#f2d8f8', { flash: flashU, atmo })));
+  belly.position.set(0, -0.05, 0.56);
+  body.add(belly);
+
+  const eyeGeo = new THREE.SphereGeometry(0.13, 8, 6);
+  const eyeMat = emissiveCrystalMaterial('#ffe27a', '#ffbb33', 2.4);
+  const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+  const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+  eyeL.position.set(-0.28, 0.22, 0.84);
+  eyeR.position.set(0.28, 0.22, 0.84);
+  body.add(eyeL, eyeR);
+
+  const crown = new THREE.Group();
+  const petalGeo = new THREE.ConeGeometry(0.16, 0.4, 5);
+  petalGeo.translate(0, 0.2, 0);
+  const petalMat = windMaterial('#f8b2ca', 0.52, uniform(0), atmo);
+  for (let i = 0; i < 6; i++) {
+    const petal = shade(new THREE.Mesh(petalGeo, petalMat));
+    const a = (i / 6) * Math.PI * 2;
+    petal.position.set(Math.cos(a) * 0.36, 0.82, Math.sin(a) * 0.36);
+    petal.rotation.z = Math.cos(a) * 0.36;
+    crown.add(petal);
+  }
+  const coreGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), emissiveCrystalMaterial('#9effd0', '#58f0b0', 3.0));
+  coreGem.position.y = 0.96;
+  crown.add(coreGem);
+  body.add(crown);
+
+  body.scale.set(TUNE.boss.radius * 1.15, TUNE.boss.radius * 0.95, TUNE.boss.radius * 1.15);
+  body.position.y = TUNE.boss.radius * 0.95;
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 36), ringMaterial('#ee5e50', fill, atmo));
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.05;
   ring.visible = false;
   ring.renderOrder = 2;
   scene.add(ring);
 
-  const laneMat = new THREE.MeshBasicNodeMaterial();
-  laneMat.transparent = true;
-  laneMat.depthWrite = false;
-  laneMat.opacity = 0.35;
-  laneMat.color = new THREE.Color('#e85d4c');
-  laneMat.side = THREE.DoubleSide;
-  const laneGeo = new THREE.PlaneGeometry(1.15, 4.2);
+  const laneMat = new THREE.MeshStandardNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    roughness: 1,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  laneMat.colorNode = vec3(0, 0, 0);
+  laneMat.emissiveNode = uniform(new THREE.Color('#ff5e4d')).mul(1.1);
+  laneMat.opacity = 0.42;
+  const laneGeo = new THREE.PlaneGeometry(1.25, 4.6);
   laneGeo.rotateX(-Math.PI / 2);
-  laneGeo.translate(0, 0.06, 2.1);
+  laneGeo.translate(0, 0.06, 2.3);
   const lane = new THREE.Mesh(laneGeo, laneMat);
   lane.visible = false;
   lane.renderOrder = 2;
@@ -197,12 +491,17 @@ export function spawnBoss(scene: THREE.Scene, selected: THREE.Object3D[], x: num
     phase2: false,
     summoned: false,
     struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
     root,
     body,
     ring,
     ringFill: fill,
     lane,
     flashU,
+    statusTintU,
+    statusMixU,
     age: 0,
   };
 }
@@ -216,8 +515,46 @@ export function removeActor(actor: Actor, scene: THREE.Scene, selected: THREE.Ob
   if (i >= 0) selected.splice(i, 1);
 }
 
+export function applyDamageToActor(
+  actor: Actor,
+  damage: number,
+  dirX: number,
+  dirZ: number,
+  actors: Actor[],
+  spawned: Actor[],
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  hooks: EnemyHooks,
+  atmo: AtmosphereUniforms,
+  sparkHex = '#fff3cf',
+): { killed: boolean; bossDead: boolean } {
+  if (!actor.alive) return { killed: false, bossDead: false };
+  const stunBonus = actor.state === 'stunned' ? 2 : 1;
+  actor.flash = 1;
+  actor.hp -= damage * stunBonus;
+  const knock = actor.kind === 'boss' ? TUNE.bossKnock : TUNE.knockback;
+  actor.vx += dirX * knock;
+  actor.vz += dirZ * knock;
+  hooks.sparks(actor.x, actor.r, actor.z, actor.kind === 'boss' ? 9 : 6, sparkHex);
+  if (actor.kind === 'boss') hooks.onBossHit(Math.max(0, actor.hp / actor.maxHp));
+
+  if (actor.hp <= 0) {
+    if (actor.kind === 'slime' && actor.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
+      split(actor, scene, selected, spawned, hooks, atmo);
+      return { killed: true, bossDead: false };
+    }
+    const bossDead = actor.kind === 'boss';
+    hooks.onDie(actor);
+    hooks.sparks(actor.x, actor.r, actor.z, bossDead ? 20 : 12, sparkHex);
+    removeActor(actor, scene, selected);
+    return { killed: true, bossDead };
+  }
+  return { killed: false, bossDead: false };
+}
+
 export function updateEnemies(
   actors: Actor[],
+  projectiles: Projectile[],
   player: Player,
   walls: readonly AABB[],
   blocks: readonly Circle[],
@@ -226,41 +563,183 @@ export function updateEnemies(
   scene: THREE.Scene,
   selected: THREE.Object3D[],
   hooks: EnemyHooks,
-  hits: readonly SwingHit[],
-): { playerHit: boolean; bossDead: boolean; spawned: Actor[] } {
+  hitsIn: readonly SwingHit[],
+  build: BuildState,
+  atmo: AtmosphereUniforms,
+  iFrameMul: number,
+  swingActive: boolean,
+): { playerHit: boolean; bossDead: boolean; spawned: Actor[]; kills: number } {
   const spawned: Actor[] = [];
   let playerHit = false;
   let bossDead = false;
+  let kills = 0;
   const byId = new Map(actors.map((a) => [a.id, a]));
 
-  for (const hit of hits) {
+  // Apply melee hits + Charm status & synergy procs
+  for (const hit of hitsIn) {
     const actor = byId.get(hit.id);
     if (!actor || !actor.alive) continue;
-    actor.flash = 1;
-    actor.hp -= hit.damage;
-    const knock = actor.kind === 'boss' ? TUNE.bossKnock : TUNE.knockback;
-    actor.vx += hit.dirX * knock;
-    actor.vz += hit.dirZ * knock;
-    hooks.sparks(actor.x, actor.r, actor.z, actor.kind === 'boss' ? 8 : 5);
-    if (actor.kind === 'boss') hooks.onBossHit(actor.hp / actor.maxHp);
-    if (actor.hp <= 0) {
-      if (actor.kind === 'slime' && actor.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
-        split(actor, scene, selected, spawned, hooks);
+
+    // Sunfire Edge ignite + Steam Burst duo synergy
+    if (build.has('sunfire')) {
+      if (build.hasSynergy('steam_burst') && actor.chillTimer > 0) {
+        actor.chillTimer = 0;
+        hooks.onSteamBurst(actor.x, actor.z);
+        hooks.ring(actor.x, actor.z, 2.8, '#ffb4dc', 0.36);
+        hooks.sparks(actor.x, 0.7, actor.z, 14, '#ffb4dc');
+        const res = applyDamageToActor(actor, 3, hit.dirX, hit.dirZ, actors, spawned, scene, selected, hooks, atmo, '#ffb4dc');
+        if (res.killed) kills++;
+        if (res.bossDead) bossDead = true;
       } else {
-        if (actor.kind === 'boss') bossDead = true;
-        hooks.onDie(actor);
-        hooks.sparks(actor.x, actor.r, actor.z, 12);
-        removeActor(actor, scene, selected);
+        actor.burnTimer = 3.2;
       }
+    }
+
+    const res = applyDamageToActor(
+      actor,
+      hit.damage,
+      hit.dirX,
+      hit.dirZ,
+      actors,
+      spawned,
+      scene,
+      selected,
+      hooks,
+      atmo,
+      build.bladeColor(),
+    );
+    if (res.killed) kills++;
+    if (res.bossDead) bossDead = true;
+
+    // Storm Crest chain lightning on 3rd combo finisher
+    if (build.has('storm') && hit.comboIndex === 2 && !hit.isDashStrike) {
+      const chainRes = triggerChainLightning(actor.x, actor.z, actor.id, actors, spawned, scene, selected, hooks, atmo, 3);
+      kills += chainRes.kills;
+      if (chainRes.bossDead) bossDead = true;
     }
   }
 
+  // Update projectiles (enemy spore orbs + friendly deflected/whirlwind waves)
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.z += p.vz * dt;
+    p.mesh.position.set(p.x, 0.56, p.z);
+    p.mesh.rotation.y += dt * 7;
+    p.mesh.rotation.x += dt * 4;
+
+    let remove = p.life <= 0 || hits(p.x, p.z, p.r * 0.7, walls, blocks);
+
+    if (!remove && !p.friendly && player.state !== 'dead') {
+      const dx = p.x - player.x;
+      const dz = p.z - player.z;
+      const d = Math.hypot(dx, dz);
+
+      // Deflect enemy orb with active sword swing!
+      if (swingActive && d < 1.85) {
+        p.friendly = true;
+        p.vx = -p.vx * 1.45;
+        p.vz = -p.vz * 1.45;
+        p.damage = 2;
+        p.life = 2.0;
+        hooks.onDeflect(p.x, p.z);
+        hooks.sparks(p.x, 0.6, p.z, 8, '#9effd8');
+      } else if (d < p.r + TUNE.playerRadius) {
+        const blk = checkBlock(player, p.x, p.z, blocking);
+        if (blk === 'parry') {
+          p.friendly = true;
+          p.vx = -p.vx * 1.6;
+          p.vz = -p.vz * 1.6;
+          p.damage = 3;
+          p.life = 2.2;
+          hooks.onParry(p.x, p.z);
+        } else if (blk === 'block') {
+          hooks.onBlock();
+          hooks.sparks(p.x, 0.6, p.z, 6, '#b6eeff');
+          remove = true;
+        } else {
+          const len = d || 1;
+          const landed = hurtPlayer(player, p.damage, -dx / len, -dz / len, false, iFrameMul);
+          if (landed) {
+            playerHit = true;
+            hooks.sparks(player.x, 0.6, player.z, 7, '#ff72c4');
+            remove = true;
+          }
+        }
+      }
+    } else if (!remove && p.friendly) {
+      for (const a of actors) {
+        if (!a.alive) continue;
+        if (Math.hypot(p.x - a.x, p.z - a.z) < p.r + a.r) {
+          const len = Math.hypot(p.vx, p.vz) || 1;
+          const res = applyDamageToActor(
+            a,
+            p.damage,
+            p.vx / len,
+            p.vz / len,
+            actors,
+            spawned,
+            scene,
+            selected,
+            hooks,
+            atmo,
+            p.colorHex,
+          );
+          if (res.killed) kills++;
+          if (res.bossDead) bossDead = true;
+          remove = true;
+          break;
+        }
+      }
+    }
+
+    if (remove) {
+      scene.remove(p.mesh);
+      projectiles.splice(i, 1);
+    }
+  }
+
+  // Update each living enemy
   const alive = actors.filter((a) => a.alive);
   for (const actor of alive) {
+    if (!actor.alive) continue;
     actor.age += dt;
     actor.grace = Math.max(0, actor.grace - dt);
-    actor.flash = Math.max(0, actor.flash - dt * 3.4);
+    actor.flash = Math.max(0, actor.flash - dt * 3.5);
     actor.flashU.value = actor.flash;
+
+    // Burn & Chill status ticks
+    if (actor.chillTimer > 0) actor.chillTimer = Math.max(0, actor.chillTimer - dt);
+    if (actor.burnTimer > 0) {
+      actor.burnTimer = Math.max(0, actor.burnTimer - dt);
+      actor.burnTick += dt;
+      if (actor.burnTick >= 0.85) {
+        actor.burnTick = 0;
+        const res = applyDamageToActor(actor, 1, 0, 0, actors, spawned, scene, selected, hooks, atmo, '#ff8a4c');
+        if (res.killed) {
+          kills++;
+          if (res.bossDead) bossDead = true;
+          continue;
+        }
+      }
+    }
+
+    // Visual status tint
+    if (actor.state === 'stunned') {
+      actor.statusTintU.value.set('#ffe27a');
+      actor.statusMixU.value = 0.45;
+    } else if (actor.burnTimer > 0) {
+      actor.statusTintU.value.set('#ff8844');
+      actor.statusMixU.value = 0.42;
+    } else if (actor.chillTimer > 0) {
+      actor.statusTintU.value.set('#7be2ff');
+      actor.statusMixU.value = 0.45;
+    } else {
+      actor.statusMixU.value = 0;
+    }
+
+    const slowMul = actor.chillTimer > 0 ? 0.56 : 1;
     const damp = Math.exp(-TUNE.knockDecay * dt);
     const moved = slide(actor.x, actor.z, actor.r * 0.85, actor.vx * dt, actor.vz * dt, walls, blocks);
     actor.x = moved.x;
@@ -272,28 +751,82 @@ export function updateEnemies(
       actor.state = 'idle';
       actor.ring.visible = false;
       actor.lane.visible = false;
+    } else if (actor.state === 'stunned') {
+      actor.ring.visible = false;
+      actor.lane.visible = false;
+      actor.stateT += dt;
+      if (actor.stateT >= TUNE.beetle.stunTime) {
+        actor.state = 'chase';
+        actor.stateT = 0;
+      }
     } else if (actor.kind === 'boss') {
-      const result = updateBoss(actor, player, walls, blocks, dt, blocking, scene, selected, spawned, hooks);
-      playerHit = playerHit || result;
+      const hit = updateBoss(actor, projectiles, player, walls, blocks, dt * slowMul, blocking, scene, selected, spawned, hooks, atmo, iFrameMul);
+      playerHit = playerHit || hit;
+    } else if (actor.kind === 'beetle') {
+      const hit = updateBeetle(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
+      playerHit = playerHit || hit;
+    } else if (actor.kind === 'sprite') {
+      updateSprite(actor, projectiles, player, walls, blocks, dt * slowMul, scene);
     } else {
-      playerHit = updateSlime(actor, player, walls, blocks, dt, blocking, hooks) || playerHit;
+      const hit = updateSlime(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
+      playerHit = playerHit || hit;
     }
+
     separate(actor, alive, walls, blocks);
     poseActor(actor);
   }
 
-  return { playerHit, bossDead, spawned };
+  return { playerHit, bossDead, spawned, kills };
 }
 
-function split(actor: Actor, scene: THREE.Scene, selected: THREE.Object3D[], spawned: Actor[], hooks: EnemyHooks): void {
+export function triggerChainLightning(
+  originX: number,
+  originZ: number,
+  skipId: number,
+  actors: Actor[],
+  spawned: Actor[],
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  hooks: EnemyHooks,
+  atmo: AtmosphereUniforms,
+  maxTargets: number,
+): { kills: number; bossDead: boolean } {
+  const candidates = actors
+    .filter((a) => a.alive && a.id !== skipId && Math.hypot(a.x - originX, a.z - originZ) < 6.8)
+    .sort((a, b) => Math.hypot(a.x - originX, a.z - originZ) - Math.hypot(b.x - originX, b.z - originZ))
+    .slice(0, maxTargets);
+
+  let kills = 0;
+  let bossDead = false;
+  let px = originX;
+  let pz = originZ;
+  for (const target of candidates) {
+    hooks.onLightning(px, pz, target.x, target.z);
+    const res = applyDamageToActor(target, 1, 0, 0, actors, spawned, scene, selected, hooks, atmo, '#d8b0ff');
+    if (res.killed) kills++;
+    if (res.bossDead) bossDead = true;
+    px = target.x;
+    pz = target.z;
+  }
+  return { kills, bossDead };
+}
+
+function split(
+  actor: Actor,
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  spawned: Actor[],
+  hooks: EnemyHooks,
+  atmo: AtmosphereUniforms,
+): void {
   const side = actor.id % 2 === 0 ? 1 : -1;
   const px = -Math.sin(actor.yaw) * side;
   const pz = Math.cos(actor.yaw) * side;
   for (const sign of [-1, 1]) {
-    const child = spawnSlime(scene, selected, actor.x + px * sign * 0.45, actor.z + pz * sign * 0.45, actor.gen + 1);
+    const child = spawnSlime(scene, selected, actor.x + px * sign * 0.45, actor.z + pz * sign * 0.45, actor.gen + 1, atmo);
     child.vx = px * sign * 2.2;
     child.vz = pz * sign * 2.2;
-    child.grace = 0.4;
+    child.grace = 0.36;
     spawned.push(child);
   }
   hooks.onSplit(actor.x, actor.z);
@@ -308,6 +841,7 @@ function updateSlime(
   dt: number,
   blocking: boolean,
   hooks: EnemyHooks,
+  iFrameMul: number,
 ): boolean {
   const dx = player.x - actor.x;
   const dz = player.z - actor.z;
@@ -324,15 +858,8 @@ function updateSlime(
   if (actor.state === 'idle' || actor.state === 'chase') {
     actor.yaw = Math.atan2(dx, dz);
     const step = slide(actor.x, actor.z, actor.r * 0.85, (dx / dist) * speed * dt, (dz / dist) * speed * dt, walls, blocks);
-    const progressed = Math.hypot(step.x - actor.x, step.z - actor.z);
     actor.x = step.x;
     actor.z = step.z;
-    if (progressed < speed * dt * 0.4) {
-      const dir = actor.x > 0.35 ? -1 : actor.x < -0.35 ? 1 : actor.id % 2 === 0 ? 1 : -1;
-      const nudged = slide(actor.x, actor.z, actor.r * 0.85, dir * speed * dt, 0, walls, blocks);
-      actor.x = nudged.x;
-      actor.z = nudged.z;
-    }
     actor.state = 'chase';
     const inReach = dist < TUNE.slime.reach + actor.r + TUNE.playerRadius;
     const clear = !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks);
@@ -346,7 +873,7 @@ function updateSlime(
   if (actor.state === 'telegraph') {
     actor.stateT += dt;
     actor.yaw = Math.atan2(dx, dz);
-    actor.ringFill.value = actor.stateT / TUNE.slime.telegraph;
+    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.slime.telegraph);
     actor.ring.scale.setScalar(actor.r + 0.85);
     if (actor.stateT >= TUNE.slime.telegraph) {
       actor.state = 'attack';
@@ -369,7 +896,7 @@ function updateSlime(
     );
     actor.x = step.x;
     actor.z = step.z;
-    const hit = touchPlayer(actor, player, blocking, 1, hooks, walls, blocks);
+    const hit = touchPlayer(actor, player, blocking, 1, hooks, walls, blocks, iFrameMul);
     if (actor.stateT >= TUNE.slime.lunge) {
       actor.state = 'recover';
       actor.stateT = 0;
@@ -382,8 +909,163 @@ function updateSlime(
   return false;
 }
 
+function updateBeetle(
+  actor: Actor,
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  blocking: boolean,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  if (dist < TUNE.beetle.aggro) actor.aggro = true;
+  actor.ring.visible = false;
+  actor.lane.visible = actor.state === 'telegraph';
+
+  if (!actor.aggro) return false;
+
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.yaw = Math.atan2(dx, dz);
+    const step = slide(actor.x, actor.z, actor.r * 0.85, (dx / dist) * TUNE.beetle.speed * dt, (dz / dist) * TUNE.beetle.speed * dt, walls, blocks);
+    actor.x = step.x;
+    actor.z = step.z;
+    actor.state = 'chase';
+    if (dist < TUNE.beetle.reach && !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+    }
+    return false;
+  }
+
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    if (actor.stateT < TUNE.beetle.telegraph * 0.72) {
+      actor.yaw = Math.atan2(dx, dz);
+    }
+    const grow = Math.max(0.1, Math.min(1, actor.stateT / TUNE.beetle.telegraph));
+    actor.lane.scale.set(1, 1, grow);
+    actor.lane.position.set(actor.x, 0, actor.z);
+    actor.lane.rotation.y = actor.yaw;
+    if (actor.stateT >= TUNE.beetle.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      actor.struck = false;
+      actor.lane.visible = false;
+    }
+    return false;
+  }
+
+  if (actor.state === 'attack') {
+    actor.stateT += dt;
+    const vx = Math.sin(actor.yaw) * TUNE.beetle.chargeSpeed * dt;
+    const vz = Math.cos(actor.yaw) * TUNE.beetle.chargeSpeed * dt;
+    const nextX = actor.x + vx;
+    const nextZ = actor.z + vz;
+    if (hits(nextX, nextZ, actor.r * 0.9, walls, blocks)) {
+      // Wall crash -> flipped stunned!
+      actor.state = 'stunned';
+      actor.stateT = 0;
+      actor.vx = -Math.sin(actor.yaw) * 3.5;
+      actor.vz = -Math.cos(actor.yaw) * 3.5;
+      hooks.onStun(actor);
+      hooks.sparks(actor.x, 0.5, actor.z, 10, '#ffe27a');
+      return false;
+    }
+    actor.x = nextX;
+    actor.z = nextZ;
+    const hit = touchPlayer(actor, player, blocking, TUNE.beetle.damage, hooks, walls, blocks, iFrameMul);
+    if (actor.stateT >= TUNE.beetle.chargeTime) {
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return hit;
+  }
+
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.beetle.recover) actor.state = 'chase';
+  return false;
+}
+
+function updateSprite(
+  actor: Actor,
+  projectiles: Projectile[],
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  scene: THREE.Scene,
+): void {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  if (dist < TUNE.sprite.aggro) actor.aggro = true;
+  actor.ring.visible = actor.state === 'telegraph';
+
+  if (!actor.aggro) return;
+
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.yaw = Math.atan2(dx, dz);
+    // Strafe & keep preferred firing distance
+    let mx = 0;
+    let mz = 0;
+    if (dist < TUNE.sprite.preferredDist - 1.2) {
+      mx = -(dx / dist);
+      mz = -(dz / dist);
+    } else if (dist > TUNE.sprite.preferredDist + 1.5) {
+      mx = dx / dist;
+      mz = dz / dist;
+    } else {
+      const side = actor.id % 2 === 0 ? 1 : -1;
+      mx = (-dz / dist) * side * 0.7;
+      mz = (dx / dist) * side * 0.7;
+    }
+    const step = slide(actor.x, actor.z, actor.r * 0.85, mx * TUNE.sprite.speed * dt, mz * TUNE.sprite.speed * dt, walls, blocks);
+    actor.x = step.x;
+    actor.z = step.z;
+    actor.state = 'chase';
+    actor.stateT += dt;
+    if (actor.stateT >= 0.7 && dist < TUNE.sprite.aggro && !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+    }
+    return;
+  }
+
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    actor.yaw = Math.atan2(dx, dz);
+    actor.ringFill.value = Math.min(1, actor.stateT / TUNE.sprite.telegraph);
+    actor.ring.scale.setScalar(0.95);
+    if (actor.stateT >= TUNE.sprite.telegraph) {
+      spawnProjectile(scene, projectiles, {
+        x: actor.x + Math.sin(actor.yaw) * 0.5,
+        z: actor.z + Math.cos(actor.yaw) * 0.5,
+        vx: Math.sin(actor.yaw) * TUNE.sprite.orbSpeed,
+        vz: Math.cos(actor.yaw) * TUNE.sprite.orbSpeed,
+        friendly: false,
+        damage: TUNE.sprite.orbDamage,
+        colorHex: '#ff72c4',
+      });
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return;
+  }
+
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.sprite.recover) {
+    actor.state = 'chase';
+    actor.stateT = 0;
+  }
+}
+
 function updateBoss(
   actor: Actor,
+  projectiles: Projectile[],
   player: Player,
   walls: readonly AABB[],
   blocks: readonly Circle[],
@@ -393,13 +1075,15 @@ function updateBoss(
   selected: THREE.Object3D[],
   spawned: Actor[],
   hooks: EnemyHooks,
+  atmo: AtmosphereUniforms,
+  iFrameMul: number,
 ): boolean {
   const dx = player.x - actor.x;
   const dz = player.z - actor.z;
   const inArena = player.z < -12.2;
   if (inArena && !actor.aggro) {
     actor.aggro = true;
-    hooks.onRoar();
+    hooks.onRoar(actor.x, actor.z);
   }
   if (!actor.aggro) {
     actor.ring.visible = false;
@@ -407,20 +1091,21 @@ function updateBoss(
     return false;
   }
 
-  if (!actor.phase2 && actor.hp <= actor.maxHp * 0.5) {
+  if (!actor.phase2 && actor.hp <= actor.maxHp * 0.55) {
     actor.phase2 = true;
     if (!actor.summoned) {
       actor.summoned = true;
       for (const sign of [-1, 1]) {
-        const child = spawnSlime(scene, selected, actor.x + sign * 1.4, actor.z + 0.8, 2);
+        const child = spawnSlime(scene, selected, actor.x + sign * 1.6, actor.z + 0.9, 2, atmo);
         child.grace = 0.45;
         spawned.push(child);
       }
       hooks.onSplit(actor.x, actor.z);
+      hooks.ring(actor.x, actor.z, 4.2, '#f4b6c8', 0.48);
     }
   }
 
-  const fast = actor.phase2 ? 0.82 : 1;
+  const fast = actor.phase2 ? 0.84 : 1;
   actor.ring.visible = false;
   actor.lane.visible = false;
 
@@ -433,7 +1118,9 @@ function updateBoss(
   }
 
   if (actor.state === 'chase') {
-    actor.pattern = actor.pattern === 'slam' ? 'charge' : 'slam';
+    if (actor.pattern === 'slam') actor.pattern = 'charge';
+    else if (actor.pattern === 'charge') actor.pattern = actor.phase2 ? 'volley' : 'slam';
+    else actor.pattern = 'slam';
     actor.state = 'telegraph';
     actor.stateT = 0;
     actor.yaw = Math.atan2(dx, dz);
@@ -446,18 +1133,19 @@ function updateBoss(
     if (actor.pattern === 'slam') {
       const tell = TUNE.boss.slamTell * fast;
       actor.ring.visible = true;
-      actor.ringFill.value = actor.stateT / tell;
+      actor.ringFill.value = Math.min(1, actor.stateT / tell);
       const radius = actor.phase2 ? TUNE.boss.slamRadius + 0.35 : TUNE.boss.slamRadius;
       actor.ring.scale.setScalar(radius);
       if (actor.stateT >= tell) {
         actor.state = 'attack';
         actor.stateT = 0;
+        hooks.ring(actor.x, actor.z, radius, '#ff8e7a', 0.35);
         const d = Math.hypot(player.x - actor.x, player.z - actor.z);
         if (d < radius + TUNE.playerRadius * 0.4 && !lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) {
-          return strike(actor, player, blocking, TUNE.boss.slamDamage, hooks);
+          return strike(actor, player, blocking, TUNE.boss.slamDamage, hooks, iFrameMul);
         }
       }
-    } else {
+    } else if (actor.pattern === 'charge') {
       const tell = TUNE.boss.chargeTell * fast;
       actor.lane.visible = true;
       const grow = Math.max(0.08, Math.min(1, actor.stateT / tell));
@@ -469,6 +1157,29 @@ function updateBoss(
         actor.stateT = 0;
         actor.struck = false;
         actor.lane.visible = false;
+      }
+    } else {
+      // Phase 2 Spore Volley (3 deflectable orbs)
+      const tell = TUNE.boss.volleyTell * fast;
+      actor.ring.visible = true;
+      actor.ringFill.value = Math.min(1, actor.stateT / tell);
+      actor.ring.scale.setScalar(1.9);
+      if (actor.stateT >= tell) {
+        for (const spread of [-0.36, 0, 0.36]) {
+          const ang = actor.yaw + spread;
+          spawnProjectile(scene, projectiles, {
+            x: actor.x + Math.sin(ang) * 1.1,
+            z: actor.z + Math.cos(ang) * 1.1,
+            vx: Math.sin(ang) * (TUNE.sprite.orbSpeed * 0.95),
+            vz: Math.cos(ang) * (TUNE.sprite.orbSpeed * 0.95),
+            r: 0.32,
+            friendly: false,
+            damage: 1,
+            colorHex: '#f490d8',
+          });
+        }
+        actor.state = 'recover';
+        actor.stateT = 0;
       }
     }
     return false;
@@ -488,7 +1199,7 @@ function updateBoss(
       );
       actor.x = step.x;
       actor.z = step.z;
-      const hit = touchPlayer(actor, player, blocking, TUNE.boss.chargeDamage, hooks, walls, blocks);
+      const hit = touchPlayer(actor, player, blocking, TUNE.boss.chargeDamage, hooks, walls, blocks, iFrameMul);
       if (actor.stateT >= TUNE.boss.chargeTime) {
         actor.state = 'recover';
         actor.stateT = 0;
@@ -496,7 +1207,7 @@ function updateBoss(
       clampArena(actor);
       return hit;
     }
-    if (actor.stateT >= 0.12) {
+    if (actor.stateT >= 0.14) {
       actor.state = 'recover';
       actor.stateT = 0;
     }
@@ -509,18 +1220,37 @@ function updateBoss(
   return false;
 }
 
-function strike(actor: Actor, player: Player, blocking: boolean, damage: number, hooks: EnemyHooks): boolean {
+function strike(
+  actor: Actor,
+  player: Player,
+  blocking: boolean,
+  damage: number,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
   actor.struck = true;
   const dx = player.x - actor.x;
   const dz = player.z - actor.z;
   const len = Math.hypot(dx, dz) || 1;
-  if (isBlocking(player, actor.x, actor.z, blocking)) {
-    hooks.onBlock();
-    hooks.sparks(player.x, 0.6, player.z, 3);
+  const blk = checkBlock(player, actor.x, actor.z, blocking);
+  if (blk === 'parry') {
+    actor.vx = (-dx / len) * 6.5;
+    actor.vz = (-dz / len) * 6.5;
+    if (actor.kind === 'beetle') {
+      actor.state = 'stunned';
+      actor.stateT = 0;
+      hooks.onStun(actor);
+    }
+    hooks.onParry(player.x, player.z, actor);
     return false;
   }
-  const landed = hurtPlayer(player, damage, dx / len, dz / len, false);
-  if (landed) hooks.sparks(player.x, 0.7, player.z, 6);
+  if (blk === 'block') {
+    hooks.onBlock();
+    hooks.sparks(player.x, 0.6, player.z, 5, '#b6eeff');
+    return false;
+  }
+  const landed = hurtPlayer(player, damage, dx / len, dz / len, false, iFrameMul);
+  if (landed) hooks.sparks(player.x, 0.7, player.z, 8, '#ff7d6b');
   return landed;
 }
 
@@ -532,6 +1262,7 @@ function touchPlayer(
   hooks: EnemyHooks,
   walls: readonly AABB[],
   blocks: readonly Circle[],
+  iFrameMul: number,
 ): boolean {
   if (actor.struck) return false;
   if (lineBlocked(actor.x, actor.z, player.x, player.z, walls, blocks)) return false;
@@ -539,12 +1270,12 @@ function touchPlayer(
   const dz = player.z - actor.z;
   const reach = actor.r + TUNE.playerRadius * 0.85;
   if (dx * dx + dz * dz > reach * reach) return false;
-  return strike(actor, player, blocking, damage, hooks);
+  return strike(actor, player, blocking, damage, hooks, iFrameMul);
 }
 
 function clampArena(actor: Actor): void {
-  actor.x = THREE.MathUtils.clamp(actor.x, -6.4, 6.4);
-  actor.z = THREE.MathUtils.clamp(actor.z, -21.4, -13.2);
+  actor.x = THREE.MathUtils.clamp(actor.x, -6.5, 6.5);
+  actor.z = THREE.MathUtils.clamp(actor.z, -21.4, -13.1);
 }
 
 function separate(actor: Actor, others: readonly Actor[], walls: readonly AABB[], blocks: readonly Circle[]): void {
@@ -552,7 +1283,7 @@ function separate(actor: Actor, others: readonly Actor[], walls: readonly AABB[]
     if (other === actor || !other.alive) continue;
     const dx = actor.x - other.x;
     const dz = actor.z - other.z;
-    const min = (actor.r + other.r) * 0.75;
+    const min = (actor.r + other.r) * 0.78;
     const d2 = dx * dx + dz * dz;
     if (d2 > 0.0001 && d2 < min * min) {
       const d = Math.sqrt(d2);
@@ -568,20 +1299,32 @@ function separate(actor: Actor, others: readonly Actor[], walls: readonly AABB[]
 }
 
 function poseActor(actor: Actor): void {
-  const squash = actor.state === 'telegraph' ? 0.72 : actor.state === 'attack' ? 1.18 : 1;
-  const bob = Math.sin(actor.age * (actor.kind === 'boss' ? 2.2 : 4.5)) * 0.06;
-  actor.body.scale.set(actor.r * (actor.kind === 'boss' ? 1.15 : 1) * (2 - squash) * 0.5 + actor.r * 0.5, actor.r * squash, actor.r);
-  if (actor.kind === 'boss') {
-    actor.body.scale.set(TUNE.boss.radius * 1.15 * (squash > 1 ? 0.9 : 1), TUNE.boss.radius * 0.95 * squash, TUNE.boss.radius * 1.15);
+  const squash = actor.state === 'telegraph' ? 0.74 : actor.state === 'attack' ? 1.18 : 1;
+  const bob = Math.sin(actor.age * (actor.kind === 'boss' ? 2.4 : actor.kind === 'sprite' ? 4.2 : 4.8)) * 0.065;
+
+  if (actor.kind === 'slime') {
+    actor.body.scale.set(actor.r * (1.5 - squash * 0.5), actor.r * squash, actor.r);
+    actor.body.position.y = actor.r * squash + bob;
+  } else if (actor.kind === 'boss') {
+    actor.body.scale.set(
+      TUNE.boss.radius * 1.15 * (squash > 1 ? 0.92 : 1),
+      TUNE.boss.radius * 0.95 * squash,
+      TUNE.boss.radius * 1.15,
+    );
+    actor.body.position.y = actor.r * squash + bob;
+  } else if (actor.kind === 'beetle') {
+    // Flip beetle upside down and wobble when stunned!
+    actor.body.rotation.z = actor.state === 'stunned' ? Math.PI + Math.sin(actor.age * 24) * 0.14 : 0;
+    actor.body.position.y = actor.state === 'stunned' ? 0.78 : Math.abs(bob) * 0.6;
+  } else {
+    // Hovering Spore Sprite
+    actor.body.position.y = 0.25 + bob * 2.2;
+    actor.body.rotation.z = Math.sin(actor.age * 2.8) * 0.08;
   }
-  actor.body.position.y = actor.r * squash + bob;
+
   actor.root.position.set(actor.x, 0, actor.z);
   actor.root.rotation.y = actor.yaw;
-  if (actor.kind === 'slime') {
-    actor.ring.position.set(actor.x, 0.06, actor.z);
-  } else {
-    actor.ring.position.set(actor.x, 0.05, actor.z);
-  }
+  actor.ring.position.set(actor.x, 0.06, actor.z);
 }
 
 export function resetIdSequence(): void {
