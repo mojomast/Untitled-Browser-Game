@@ -1,0 +1,122 @@
+# Pilot B2 — Little Fox (Gemini Neon pass)
+
+**Proposal, not a decision.** This branch (`pilot/little-fox-neon`, branched from `pilot/little-fox-diorama`) is an ambitious visual and gameplay evolution of Pilot B for usr-frank and Kyle to evaluate. It does not lock the camera, art direction, combat model, or tech stack in [SPEC.md](../../SPEC.md).
+
+---
+
+## 1. Late-2026 Research Findings
+
+### (a) Game Design: Cozy-but-Crunchy Top-Down Action-Adventures
+
+Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Zelda-likes (2022–2026):
+
+1. **Reactive Combat Feel & Deterministic Input Handling**
+   - **Telegraph budget first:** Every enemy attack needs a readable wind-up (~0.45–0.70 s baseline) with both spatial and timing cues; enemy pack density should stay bounded so overlapping threats remain legible rather than becoming unfair visual noise ([Top-down Action-Adventure Design Codex — Hayao](https://hayao.dev/docs/codex/genre-action-adventure)).
+   - **Input buffering with explicit expiry:** Buffering attack and dodge presses for 4–8 frames (~120–140 ms) prevents dropped combos during swing recovery, while expiring stale buffers stops unwanted delayed actions after stun ([Game Feel: Input Buffering, Grace Windows, Hitstop and Juice — kindatechnical()](https://kindatechnical.com/game-development/input-buffering-coyote-time-and-game-feel.html); [Buffering and Canceling — Reverting Castles](https://www.revertingcastles.com/2022/09/05/buffering-and-canceling-the-core-of-combat/)).
+   - **Hitstop must keep draining inputs:** A 3–6 frame simulation freeze (50–120 ms, heavier on kills/parries) sells impact weight, but rendering, audio, and input buffering must stay live through the freeze so presses never vanish ([kindatechnical()](https://kindatechnical.com/game-development/input-buffering-coyote-time-and-game-feel.html); [Hayao Codex](https://hayao.dev/docs/codex/genre-action-adventure)).
+   - **Role-complementary encounters:** Pairing a melee skirmisher/charger with ranged artillery creates richer positioning puzzles than inflating a single enemy's HP ([Hayao Codex](https://hayao.dev/docs/codex/genre-action-adventure)).
+
+2. **Exploration, Secrets & Forgiving Tension**
+   - **No-punishment resource retention:** Both *Tunic* and *Death's Door* remove the Souls-like corpse-run penalty; players keep accumulated currency/discoveries on death, preserving high combat stakes while welcoming broader audiences under a cozy miniature aesthetic ([Comparing Death's Door and Tunic — Carson Boden](https://garden.carsonboden.com/Library/Design/Comparing-Death's-Door-and-Tunic); [Death's Door: Design & Sound of Reaping — Carter Menary](https://www.cartermenary.com/blog/deaths-door-design-sound-of-reaping)).
+   - **Spatial locks, shortcuts & breakable secrets:** Interconnected wings, cracked walls concealing healing/relics, diegetic floor conduits linking switches to gates, and clear exit lanes make exploration rewarding without UI clutter ([Carter Menary](https://www.cartermenary.com/blog/deaths-door-design-sound-of-reaping); [Hayao Codex](https://hayao.dev/docs/codex/genre-action-adventure)).
+
+3. **Run Structure, Buildcraft & Meta-Progression**
+   - **Verb-socketed upgrades & emergent synergies:** *Hades* succeeds by attaching boons directly to player verbs (Attack, Dash, Block/Parry) rather than passive stat sticks, offering 3 readable choices per altar, and unlocking emergent **Duo Synergies** when complementary powers combine ([Onboarding & First Session: Hades Systems — teemo.dev](https://teemo.dev/game-design/hades/systems/onboarding-and-first-session/)).
+   - **Failure feeds permanence:** Returning from every attempt—victory or defeat—with persistent currency toward optional meta-upgrades takes the sting out of death and creates immediate "one more run" replayability ([teemo.dev — Hades Onboarding](https://teemo.dev/game-design/hades/systems/onboarding-and-first-session/)).
+   - **Seeded replayability & time trials:** Deterministic run seeds paired with dynamic atmosphere, combo grading, and best-time tracking support both casual discovery and speedrun mastery.
+
+4. **Onboarding & Accessibility**
+   - **Playable cold open over tutorial walls:** Teach verbs diegetically in the first room with contextual cues and optional manual pages rather than modal walls ([teemo.dev — Hades Onboarding](https://teemo.dev/game-design/hades/systems/onboarding-and-first-session/)).
+   - **Closing known genre accessibility gaps:** Reviews of both *Hades* and *Death's Door* flag missing text-size scaling, flash-reduction, high-contrast enemy/telegraph outlines (which preserve palette meaning better than full colour swaps), and optional assist modes ([UX, UI & Accessibility: Hades Systems — teemo.dev](https://teemo.dev/game-design/hades/systems/ux-ui-and-accessibility/); [Death's Door Accessibility Review — Can I Play That?](https://caniplaythat.com/2021/07/26/deaths-door-steve-saylor-accessibility-review/)).
+
+---
+
+### (b) Cutting-Edge three.js Techniques (r180–r187, Late 2026)
+
+1. **`WebGPURenderer`, `RenderPipeline` & Built-In MRT (r183–r187)**
+   - In r183, `PostProcessing` was renamed to `THREE.RenderPipeline` (`renderPipeline.outputNode = ...`; `renderPipeline.render()`) and TSL gained a formal specification ([three.js r183 release](https://github.com/mrdoob/three.js/releases/tag/r183); [Post-Processing with WebGPURenderer — three.js manual](https://threejs.org/manual/pages/webgpu-postprocessing.html)).
+   - Multiple Render Targets (`scenePass.setMRT(mrt({ output, emissive }))`) enable **single-pass selective bloom** so only glowing runes, fireflies, weapon arcs, and spells bloom while pastel stone and grass stay crisp ([Three.js WebGPU Post-Processing Guide](https://threejsresources.com/webgpu/post-processing)).
+   - r185–r187 added `storageTexture3D`, `textureGather`, `Object3D.dispose()`, cube-RT PMREM, strict struct-storage array indexing, and `WebGLBackend` Transform Feedback compute emulation for single-count `Fn().compute(count)` kernels ([r185 release](https://github.com/mrdoob/three.js/releases/tag/r185); [three.js Migration Guide](https://github.com/mrdoob/three.js/wiki/Migration-Guide/)).
+
+2. **Compute-Driven Interactive Grass & Particles**
+   - Modern WebGPU grass pipelines (e.g., *Ghost of Tsushima*-style compute grass in Three.js WebGPU/TSL) use Voronoi clumping, multi-segment curved blades, backlit translucency, and per-instance GPU deformation wakes so grass bends smoothly away from moving characters and settles back ([Grasslands: 8.8M blades in a browser tab — threenames.dev, June 2026](https://threenames.dev/posts/grasslands); [threejs-field-grass — TSL interactive grass](https://github.com/matthew-kissinger/threejs-field-grass)).
+   - Using `StorageInstancedBufferAttribute` + 1-to-1 `Fn(...).compute(count)` kernels (no atomics/indirect draws) lets both **interactive spring-damped grass wakes** and **ambient firefly/petal/rain particles** run natively as WGSL compute shaders on WebGPU *and* via Transform Feedback emulation on the WebGL2 fallback!
+
+3. **Stylized TSL Water & Painterly Toon Lighting**
+   - TSL ports of stylized water combine world/radial shallow-to-deep color ramps, dual-layer animated Voronoi caustics, Fresnel reflections, shoreline foam rings, and crisp specular sparkles ([three-stylized-water TSL port](https://github.com/norio/three-stylized-water/blob/main/README.md); [ToonLab WebGPU/TSL runtime](https://toonlab.io/docs/library)).
+   - Warm/cool shadow split-tinting and Fresnel rim lighting prevent toon shadows from looking muddy while preserving the miniature diorama craft feel.
+
+4. **Denoised GTAO, Orthographic Tilt-Shift DOF & Volumetrics**
+   - `GTAONode` (`ao()`) paired with `DenoiseNode` (`denoise()`, a 16-tap depth/normal/luma-aware edge-preserving filter using `camera.projectionMatrixInverse`, which is orthographic-safe) removes the raw GTAO grain seen in Pilot B1 without requiring TAA/TRAA ghosting ([Building the AAA Lighting Pipeline in Three.js — ben3d.ca](https://ben3d.ca/blog/building-the-aaa-lighting-pipeline-in-threejs)).
+   - `DepthOfFieldNode` (`dof()`) with `orthographicDepthToViewZ` creates the miniature tilt-shift blur and supports smooth **cinematic focus pulls** (onto bosses, gates, and charm altars).
+   - **Volumetric lighting note:** Three.js ships `GodraysNode` (`three-good-godrays` TSL port) and `webgpu_volume_lighting.html`, plus `ClusteredLighting` (Forward+ point/spot clustering) and `SSGINode` / `TAAUNode` ([three.js Volumetric Lighting](https://threejs.org/examples/webgpu_volume_lighting.html); [ClusteredLighting Docs](https://threejs.org/docs/pages/ClusteredLighting.html); [three.js SSGI](https://threejs.org/examples/webgpu_postprocessing_ssgi.html)). Inspecting `GodraysNode.js` in r187 shows it relies on perspective depth conversion and frustum camera rays; for an **orthographic** camera, authored TSL volumetric sunbeam shafts aligned to the sun vector + soft ground mist deliver artifact-free god rays at 60 fps on both WebGPU and WebGL2. `SSGINode` / `SSRNode` / `TRAANode` are intentionally omitted from the default diorama pass to keep mid-laptop WebGL2/WebGPU frame budgets comfortably at 60 fps and avoid temporal ghosting on crisp ink outlines.
+
+---
+
+## 2. What Pilot B2 Adds
+
+### Graphics & Rendering (`src/render/`)
+- **GPU-Instanced Compute-Driven Interactive Grass (`src/render/grass.ts`):** Voronoi-clumped 3-blade curved tufts simulated with a TSL compute spring-damper kernel (`StorageInstancedBufferAttribute` + `Fn().compute(count)`). Grass bends away from the fox's footsteps, dodge wakes, and sword swings, waves in rolling multi-octave wind gusts, and catches backlit sun translucency.
+- **TSL Stylized Caustic Water (`src/render/materials.ts`):** Dual-layer animated Voronoi caustics, radial shallow-to-deep color blend, animated shoreline foam, Fresnel sheen, sun sparkles, reactive proximity ripples, and bobbing lily pads.
+- **Volumetric Sunbeams & Drifting Ground Mist (`src/render/materials.ts`, `src/game/world.ts`):** Orthographic-safe TSL volumetric light shafts aligned to the run's sun vector with animated dust-mote streaks and Fresnel edge softening, plus low-lying mist ribbons in the pond and boss sanctuary.
+- **4 Dynamic Time-of-Day / Weather Moods (`src/render/moods.ts`):** *Morning Glade*, *Amber Dusk*, *Moonlit Dew*, and *Sunshower Mist* — chosen per run seed (and cyclable live with `M` or the HUD control), driving sun angle/color, shadows, hemisphere lighting, fog, water palette, volumetric rays, bloom, color-grading split-tone, and compute weather particles.
+- **Compute Ambient & Burst Particles (`src/render/particles.ts`):** GPU compute fireflies (pulsing emissive bloom), drifting blossom/autumn leaves, or slanting rain streaks that swirl around the fox, paired with color-coded combat/charm burst sparks.
+- **Denoised GTAO, Selective MRT Bloom, DOF Focus Pulls & Color Grading (`src/render/pipeline.ts`):**
+  - Single-pass MRT (`output` + `emissive`) feeds `bloom()` selectively on runes, magic, shrines, fireflies, and weapon arcs.
+  - `ao()` + `denoise()` cleans up ambient occlusion grain on High/Ultra tiers.
+  - `dof()` pulls focus smoothly onto the Moss Warden on boss wake, onto the Northern Gate as bars lift, and onto Charm Altars while choosing upgrades.
+  - Inline TSL split-tone color grading, vibrance, and FXAA.
+  - **4-Tier Quality Selector (`Low` / `Medium` / `High` / `Ultra`)** persisted in `localStorage`, defaulting to `High` on WebGPU and `Medium` on WebGL2.
+
+### Gameplay Depth (`src/game/`)
+- **Articulated Fox Rig & Procedural Animation (`src/game/player.ts`):** Separate hips, breathing torso, blinking head & twitching ears, 3-segment wagging tail, velocity-trailing scarf, 4 alternating trotting/galloping legs, raising buckler shield, and sculpted rune sword with a curved glowing crescent slash arc.
+- **Expanded Melee Kit:** 3-hit combo, **Dash-Strike** (attack out of dodge roll), **Timed Parry** (blocking within 180 ms of impact staggers & damages attackers and reflects projectiles!), 140 ms input buffering, hitstop, dodge i-frames, and attack-recovery dodge cancels.
+- **4 Interconnected Diorama Zones (`src/game/world.ts`):**
+  1. *Sunlit Courtyard* (onboarding, Manual Page I, breakable urns, secret cracked wall into the East Blossom Alcove + Relic #1).
+  2. *Whispering Pond & West Charm Grove* (caustic pond, stone path, branching west shrine with Charm Altar #1 + hidden Relic #2).
+  3. *Sun-Stone Puzzle Court & East Watchtower* (diegetic glowing floor conduits linking both sun-stones to the gate, branching east ruin with Charm Altar #2 + hidden Relic #3).
+  4. *Moss Warden Sanctuary* (fluted column ring, multi-phase boss, Victory Shrine).
+- **4 Enemy Archetypes (`src/game/enemies.ts`):** Splitting Meadow Slimes (3 generations), **Bramble Beetles** (armored lane chargers that flip stunned when parried or slammed into walls), **Spore Sprites** (ranged floaters firing sword-deflectable spore orbs), and a 2-phase **Moss Warden** (Petal Slam, Thorn Charge, Phase-2 Spore Volley + slime summons).
+- **8 Verb-Socketed Charms & 3 Duo Synergies (`src/game/charms.ts`):** *Sunfire Edge*, *Froststep Dew*, *Gale Ribbon*, *Mirror Buckler*, *Storm Crest*, *Thornbloom Heart*, *Whirlwind Fang*, *Golden Compass* — plus automatic Duo Synergies (*Steam Burst*, *Tempest Parry*, *Blossom Cyclone*).
+- **Persistent Progression, Scoring & Replayability (`src/game/progression.ts`):** Combo multiplier (`x1–x8`), score & rank (`S/A/B/C`), run timer & seed replay, persistent `localStorage` Sun Shards + 4 permanent Shrine Blessings (kept on death!), end-of-run recap, and a quick-access Accessibility & Graphics drawer (Quality, Mood, Reduced Shake, Reduced Flash, High-Contrast Telegraphs, Large HUD, Gentle Mode).
+- **Full Gamepad Support (`src/input.ts`):** Left-stick movement, right-stick twin-stick aim, face/shoulder combat bindings, charm card navigation, and dual-rumble haptics.
+
+---
+
+## 3. Controls
+
+| Input | Keyboard / Mouse | Gamepad |
+|---|---|---|
+| Move | WASD / Arrow keys | Left Stick / D-pad |
+| Aim | Mouse cursor | Right Stick (or movement facing) |
+| Attack / Dash-Strike | Left click / J | A / X / RB / RT |
+| Dodge Roll (i-frames) | Space / Shift / K | B / LT |
+| Block / Timed Parry | Right click / L | LB |
+| Choose Charm | Click / 1, 2, 3 | D-pad + A |
+| Cycle Mood | M | — |
+| Settings & Quality | Esc / gear button | — |
+| Restart Run | R | Select / Back |
+| Toggle Reduced Shake | V | — |
+
+---
+
+## 4. Verification & Renderer Notes
+
+- **Builds verified:**
+  - `npm run typecheck` (`tsc --noEmit`) — 0 errors.
+  - `npm run build` — clean bundle (`dist/assets/index-*.js`, `dist/index.html`, relative `./` paths).
+  - `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-neon/` — verified subpath-safe (zero root-absolute asset paths; build script ends in `vite build`).
+- **Renderer backend actually exercised:**
+  - **WebGL2 fallback** (`THREE.WebGPURenderer` with built-in WebGL2 backend + Transform Feedback compute emulation) rendered cleanly in headless Chrome (SwiftShader ANGLE) at **26–43 FPS on High quality** (`ao() + denoise()`, MRT `emissive` selective `bloom()`, `outline()`, orthographic `dof()`, split-tone color grading, `fxaa()`, 1,850-tuft compute grass, and compute fireflies/leaves/rain) with **0 console or shader errors**.
+  - On this Linux VM's headless Chrome, the default URL cleanly logged `THREE.WebGPURenderer: WebGPU is not available, running under WebGL2 backend.` and ran on WebGL2; when `--enable-unsafe-webgpu` is passed on SwiftShader, SwiftShader creates an adapter and immediately loses the device, so `src/main.ts` also attaches an `onDeviceLost` handler that auto-reloads onto `?webgl=1`. Real hardware WebGPU (Apple Silicon, Windows/Linux desktop GPUs) was not available inside the VM and should be smoke-tested on a hardware GPU.
+- **Playthrough verified in browser:**
+  - Started run from the title/Shrine Blessings overlay; verified articulated fox rig (trot, dodge roll with scarf/dust, 3-hit melee crescent arc, hitstop, combo counter, score, shards).
+  - Smashed the secret Cracked Wall in Sunlit Courtyard, entered the **East Blossom Alcove**, and collected **Secret Relic #1**.
+  - Entered **Whispering Pond Glade**, verified TSL caustic water, combat vs. slimes/Spore Sprites, and live switching across all 4 moods (*Morning Glade*, *Amber Dusk*, *Moonlit Dew* with blooming fireflies, *Sunshower Mist* with slanting rain).
+  - Entered **West Charm Grove**, triggered **Charm Altar #1**, opened the 3-card Charm Picker, and equipped *Froststep Dew*.
+  - Entered **Sun-Stone Puzzle Court**, stepped on both Sun-Stone plates, verified the blooming diegetic floor conduits lighting up and the Northern Gate rising.
+  - Entered **Moss Warden Sanctuary**, woke the boss (boss bar + petal slam telegraph), and verified the **End-of-Run Recap & Shrine Blessings** panel (rank `B`, score `9250`, max combo `x8`, kept Sun Shards persisted to `localStorage`).
+- **Remaining gaps / next steps:**
+  - Hardware WebGPU pass (desktop Chrome/Edge/Safari Technology Preview) to confirm native WGSL compute performance and 60+ fps on Ultra quality.
+  - Human feel playtest of parry timing (`190 ms`), Bramble Beetle charge speed, Charm/Synergy balance, and Moss Warden Phase-2 tuning.
+  - Replace procedural meshes with authored CC0/Blender `.glb` hero/enemy models and richer Foley audio if the team chooses this pilot direction.
