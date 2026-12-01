@@ -129,6 +129,7 @@ Tick a question once it's answered and the answer is written into its section.
 - [ ] How long is a play session, and how long is the whole game?
 - [ ] What's the target date for a playable prototype?
 - [ ] [Grok] Pilot combat on `pilot/little-fox-neon` uses light on RT/A and heavy on RB, plus a poise bar. Placeholder until a playtest. Not locked.
+- [ ] [Grok] Scent Trail and Cloud Hop on `cloud/lf-content` are optional toys, not new traversal gates. Placeholder until a playtest. Not locked.
 
 **Parking lot** (wild ideas, not committed; nothing gets deleted from here, only promoted)
 
@@ -136,6 +137,7 @@ Tick a question once it's answered and the answer is written into its section.
 - [Grok] Pilot B2 depth pass on `pilot/little-fox-neon` (Lantern Fen, Foxfire Pounce, Reed Lurkers, dew motes, run modifiers, pause / volume / reduced motion / touch). Not promoted. See docs/pilots/little-fox-neon.md section 5.
 - [Grok] Pilot B2 controller and metroidvania pass on the same branch (Burrow, Foxfire Sight, Glide, Rootway, Gale Span, Gloam Keeper, map and shrines, standard gamepad menus). Not promoted. See docs/pilots/little-fox-neon.md section 6.
 - [Grok] Pilot B2 combat pass on the same branch (light/heavy, three-plus combo routes, poise break, charged heavy, glide strike, burrow uppercut). Not promoted. See docs/pilots/little-fox-neon.md section 7.
+- [Grok] Content pass on `cloud/lf-content`: Bellmeadow, Saltglass Reach, optional Hush Grove, six creatures including the Salt Hart, Scent Trail, Cloud Hop, and fox animation polish. Not promoted. See docs/pilots/little-fox-neon.md section 11.
 
 ## Changelog
 
@@ -143,6 +145,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-12-01 | Grok, for Kyle | Little Fox Neon content proposal on `cloud/lf-content`: Bellmeadow, Saltglass Reach, optional Hush Grove, six creatures including the Salt Hart, Scent Trail and Cloud Hop, fox animation polish. Proposal only; see docs/pilots/little-fox-neon.md section 11. No spec text locked. |
 | 2026-12-01 | Kimi bees, for Kyle | Little Fox Neon pilot: ten-step quest chain in ability gate order, objective tracker, waypoint arrow, saved quest progress. Proposal only; see docs/pilots/little-fox-neon.md. |
 | 2026-12-01 | Kimi bees, for Kyle | Little Fox Neon pilot: zone table and five gated wings, four new creatures, a prop kit, synthesized adaptive music and layered effects. Proposal only; see docs/pilots/little-fox-neon.md. |
 | 2026-12-01 | Grok, for Kyle | Pilot B2 proposal only, still on `pilot/little-fox-neon`: light/heavy attacks, combo routes, poise break, charged heavy, glide strike, burrow uppercut. Research appended to docs/pilots/RESEARCH-grok-pass.md. No other spec text locked |

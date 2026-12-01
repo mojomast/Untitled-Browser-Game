@@ -30,6 +30,9 @@ export const SHRINES: readonly ShrineDef[] = [
   { id: 'mire', name: 'Mire shrine', x: 32, z: 14 },
   { id: 'cliffs', name: 'Cliffs shrine', x: 33, z: -11 },
   { id: 'hollow', name: 'Hollow shrine', x: 0, z: -38 },
+  { id: 'bellmead', name: 'Bellmeadow shrine', x: 4.6, z: 30.2 },
+  { id: 'saltglass', name: 'Saltglass shrine', x: 36.4, z: 35.8 },
+  { id: 'hush', name: 'Hush shrine', x: -23.2, z: -8.4 },
 ];
 
 export const SOIL_GATE = { x: -7.25, z: 20.15, r: 0.82 };

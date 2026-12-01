@@ -26,6 +26,9 @@ const THEMES: Record<string, Theme> = {
   keeper: { id: 'keeper', bpm: 88, root: 48, scale: [0, 2, 3, 5, 6, 8, 10], mood: 'dusk' },
   boss: { id: 'boss', bpm: 140, root: 45, scale: [0, 1, 3, 5, 7, 8, 10], mood: 'dusk' },
   title: { id: 'title', bpm: 92, root: 57, scale: [0, 2, 4, 7, 9], mood: 'sunshower' },
+  bellmead: { id: 'bellmead', bpm: 96, root: 64, scale: [0, 2, 4, 7, 9], mood: 'morning' },
+  saltglass: { id: 'saltglass', bpm: 80, root: 52, scale: [0, 2, 3, 7, 8], mood: 'moonlit' },
+  hush: { id: 'hush', bpm: 66, root: 50, scale: [0, 2, 3, 5, 7, 10], mood: 'dusk' },
 };
 
 const FALLBACK: Theme = THEMES.court;

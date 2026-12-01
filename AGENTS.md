@@ -29,12 +29,13 @@ On this branch:
 - Combat: light and heavy (plus a charged heavy), routes LLL / LLH / HH / HL, a 145 ms buffer, and dodge/burrow/pounce cancels. The combo pill shows the score multiplier and the route. Finishers and poise breaks add score on top of combo, charm, and modifier multipliers. Enemies and the Gloam Keeper have a poise bar; a break is a punish window with hit-stop, flash, knockback, and rumble. Sight marks a weak point, a glide can land a strike, and a burrow can end in an uppercut.
 - Headless Chrome on the WebGL2 fallback is the verification path (`window.__FOX_PILOT__.setSimPad`). Native hardware WebGPU and a physical gamepad remain to be smoke-tested outside SwiftShader.
 - `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-neon/` builds cleanly with relative paths for GitHub Pages preview publishing.
+- Content proposal on `cloud/lf-content` (not a locked direction): Bellmeadow (pounce, south of the fen), Saltglass Reach (sight, south of the mire, Salt Hart guardian), and optional Hush Grove (burrow, behind the orchard). Six creatures — Pollen Bumble, Mossbell Toad, Cinder Newt, Ribbon Hare, Song Cricket, Salt Hart — with journal notes. Scent Trail and Cloud Hop are save flags on `little-fox-neon-v1`, not new traversal gates. The fox has a richer tail sway, ear flicks, jump squash-and-stretch, and dust puffs. `npm test` runs `tests/*.test.mjs`.
 
 Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/. This branch does not merge to `main` automatically; it is open as a draft PR for review.
 
 ## Next up
 
-Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and on a physical gamepad (hot-plug, rumble, both layouts, light on RT, heavy on RB). Then a human playtest of combat feel (light/heavy timing, the combo routes, poise break on the Keeper, parry window, Dash-Strike, Pounce, Burrow uppercut, Sight mark, glide strike, Moss Warden Phase-2, Charm/Synergy and modifier balance) before deciding whether to promote any piece into `SPEC.md`.
+Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and on a physical gamepad (hot-plug, rumble, both layouts, light on RT, heavy on RB). Then a human playtest of the new wings (Bellmeadow water gate, Saltglass veil and Salt Hart, the hush burrow, Scent Trail, Cloud Hop on the glass crack) and of combat feel (light/heavy timing, the combo routes, poise break on the Keeper and the Hart, parry window, Dash-Strike, Pounce, Burrow uppercut, Sight mark, glide strike, Moss Warden Phase-2, Charm/Synergy and modifier balance) before deciding whether to promote any piece into `SPEC.md`.
 
 ## Commands
 

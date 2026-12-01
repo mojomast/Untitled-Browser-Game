@@ -277,6 +277,9 @@ export const AREA_CARDS: Record<string, { title: string; subtitle: string }> = {
   mire: { title: 'Starlit Mire', subtitle: 'The drowned observatory still holds the stars' },
   cliffs: { title: 'Kite Cliffs', subtitle: 'Ribbon bells sing above the highest ledge' },
   hollow: { title: 'Ember Hollow', subtitle: 'An ancient hearth tree cradles the last embers' },
+  bellmead: { title: 'Bellmeadow', subtitle: 'Milkweed bells ring over a butter-yellow marsh' },
+  saltglass: { title: 'Saltglass Reach', subtitle: 'A cracked salt mirror hides the sleeping hart' },
+  hush: { title: 'Hush Grove', subtitle: 'A quiet grove behind the orchard burrow' },
 };
 
 export const BARKS: Record<string, readonly string[]> = {

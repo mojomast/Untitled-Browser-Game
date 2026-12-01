@@ -41,6 +41,7 @@ import {
   type Projectile,
 } from './enemies';
 import { spawnGlowcap, spawnMole, spawnStag, spawnThornling, setTeleScale as setNewFoeTeleScale } from './foes2';
+import { clearWildDefeats, isContentKind, setWildTeleScale, spawnContentFoe } from './foes3';
 import { createPlayer, resetPlayer, updatePlayer } from './player';
 import {
   computeRank,
@@ -117,7 +118,7 @@ function audioVolume(value: number | undefined): number {
   return Math.min(1, Math.max(0, value));
 }
 
-const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow']);
+const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow', 'bellmead', 'saltglass', 'hush']);
 const QUEST_NAV_CELL = 1;
 const QUEST_IDS = QUESTS.map((quest) => quest.id);
 const QUEST_ENTRANCES: Record<string, { x: number; z: number }> = {
@@ -141,6 +142,12 @@ const QUEST_ENTRANCES: Record<string, { x: number; z: number }> = {
   'cliffs>boss': { x: 25.5, z: -5.8 },
   'gloam>hollow': { x: -4.35, z: -27 },
   'hollow>gloam': { x: -4.35, z: -31 },
+  'fen>bellmead': { x: 0, z: 27.3 },
+  'bellmead>fen': { x: 0, z: 27.8 },
+  'mire>saltglass': { x: 32, z: 22.5 },
+  'saltglass>mire': { x: 32, z: 23.5 },
+  'orchard>hush': { x: -28, z: 1.1 },
+  'hush>orchard': { x: -28, z: -2.2 },
 };
 
 function wingAt(x: number, z: number) {
@@ -194,6 +201,8 @@ export interface PilotSnapshot {
   burrow: boolean;
   sight: boolean;
   glide: boolean;
+  scent: boolean;
+  hop: boolean;
   soil: boolean;
   bridge: boolean;
   gloam: boolean;
@@ -303,6 +312,7 @@ export function createPilot(
   let audioZone = '';
   let bossFightHeard = false;
   let keeperFightHeard = false;
+  let hartFightHeard = false;
   const build = new BuildState();
   const pipeline = createPipeline(renderer, scene, rig.camera, selected, atmo, initialQuality, mood);
 
@@ -389,12 +399,12 @@ export function createPilot(
       kills: codexSave.kills,
       areas: codexSave.areas,
       secrets: store.data.secrets,
-      upgrades: unlockedAbilities(),
+      upgrades: upgradeIds(),
     };
   }
 
   function journalTotals(): { areas: number; secrets: number; upgrades: number } {
-    return { areas: AREA_TOTAL, secrets: SECRET_TOTAL, upgrades: 4 };
+    return { areas: AREA_TOTAL, secrets: SECRET_TOTAL, upgrades: 6 };
   }
 
   function evaluateAchievements(): void {
@@ -523,6 +533,7 @@ export function createPilot(
     runMods = ngPlus(difficulty(codexSave.difficulty), codexSave.cycle);
     setEnemyTeleScale(runMods.teleScale);
     setNewFoeTeleScale(runMods.teleScale);
+    setWildTeleScale(runMods.teleScale);
     setFoeDamageScale(runMods.foeDamage);
     for (const actor of actors) scaleActor(actor);
     syncPacingExtras();
@@ -773,6 +784,13 @@ export function createPilot(
     return have;
   }
 
+  function upgradeIds(): string[] {
+    const ids: string[] = [...unlockedAbilities()];
+    if (store.data.scentUnlocked) ids.push('scent');
+    if (store.data.hopUnlocked) ids.push('hop');
+    return ids;
+  }
+
   function currentQuestZone(): string {
     const direct = zoneAt(player.x, player.z);
     if (direct !== 'wild') return direct;
@@ -838,7 +856,14 @@ export function createPilot(
     player.burrowEnabled = store.data.burrowUnlocked;
     player.sightEnabled = store.data.sightUnlocked;
     player.glideEnabled = store.data.glideUnlocked;
+    player.hopEnabled = store.data.hopUnlocked;
+    player.scentEnabled = store.data.scentUnlocked;
     world.tender.taught = store.data.sightUnlocked;
+    for (const upgrade of world.dressing.upgrades) {
+      const owned = upgrade.id === 'scent' ? store.data.scentUnlocked : store.data.hopUnlocked;
+      upgrade.taken = owned;
+      upgrade.mesh.visible = !owned;
+    }
   }
 
   function shortcutFlags() {
@@ -962,6 +987,7 @@ export function createPilot(
       const foeScore: Record<string, number> = {
         boss: 400,
         keeper: 280,
+        hart: 320,
         beetle: 140,
         wisp: 120,
         sprite: 120,
@@ -972,6 +998,7 @@ export function createPilot(
       addScore(foeScore[actor.kind] ?? 65);
       const foeShards: Record<string, number> = { boss: 15, keeper: 8, beetle: 4, lurker: 3, sprite: 3, wisp: 3, snapper: 3, moth: 2 };
       addShards(foeShards[actor.kind] ?? 2);
+      if (actor.kind === 'hart') hud.say('The Salt Hart settles back into the mirror.', 2.6);
       if (actor.kind === 'keeper' && !store.data.glideUnlocked) {
         store.data.glideUnlocked = true;
         store.save();
@@ -1246,6 +1273,7 @@ export function createPilot(
       else if (spot.kind === 'mole') actors.push(spawnMole(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'stag') actors.push(spawnStag(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'glowcap') actors.push(spawnGlowcap(scene, selected, spot.x, spot.z, atmo));
+      else if (isContentKind(spot.kind)) actors.push(spawnContentFoe(scene, selected, spot.kind, spot.x, spot.z, atmo));
       else actors.push(spawnSprite(scene, selected, spot.x, spot.z, atmo));
     }
     if (modifier === 'swarm') {
@@ -1333,6 +1361,7 @@ export function createPilot(
     audio.setPaused(false);
     bossFightHeard = false;
     keeperFightHeard = false;
+    hartFightHeard = false;
     victoryRecorded = false;
     endingQueued = false;
     endingRunning = false;
@@ -1352,6 +1381,7 @@ export function createPilot(
     actors.length = 0;
     pacingActors.clear();
     clearProjectiles(scene, projectiles);
+    clearWildDefeats();
     resetWorld(world);
     syncLoreVisibility();
     applyShortcuts(world, shortcutFlags());
@@ -1829,6 +1859,8 @@ export function createPilot(
       softCircles,
       gapCircles,
       world.launches,
+      world.dressing.hopCracks,
+      world.dressing.hopPads,
     );
 
     if (stepped.attacked) {
@@ -2144,7 +2176,7 @@ export function createPilot(
           sparks.burst(relic.x, 0.65, relic.z, 18, '#ffe27a');
           sparks.ring(relic.x, relic.z, 2.4, '#ffe27a', 0.45);
           hud.say(`Secret Relic Found: ${relic.name} (${relicsFound}/${RELIC_GOAL})!`, 3.0);
-        } else if (build.has('compass') && d < 6.5) {
+        } else if ((player.scentEnabled || build.has('compass')) && d < 6.5) {
           compassTimer += dt;
           if (compassTimer > 1.8) {
             compassTimer = 0;
@@ -2152,6 +2184,33 @@ export function createPilot(
           }
         }
       }
+
+      for (const upgrade of world.dressing.upgrades) {
+        if (upgrade.taken || Math.hypot(player.x - upgrade.x, player.z - upgrade.z) > 1.05) continue;
+        upgrade.taken = true;
+        upgrade.mesh.visible = false;
+        if (upgrade.id === 'scent') store.data.scentUnlocked = true;
+        else store.data.hopUnlocked = true;
+        store.save();
+        syncAbilities();
+        audio.ability();
+        audio.stinger('ability');
+        sparks.burst(upgrade.x, 0.6, upgrade.z, 14, upgrade.id === 'scent' ? '#ffe7a2' : '#d7f4ff');
+        hud.say(
+          upgrade.id === 'scent'
+            ? 'Scent Trail. Secrets and the hush mound leave a sweet thread.'
+            : 'Cloud Hop. Stand on a pale stone and press glide to hop a crack.',
+          3.4,
+        );
+      }
+
+      const scentTargets = [
+        ...world.relics.filter((relic) => !relic.taken).map((relic) => ({ x: relic.x, z: relic.z, active: true })),
+        ...world.lorePages.filter((page) => !page.taken).map((page) => ({ x: page.x, z: page.z, active: true })),
+        { x: world.dressing.hushGate.x, z: world.dressing.hushGate.z, active: !store.data.burrowUnlocked || player.scentEnabled },
+      ];
+      world.dressing.scent.update(player.scentEnabled, player.x, player.z, scentTargets, runTime);
+      world.dressing.scent.hush.visible = player.scentEnabled;
 
       // Pond and fen footsteps ripple
       const nearPond = Math.hypot(player.x + 2.65, player.z - 3.6) < 2.6;
@@ -2414,6 +2473,7 @@ export function createPilot(
     combatInput.playerHpFrac = Math.max(0, player.hp) / Math.max(1, player.maxHp);
     let bossFightNow = false;
     let keeperFightNow = false;
+    let hartFightNow = false;
     for (const actor of actors) {
       if (!actor.alive) continue;
       const distance = Math.hypot(actor.x - player.x, actor.z - player.z);
@@ -2426,6 +2486,9 @@ export function createPilot(
       } else if (actor.kind === 'keeper') {
         combatInput.bossActive = true;
         keeperFightNow = true;
+      } else if (actor.kind === 'hart') {
+        combatInput.bossActive = true;
+        hartFightNow = true;
       }
     }
     if (bossFightNow && !bossFightHeard) {
@@ -2434,6 +2497,10 @@ export function createPilot(
     }
     if (keeperFightNow && !keeperFightHeard) {
       keeperFightHeard = true;
+      audio.stinger('boss');
+    }
+    if (hartFightNow && !hartFightHeard) {
+      hartFightHeard = true;
       audio.stinger('boss');
     }
     audio.setIntensity(calmLeft > 0 ? 0 : combatLevel(combatInput));
@@ -2455,6 +2522,7 @@ export function createPilot(
       player.swingPulse,
     );
     ambientParticles.update(renderer, realDt, player.x, player.z, true);
+    world.dressing.critters.update(clock);
 
     const shake = feel.offset();
     const camRes = updateRig(
@@ -2483,10 +2551,12 @@ export function createPilot(
 
     const boss = actors.find((a) => a.kind === 'boss' && a.alive);
     const keeper = actors.find((a) => a.kind === 'keeper' && a.alive && a.aggro);
-    const meter = keeper ?? boss;
+    const hart = actors.find((a) => a.kind === 'hart' && a.alive && a.aggro);
+    const showHart = Boolean(hart) && !keeper && !(boss && boss.aggro);
+    const meter = keeper ?? (showHart ? hart : boss);
     hud.setHearts(player.hp, player.maxHp);
     hud.setBoss(
-      keeper ? 'Gloam Keeper' : boss && boss.aggro ? 'Moss Warden' : null,
+      keeper ? 'Gloam Keeper' : showHart ? 'Salt Hart' : boss && boss.aggro ? 'Moss Warden' : null,
       meter ? meter.hp / meter.maxHp : 0,
       meter && meter.poiseMax > 0 ? meter.poise / meter.poiseMax : null,
       meter?.state === 'stunned',
@@ -2609,6 +2679,8 @@ export function createPilot(
       burrow: player.burrowEnabled,
       sight: player.sightEnabled,
       glide: player.glideEnabled,
+      scent: player.scentEnabled,
+      hop: player.hopEnabled,
       soil: world.soilOpen,
       bridge: world.bridgeOpen,
       gloam: world.gloamOpen,

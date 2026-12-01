@@ -204,6 +204,27 @@ export const KITS: Record<string, PropReq[]> = {
     { kind: 'crystal', count: 8, radius: 0.45 },
     { kind: 'ghost_lantern', count: 4, radius: 0.4 },
   ],
+  bellmead: [
+    { kind: 'flower_patch', count: 8, radius: 0.42 },
+    { kind: 'reed', count: 8, radius: 0.35 },
+    { kind: 'cattail', count: 6, radius: 0.3 },
+    { kind: 'wind_chime', count: 4, radius: 0.35 },
+    { kind: 'mushroom', count: 6, radius: 0.28 },
+  ],
+  saltglass: [
+    { kind: 'crystal', count: 8, radius: 0.42 },
+    { kind: 'lantern_post', count: 3, radius: 0.3 },
+    { kind: 'lily_pad', count: 6, radius: 0.4 },
+    { kind: 'fern', count: 6, radius: 0.4 },
+    { kind: 'stone_fox_statue', count: 1, radius: 0.8 },
+  ],
+  hush: [
+    { kind: 'fern', count: 8, radius: 0.42 },
+    { kind: 'mushroom', count: 8, radius: 0.28 },
+    { kind: 'stump', count: 3, radius: 0.55 },
+    { kind: 'mossy_rock', count: 5, radius: 0.5 },
+    { kind: 'berry_bush', count: 4, radius: 0.5 },
+  ],
 };
 
 export function kitFor(zone: string): PropReq[] {

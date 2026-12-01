@@ -29,6 +29,9 @@ export const AREA_NAMES: Readonly<Record<string, string>> = {
   mire: 'Starlit Mire',
   cliffs: 'Kite Cliffs',
   hollow: 'Ember Hollow',
+  bellmead: 'Bellmeadow',
+  saltglass: 'Saltglass Reach',
+  hush: 'Hush Grove',
 };
 
 const AREA_IDS = [
@@ -43,6 +46,9 @@ const AREA_IDS = [
   'mire',
   'cliffs',
   'hollow',
+  'bellmead',
+  'saltglass',
+  'hush',
 ];
 
 /**
@@ -155,6 +161,30 @@ export const LORE: readonly LorePage[] = [
     x: 5.9,
     z: -43.1,
   },
+  {
+    id: 'bellmead-bell',
+    area: 'bellmead',
+    title: 'Milkweed Bell Note',
+    body: 'Tied to a bell clapper: "The butter marsh rings for a kind paw. Follow the sweet thread. It knows where the quiet grove is hiding."',
+    x: 2.2,
+    z: 36.2,
+  },
+  {
+    id: 'saltglass-mirror',
+    area: 'saltglass',
+    title: 'Salt Mirror Shard',
+    body: 'Etched on a salt shard: "The hart sleeps until the veil is parted. Step out of the painted rings. The glass crack is only a shortcut."',
+    x: 26.2,
+    z: 36.2,
+  },
+  {
+    id: 'hush-grove',
+    area: 'hush',
+    title: 'Hush Grove Marker',
+    body: 'Scratched under moss: "Burrowers may pass. The cloud stones hop a crack and nothing wider. The fox keeps this grove quiet."',
+    x: -33.2,
+    z: -6.2,
+  },
 ];
 
 const JOURNAL_KEYS = [
@@ -171,6 +201,12 @@ const JOURNAL_KEYS = [
   'mole',
   'stag',
   'glowcap',
+  'bumble',
+  'toad',
+  'newt',
+  'hare',
+  'cricket',
+  'hart',
 ];
 
 /**
@@ -268,6 +304,48 @@ export const JOURNAL: Record<string, { notes: readonly [string, string, string] 
       'A small, luminous cap that walks on pale roots and hums to its kin.',
       'It pulses brighter and reaches toward its pack before a shielding hum begins.',
       'Kill the glowing support before it shields its pack; the hum dies with the cap.',
+    ],
+  },
+  bumble: {
+    notes: [
+      'A round pollen bee that drifts over the milkweed and sneezes in gold.',
+      'It swells and paints a circle on the grass before the puff pops.',
+      'Step out of the swelling pollen puff, then tap it while it wheezes.',
+    ],
+  },
+  toad: {
+    notes: [
+      'A low mossy toad that treats every footstep as a drum to answer.',
+      'It crouches, the painted circle widens, and then the whole body slams.',
+      'Leave the painted slam circle and answer with a heavy strike.',
+    ],
+  },
+  newt: {
+    notes: [
+      'A cinder-bellied newt that keeps its distance and aims with its tail.',
+      'The tail glows and a bright line lies on the ground before the ember flies.',
+      'Sidestep the glowing tail line or bat the ember back with a swing.',
+    ],
+  },
+  hare: {
+    notes: [
+      'A ribbon-eared hare that bolts in one straight, honest line.',
+      'Both ears fold flat a breath before it commits to the dash.',
+      'The ears flatten before the dash. Step aside and punish the stumble.',
+    ],
+  },
+  cricket: {
+    notes: [
+      'A small singer that stays near its tuft and mends whoever can hear it.',
+      'The wings blur and a wide ring grows before the note lands.',
+      'Silence the song before the ring mends its friends and nips your paws.',
+    ],
+  },
+  hart: {
+    notes: [
+      'The guardian of Saltglass Reach, pale as salt and patient as stone.',
+      'Its antlers brighten before a sweep, and a wide ring warns of the stomp.',
+      'Back out of the antler sweep, then leave the stomp ring and strike.',
     ],
   },
 };
