@@ -3,6 +3,9 @@
 import { loadBinds, pulseRumble, radial, type Action, type Binds } from './pad';
 import type { TouchAction } from './core/types.ts';
 import { detectScheme, glyphFor } from './qol';
+import type { Buttons, InputSource } from './ports/input.ts';
+
+export type { Buttons } from './ports/input.ts';
 
 type GlyphScheme = 'keyboard' | 'xbox' | 'playstation';
 type GlyphPref = 'auto' | GlyphScheme;
@@ -49,41 +52,9 @@ function isBinds(value: Binds | Record<string, string[]>): value is Binds {
 export type PadInject = { buttons: boolean[]; axes: number[] };
 export type CaptureEvent = { kind: 'key'; code: string } | { kind: 'pad'; index: number };
 
-export type Buttons = {
-  attack: boolean;
-  heavy: boolean;
-  dodge: boolean;
-  spin: boolean;
-  javelin: boolean;
-  swapWeapon: boolean;
-  interact: boolean;
-  restart: boolean;
-  grade: boolean;
-  quality: boolean;
-  shake: boolean;
-  mute: boolean;
-  start: boolean;
-  pick1: boolean;
-  pick2: boolean;
-  pick3: boolean;
-  menuLeft: boolean;
-  menuRight: boolean;
-  menuConfirm: boolean;
-  menuUp: boolean;
-  menuDown: boolean;
-  riposte: boolean;
-  grapple: boolean;
-  map: boolean;
-  pause: boolean;
-  /** Gamepad Start, separate from Escape so the title screen can begin a run. */
-  startBtn: boolean;
-  pick4: boolean;
-  journal: boolean;
-};
-
 export type { TouchAction } from './core/types.ts';
 
-export class Input {
+export class Input implements InputSource {
   private held = new Set<string>();
   private pressed = new Set<string>();
   private canvas: HTMLElement | null = null;
