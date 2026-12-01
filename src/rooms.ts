@@ -13,6 +13,7 @@ import type { Bank } from './assets';
 import { createBillboard, type SpriteRig } from './billboard';
 import type { AABB } from './collision';
 import { createEnemy, type BossVariant, type Enemy, type EnemyKind } from './enemy';
+import { attachFoeModel } from './foemodels';
 import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
 import type { QualityTier } from './particles';
 import type { SeededRng } from './rng';
@@ -192,6 +193,8 @@ export function disposeRoom(scene: Scene, room: BuiltRoom | null): void {
   if (!room) return;
   scene.remove(room.group);
   for (const e of room.enemies) {
+    e.model?.dispose();
+    e.model = null;
     scene.remove(e.rig.mesh);
     scene.remove(e.lane.mesh);
     scene.remove(e.disc.mesh);
@@ -221,34 +224,41 @@ export function spawnFoe(
 ): Enemy {
   const variant = opts?.variant ?? 'sovereign';
   const tex =
-    kind === 'skeleton' || kind === 'shade' || kind === 'lancer' ? bank.skeleton
-      : kind === 'wisp' || kind === 'moth' || kind === 'chanter' ? bank.wisp
-        : kind === 'golem' || kind === 'seneschal' || (kind === 'boss' && variant === 'warden') ? bank.golem
+    kind === 'skeleton' || kind === 'shade' || kind === 'lancer' || kind === 'hexer' ? bank.skeleton
+      : kind === 'wisp' || kind === 'moth' || kind === 'chanter' || kind === 'sentinel' ? bank.wisp
+        : kind === 'golem' || kind === 'seneschal' || kind === 'gargoyle' || (kind === 'boss' && variant === 'warden') ? bank.golem
           : bank.beetle;
   const w = kind === 'boss' ? (variant === 'warden' ? 2.2 : 2.35)
     : kind === 'seneschal' ? 2.05
-      : kind === 'golem' || kind === 'bulwark' ? 1.72
-        : kind === 'shade' ? 1.16
-          : kind === 'skeleton' || kind === 'lancer' ? 1.12
-            : kind === 'moth' ? 1.08
-              : kind === 'wisp' || kind === 'chanter' ? 1.05
-                : 1.24;
+      : kind === 'gargoyle' ? 1.62
+        : kind === 'golem' || kind === 'bulwark' ? 1.72
+          : kind === 'shade' ? 1.16
+            : kind === 'skeleton' || kind === 'lancer' || kind === 'hexer' ? 1.12
+              : kind === 'sentinel' ? 1.1
+                : kind === 'moth' ? 1.08
+                  : kind === 'wisp' || kind === 'chanter' ? 1.05
+                    : kind === 'mite' ? 0.68
+                      : 1.24;
   const h = kind === 'boss' ? (variant === 'warden' ? 2.55 : 2.4)
     : kind === 'seneschal' ? 2.35
-      : kind === 'golem' || kind === 'bulwark' ? 1.92
-        : kind === 'shade' ? 1.58
-          : kind === 'skeleton' || kind === 'lancer' ? 1.52
-            : kind === 'moth' ? 1.22
-              : kind === 'wisp' || kind === 'chanter' ? 1.28
-                : 1.26;
+      : kind === 'gargoyle' ? 1.82
+        : kind === 'golem' || kind === 'bulwark' ? 1.92
+          : kind === 'shade' ? 1.58
+            : kind === 'skeleton' || kind === 'lancer' || kind === 'hexer' ? 1.52
+              : kind === 'sentinel' ? 1.35
+                : kind === 'moth' ? 1.22
+                  : kind === 'wisp' || kind === 'chanter' ? 1.28
+                    : kind === 'mite' ? 0.72
+                      : 1.26;
   const rig = createBillboard(tex, 3, 4, w, h, {
-    roughness: kind === 'golem' || variant === 'warden' ? 0.9 : 0.65,
-    metalness: kind === 'beetle' || kind === 'boss' ? 0.25 : 0.08,
+    roughness: kind === 'gargoyle' ? 0.94 : kind === 'sentinel' ? 0.28 : kind === 'mite' ? 0.45 : kind === 'golem' || variant === 'warden' ? 0.9 : 0.65,
+    metalness: kind === 'sentinel' ? 0.5 : kind === 'beetle' || kind === 'boss' ? 0.25 : 0.08,
   });
   rig.mesh.position.set(x, 0, z);
   scene.add(rig.mesh);
   const hpScale = opts?.hpScale ?? (1 + room.blueprint.index * 0.14);
   const enemy = createEnemy(kind, x, z, rig, room.bounds, opts?.elite ?? false, hpScale, variant);
+  enemy.model = attachFoeModel(kind, rig.mesh);
   scene.add(enemy.lane.mesh);
   scene.add(enemy.disc.mesh);
   room.enemies.push(enemy);
@@ -624,6 +634,13 @@ export function buildRoom(
       variant: ek === 'boss' && rules.ashWarden ? 'warden' : 'sovereign',
     });
   };
+  const spawnMitePack = (cx: number, cz: number) => {
+    const count = 3 + Math.floor(rng.next() * 3);
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count;
+      spawnEnemy('mite', cx + Math.cos(angle) * 0.8, cz + Math.sin(angle) * 0.8);
+    }
+  };
 
   if (kind === 'courtyard') {
     addWaterPool(-6.8, 0.5, 3.4, 5.2, false);
@@ -644,6 +661,8 @@ export function buildRoom(
     // Gentle onboarding skirmish: 1 beetle + 1 skeleton framed in view
     spawnEnemy('beetle', -3.2, -0.4);
     spawnEnemy('skeleton', 3.1, -0.8);
+    spawnEnemy('gargoyle', -9.4, -4.8);
+    spawnMitePack(0, -4.8);
   } else if (kind === 'crypt') {
     addWaterPool(0, -0.5, 4.4, 6.2, false);
     addPillar(-5.4, 2.2);
@@ -658,6 +677,7 @@ export function buildRoom(
     spawnEnemy('skeleton', -5.6, -0.6);
     spawnEnemy('skeleton', 5.6, -0.6);
     spawnEnemy('wisp', 0, -5.2);
+    spawnEnemy('hexer', 0, -7.2);
     if (blueprint.index >= 2) spawnEnemy('beetle', 3.6, -4.4);
   } else if (kind === 'forge') {
     // Glowing TSL lava trenches flanking the central bridge
@@ -677,6 +697,8 @@ export function buildRoom(
     spawnEnemy('beetle', -1.8, -2.5);
     spawnEnemy('wisp', -2.8, -5.8);
     spawnEnemy('wisp', 2.8, -5.8);
+    spawnEnemy('gargoyle', -9.2, -6.5);
+    spawnMitePack(0, 1.8);
     if (blueprint.index >= 2) spawnEnemy('golem', 0, -4.2);
   } else if (kind === 'puzzle') {
     // Classic Pilot E push-crate vault room + small guard squad
@@ -730,6 +752,7 @@ export function buildRoom(
 
     spawnEnemy('beetle', -3.2, -1.2);
     spawnEnemy('skeleton', -1.8, -4.8);
+    spawnEnemy('sentinel', -8.2, -6.4);
   } else if (kind === 'sanctuary') {
     // Calm breather room: glowing campfire, swaying lantern trees, sacred altar
     addWaterPool(-7.4, -2.5, 3.6, 5.2, false);
@@ -759,6 +782,8 @@ export function buildRoom(
     spawnEnemy('golem', 0, -2.6, true);
     spawnEnemy('wisp', -4.2, -6.2);
     spawnEnemy('wisp', 4.2, -6.2);
+    spawnEnemy('hexer', -6.3, -1.8);
+    spawnEnemy('sentinel', 6.3, -1.8);
   } else if (kind === 'boss') {
     // Grand Sovereign's Sanctum: lava corners + four arena pillars + volumetric gold shafts
     addLavaChannel(-9.6, -7.8, 3.6, 4.2);
@@ -790,6 +815,8 @@ export function buildRoom(
 
   if (blueprint.squad === 'seneschal' || blueprint.squad === 'empty') {
     for (const foe of enemies.splice(0, enemies.length)) {
+      foe.model?.dispose();
+      foe.model = null;
       scene.remove(foe.rig.mesh);
       scene.remove(foe.lane.mesh);
       scene.remove(foe.disc.mesh);

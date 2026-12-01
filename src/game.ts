@@ -992,7 +992,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       finisher?: string;
     },
   ) => {
-    if (!enemy.alive || !room) return;
+    if (!enemy.alive || !room || (enemy.kind === 'gargoyle' && !enemy.awake)) return;
 
     // Elemental status application BEFORE crit evaluation
     const wasChilled = enemy.chillT > 0;
@@ -1029,6 +1029,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (optsHit.isDashStrike && (enemy.kind === 'shade' || enemy.kind === 'moth')) dmg += 1;
     if (enemy.kind === 'moth' && optsHit.source === 'javelin') dmg += 1;
     if (optsHit.charged && (enemy.kind === 'golem' || enemy.kind === 'boss' || enemy.kind === 'seneschal')) dmg += 1;
+    if (enemy.kind === 'gargoyle' && enemy.state === 'recover' && optsHit.heavy) dmg = Math.max(dmg + 1, Math.round(dmg * 1.5));
     if (enemy.broken) dmg = Math.max(dmg + 1, Math.round(dmg * 1.5));
     if (optsHit.source !== 'lava') dmg = Math.max(1, Math.round(dmg * oathById(oathId).damageMult));
     if (critRoll && optsHit.source !== 'lava' && optsHit.source !== 'shatter') {
@@ -1133,6 +1134,8 @@ export async function createGame(hud: Hud): Promise<Game> {
   const handleEnemyDeath = (enemy: Enemy) => {
     if (settledDeaths.has(enemy.id)) return;
     settledDeaths.add(enemy.id);
+    enemy.model?.dispose();
+    enemy.model = null;
     killsCount += 1;
     killHealCounter += 1;
     const baseScore = enemy.kind === 'boss' ? 1000
@@ -1327,7 +1330,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       );
 
       // Enemy knocked into lava takes sizzling bonus damage
-      if (enemy.alive && enemy.kind !== 'wisp' && enemy.invuln <= 0 && hitsAny(enemy.x, enemy.z, enemy.r * 0.5, room.lavaZones)) {
+      if (enemy.alive && enemy.kind !== 'wisp' && (enemy.kind !== 'gargoyle' || enemy.awake) && enemy.invuln <= 0 && hitsAny(enemy.x, enemy.z, enemy.r * 0.5, room.lavaZones)) {
         damageEnemy(enemy, 2, 0, 0, { knockMult: 0.1, source: 'lava' });
         particles.emitBurst(enemy.x, 0.4, enemy.z, 10, 'ember', 0xff6218, 3.5);
       }
@@ -1421,7 +1424,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       const dist = Math.hypot(dx, dz);
 
       // Charge contact
-      if (enemy.touchCd <= 0 && dist <= player.r + enemy.r && enemy.state === 'charge') {
+      if (enemy.touchCd <= 0 && dist <= player.r + enemy.r && enemy.state === 'charge' && enemy.teleKind !== 'dive') {
         const dirX = dist > 0.001 ? dx / dist : enemy.facingX;
         const dirZ = dist > 0.001 ? dz / dist : enemy.facingZ;
         if (applyPlayerHurt(enemy.kind === 'boss' ? 2 : 1, dirX, dirZ, enemy.kind === 'boss' ? 8 : 5.5)) {
@@ -1453,6 +1456,25 @@ export async function createGame(hud: Hud): Promise<Game> {
             life: 2.8,
           });
         }
+      } else if (enemy.cue === 'hex') {
+        audio.bolt();
+        spawn(impacts, enemy.mineX, 0.35, enemy.mineZ, 0.28, 0, 0xb568ff, 1.45);
+        particles.emitBurst(enemy.mineX, 0.35, enemy.mineZ, 18, 'spark', 0xb568ff, 4.8);
+        const hd = Math.hypot(player.x - enemy.mineX, player.z - enemy.mineZ);
+        if (player.alive && hd < 1.4) {
+          const dirX = hd > 0.001 ? (player.x - enemy.mineX) / hd : 0;
+          const dirZ = hd > 0.001 ? (player.z - enemy.mineZ) / hd : 1;
+          applyPlayerHurt(1, dirX, dirZ, 4.8);
+        }
+      } else if (enemy.cue === 'beam') {
+        audio.bolt();
+        spawn(bolts, enemy.x + enemy.attackX * 0.8, 0.9, enemy.z + enemy.attackZ * 0.8, 0.2, 0, 0x78eaff, 1.1);
+        particles.emitBurst(enemy.x + enemy.attackX * 1.2, 0.85, enemy.z + enemy.attackZ * 1.2, 12, 'spark', 0x78eaff, 4.2);
+        const along = dx * enemy.attackX + dz * enemy.attackZ;
+        const lateral = Math.abs(dx * enemy.attackZ - dz * enemy.attackX);
+        if (player.alive && along > 0 && along <= 10.8 && lateral <= player.r + 0.28 && lineClear(enemy.x, enemy.z, player.x, player.z, movers)) {
+          applyPlayerHurt(1, enemy.attackX, enemy.attackZ, 5.4);
+        }
       } else if (enemy.cue === 'novaBolts') {
         audio.roar();
         const count = 8;
@@ -1474,7 +1496,14 @@ export async function createGame(hud: Hud): Promise<Game> {
         addShake(0.32);
         audio.hit();
         particles.emitBurst(enemy.x, 0.25, enemy.z, 20, 'ember', 0xff9933, 5.2);
-        if (enemy.kind === 'boss') {
+        if (enemy.kind === 'gargoyle') {
+          const gd = Math.hypot(player.x - enemy.mineX, player.z - enemy.mineZ);
+          if (player.alive && gd < 1.7) {
+            const dirX = gd > 0.001 ? (player.x - enemy.mineX) / gd : 0;
+            const dirZ = gd > 0.001 ? (player.z - enemy.mineZ) / gd : 1;
+            applyPlayerHurt(1, dirX, dirZ, 6.4);
+          }
+        } else if (enemy.kind === 'boss') {
           // Boss shockwave annulus: safe up close!
           if (dist > 1.15 && dist < 3.65) {
             const dirX = dist > 0.001 ? dx / dist : 0;
@@ -1516,6 +1545,10 @@ export async function createGame(hud: Hud): Promise<Game> {
         audio.shieldBlock();
         floatAt(enemy.x, 1.6, enemy.z, 'BLOCKED', 'hurt');
         particles.emitBurst(enemy.x, 0.9, enemy.z, 8, 'spark', 0x9ec4ff, 2.4);
+      } else if (enemy.cue === 'deflect') {
+        audio.deflect();
+        floatAt(enemy.x, 1.6, enemy.z, 'DEFLECTED', 'hurt');
+        particles.emitBurst(enemy.x, 0.9, enemy.z, 10, 'spark', 0x78eaff, 3.2);
       } else if (enemy.cue === 'interrupt') {
         audio.deflect();
         gainFocus(18);
@@ -1548,7 +1581,7 @@ export async function createGame(hud: Hud): Promise<Game> {
 
     // Room clear & interactive shrine/puzzle checks
     if (!roomCleared && room.blueprint.kind !== 'boss') {
-      const allDead = room.enemies.every((e) => !e.alive);
+      const allDead = room.enemies.every((e) => !e.alive || (e.kind === 'gargoyle' && !e.awake));
       const puzzleSolved = room.blueprint.kind !== 'puzzle' || plateDown();
       const waitingWell = room.blueprint.kind === 'well' && !room.ambush;
       if (room.blueprint.kind === 'puzzle' && plateDown() && room.chestClosed && room.chestClosed.mesh.visible) {
@@ -1713,7 +1746,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       let best: Enemy | null = null;
       let bestD = 5.2;
       for (const enemy of room.enemies) {
-        if (!enemy.alive) continue;
+        if (!enemy.alive || (enemy.kind === 'gargoyle' && !enemy.awake)) continue;
         const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
         if (d < bestD) {
           best = enemy;
@@ -1822,8 +1855,17 @@ export async function createGame(hud: Hud): Promise<Game> {
           activeBoss = enemy;
         }
         const yaw = Math.atan2(enemy.facingX, enemy.facingZ);
+        if (!enemy.alive && enemy.model) {
+          enemy.model.dispose();
+          enemy.model = null;
+        }
+        enemy.model?.update(dt, enemy.state);
+        if (enemy.model) enemy.model.root.rotation.y = yaw;
         placeRig(enemy.rig, enemy.x, enemy.z, yaw, true, enemy.state === 'tele');
-        enemy.rig.mesh.position.y = enemy.airT > 0 ? Math.sin(Math.min(1, 1 - enemy.airT / 0.75) * Math.PI) * 1.25 : 0;
+        const diveHeight = enemy.kind === 'gargoyle' && enemy.state === 'charge' && enemy.teleKind === 'dive'
+          ? Math.sin(Math.min(1, enemy.stateT / enemy.chargeDur) * Math.PI) * 1.15
+          : 0;
+        enemy.rig.mesh.position.y = diveHeight + (enemy.airT > 0 ? Math.sin(Math.min(1, 1 - enemy.airT / 0.75) * Math.PI) * 1.25 : 0);
         if (!enemy.alive) {
           enemy.rig.scaleY.value = Math.max(0.2, 1 - enemy.stateT * 1.5);
           enemy.rig.mesh.visible = enemy.stateT < 0.85;
@@ -1880,7 +1922,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       if (started) paintChart();
       hud.coach(started && !runOver && !paused && modalMode === 'none' ? coachText(coachStep, coachGlyphs()) : null);
 
-      const aliveFoes = room.enemies.filter((e) => e.alive).length;
+      const aliveFoes = room.enemies.filter((e) => e.alive && (e.kind !== 'gargoyle' || e.awake)).length;
       let obj = 'Clear the room.';
       if (!started) obj = 'Pick an oath, then begin the run.';
       else if (paused) obj = 'Paused.';
@@ -2066,7 +2108,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     let best: Enemy | null = null;
     let bestD = 6.5;
     for (const enemy of room.enemies) {
-      if (!enemy.alive) continue;
+      if (!enemy.alive || (enemy.kind === 'gargoyle' && !enemy.awake)) continue;
       const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
       const dx = enemy.x - player.x;
       const dz = enemy.z - player.z;
@@ -2081,8 +2123,10 @@ export async function createGame(hud: Hud): Promise<Game> {
     const dx = player.x - best.x;
     const dz = player.z - best.z;
     const dist = Math.hypot(dx, dz) || 1;
-    best.x += (dx / dist) * Math.min(2.2, bestD - 1.1);
-    best.z += (dz / dist) * Math.min(2.2, bestD - 1.1);
+    if (best.kind !== 'sentinel') {
+      best.x += (dx / dist) * Math.min(2.2, bestD - 1.1);
+      best.z += (dz / dist) * Math.min(2.2, bestD - 1.1);
+    }
     player.hookT = 1.25;
     input.rumble(0.55, 0.25, 120, opts.rumble && !opts.reducedMotion);
     damageEnemy(best, 1, dx / dist, dz / dist, { source: 'melee', pierce: true, knockMult: 0.4 });
