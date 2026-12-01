@@ -183,3 +183,15 @@ Kimi bees for Kyle (t106u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-kimi-swa
 - **Difficulty:** Story / Normal / Hard in Settings, applied immediately. They change telegraph length and damage. Text speed is also in Settings.
 - **Ending:** the Moss Warden's defeat plays the ending, then credits, then a results card (rank, time, deaths, lore, completion, achievements) with **New Game+** (the codex is kept, the world resets with tougher, remixed foes) or Title.
 - **Achievements:** 12+, earned by finishing, playing deathless, Hard, NG+, lore, combos and more.
+
+## 11. Content pass: three wings, six creatures, two toys (proposal, 2026-12-01)
+
+[Grok] for Kyle, on `cloud/lf-content`. Still not a SPEC lock. The fox still does not speak. No new compute kernel and no extra MRT. No new bitmap files; the assetrizz portraits already credited in [CREDITS.md](../../CREDITS.md) stay the only imported art.
+
+- **Bellmeadow.** A butter-yellow marsh south of Lantern Fen, through a split in the fen wall and a pounce water gate. Milkweed bells, moths, a shrine, a secret, and the Scent Trail pickup.
+- **Saltglass Reach.** A pale aqua flat south of Starlit Mire, through a sight veil. A cracked salt mirror, a glass shortcut between two cloud stones, a shrine, a secret, and the Salt Hart.
+- **Hush Grove.** An optional moss grove behind the orchard's north burrow. The route wants Pounce (to reach the orchard) and Burrow (to cross the mound). Scent Trail lights the mound; the mound is still there without it. Cloud Hop sits inside.
+- **Creatures.** Pollen Bumble (swell, then a pollen circle), Mossbell Toad (crouch, then a slam; lights are weak), Cinder Newt (tail line, then an ember), Ribbon Hare (ears flatten, then a dash), Song Cricket (stays home, a growing ring that mends nearby foes), and the Salt Hart (antler sweep, then a stomp under half health). Each has a journal entry. Defeat plays a short tip-and-shrink before the actor is removed.
+- **Toys, not gates.** Scent Trail and Cloud Hop are booleans on the existing `little-fox-neon-v1` save. A missing or non-boolean field stays locked. Scent draws a short ribbon toward the nearest untaken secret or lore page, and lights the hush mound. Cloud Hop is the glide button while standing on a cloud stone and away from a launch stone: a short hop that ignores only the glass crack.
+- **Fox.** The tail has a slow sway plus the trot wag, the ears flick, jumps and landings squash and stretch, and steps, dodges, and landings kick up a small dust puff.
+- **Tests.** `npm test` runs the existing suite plus `tests/lf-content.test.mjs` (zone routes and creature data). Map cell size is unchanged, so old explored-cell saves keep their meaning.

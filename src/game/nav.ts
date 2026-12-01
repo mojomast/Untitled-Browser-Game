@@ -1,3 +1,4 @@
+import { CONTENT_LINKS } from './content.ts';
 import type { Ability } from './zones';
 
 export interface NavGrid {
@@ -246,6 +247,7 @@ export const ZONE_LINKS: readonly { a: string; b: string; needs: Ability[] }[] =
   { a: 'boss', b: 'gloam', needs: ['sight'] },
   { a: 'boss', b: 'cliffs', needs: ['glide'] },
   { a: 'gloam', b: 'hollow', needs: ['sight', 'glide'] },
+  ...CONTENT_LINKS,
 ];
 
 export function zoneRoute(from: string, to: string, have: readonly Ability[]): string[] | null {

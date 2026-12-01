@@ -8,6 +8,8 @@ import type { ZoneDef, ZoneRect } from './zones';
 import { LORE } from './codex';
 import { BARK_SPOTS } from './story';
 import { WING_GATES, WING_SETPIECES, WING_SPAWNS } from './expansion';
+import { CONTENT_SPAWNS, PALETTES, type ContentKind } from './content';
+import { buildContentDressing, type ContentDressing } from './dressing';
 import { kitFor, scatter } from './scatter';
 import { buildPropLayer } from '../render/propkit';
 import type { PropLayer } from '../render/propkit';
@@ -151,7 +153,7 @@ export interface FenGate {
 }
 
 export interface EnemySpawn {
-  kind: 'slime' | 'beetle' | 'sprite' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
+  kind: 'slime' | 'beetle' | 'sprite' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap' | ContentKind;
   x: number;
   z: number;
 }
@@ -218,6 +220,7 @@ export interface World {
   sunOffset: [number, number, number];
   platesDone: boolean;
   bossAnnounced: boolean;
+  dressing: ContentDressing;
 }
 
 export function createRng(seed: number): () => number {
@@ -576,7 +579,8 @@ function buildLanternFen(
   // Dry corridor north of the blackwater (water sits at z 21). Gap is z 17.3–19.15.
   addWall(scene, walls, 7.25, 16.85, 0.8, 0.9, 1.35, moss);
   addWall(scene, walls, 7.25, 22.9, 0.8, 7.5, 1.35, moss);
-  addWall(scene, walls, 0, 26.45, 14.8, 0.8, 1.45, cream);
+  addWall(scene, walls, -4.625, 26.45, 5.55, 0.8, 1.45, cream);
+  addWall(scene, walls, 4.625, 26.45, 5.55, 0.8, 1.45, cream);
 
   const water: Circle[] = [];
   for (const wx of [-5.5, -3.65, -1.8, 0, 1.8, 3.65, 5.5]) {
@@ -762,14 +766,30 @@ function buildLanternFen(
 }
 
 type BoundarySide = 'north' | 'south' | 'west' | 'east';
-type WingLink = { side: BoundarySide; at: number; axis: 'x' | 'z'; corridor: ZoneRect };
+type WallOpening = { side: BoundarySide; at: number; width: number };
+type WingLink = { side: BoundarySide; at: number; axis: 'x' | 'z'; corridor: ZoneRect; extra?: readonly WallOpening[] };
 
 const WING_LINKS: Record<string, WingLink | undefined> = {
-  orchard: { side: 'east', at: 2.8, axis: 'x', corridor: { minX: -20, maxX: -16, minZ: 1.25, maxZ: 4.35 } },
+  orchard: {
+    side: 'east',
+    at: 2.8,
+    axis: 'x',
+    corridor: { minX: -20, maxX: -16, minZ: 1.25, maxZ: 4.35 },
+    extra: [{ side: 'north', at: -28, width: 3.2 }],
+  },
   burrows: { side: 'east', at: 21.4, axis: 'x', corridor: { minX: -20, maxX: -15.6, minZ: 19.85, maxZ: 22.95 } },
-  mire: { side: 'west', at: 11.7, axis: 'x', corridor: { minX: 13.45, maxX: 24, minZ: 10.15, maxZ: 13.25 } },
+  mire: {
+    side: 'west',
+    at: 11.7,
+    axis: 'x',
+    corridor: { minX: 13.45, maxX: 24, minZ: 10.15, maxZ: 13.25 },
+    extra: [{ side: 'south', at: 32, width: 3.2 }],
+  },
   cliffs: { side: 'west', at: -5.8, axis: 'x', corridor: { minX: 16, maxX: 24, minZ: -7.35, maxZ: -4.25 } },
   hollow: { side: 'south', at: -4.35, axis: 'z', corridor: { minX: -5.9, maxX: -2.8, minZ: -30, maxZ: -27.7 } },
+  bellmead: { side: 'north', at: 0, axis: 'z', corridor: { minX: -1.6, maxX: 1.6, minZ: 26.6, maxZ: 28.2 } },
+  saltglass: { side: 'north', at: 32, axis: 'z', corridor: { minX: 30.4, maxX: 33.6, minZ: 22, maxZ: 23.2 } },
+  hush: { side: 'south', at: -28, axis: 'z', corridor: { minX: -29.6, maxX: -26.4, minZ: -3.2, maxZ: 2 } },
 };
 
 const WING_FLOOR_COLORS: Record<string, string> = {
@@ -799,7 +819,7 @@ function addBoundaryWall(
   walls: AABB[],
   rect: ZoneRect,
   side: BoundarySide,
-  opening: { side: BoundarySide; at: number; width: number },
+  openings: readonly WallOpening[],
   mat: THREE.Material,
 ): void {
   const horizontal = side === 'north' || side === 'south';
@@ -811,14 +831,20 @@ function addBoundaryWall(
     if (horizontal) addWall(scene, walls, (from + to) * 0.5, fixed, to - from, 0.55, 0.9, mat);
     else addWall(scene, walls, fixed, (from + to) * 0.5, 0.55, to - from, 0.9, mat);
   };
-  if (opening.side !== side) {
+  const cuts = openings
+    .filter((opening) => opening.side === side)
+    .map((opening) => ({ start: opening.at - opening.width * 0.5, end: opening.at + opening.width * 0.5 }))
+    .sort((a, b) => a.start - b.start);
+  if (cuts.length === 0) {
     addSegment(start, end);
     return;
   }
-  const cutStart = opening.at - opening.width * 0.5;
-  const cutEnd = opening.at + opening.width * 0.5;
-  addSegment(start, cutStart);
-  addSegment(cutEnd, end);
+  let cursor = start;
+  for (const cut of cuts) {
+    addSegment(cursor, cut.start);
+    cursor = Math.max(cursor, cut.end);
+  }
+  addSegment(cursor, end);
 }
 
 function addWingShell(
@@ -843,7 +869,8 @@ function addWingShell(
   floor.position.set(cx, 0.004, cz);
   scene.add(floor);
   const sides: readonly BoundarySide[] = ['north', 'south', 'west', 'east'];
-  for (const side of sides) addBoundaryWall(scene, walls, rect, side, { side: link.side, at: link.at, width: 3.1 }, wallMat);
+  const openings: WallOpening[] = [{ side: link.side, at: link.at, width: 3.1 }, ...(link.extra ?? [])];
+  for (const side of sides) addBoundaryWall(scene, walls, rect, side, openings, wallMat);
 
   const corridor = link.corridor;
   const corridorWidth = corridor.maxX - corridor.minX;
@@ -1075,6 +1102,45 @@ function buildWingSetPiece(
     ring.position.y = 0.05;
     group.add(ring);
     blocks.push({ x, z, r: 0.75 });
+  } else if (kind === 'milkweed_bell') {
+    const post = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 2.4, 6), toonMaterial('#c4a15a', { rim: 0.2, atmo })));
+    post.position.y = 1.2;
+    const bell = shade(new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.48, 8), toonMaterial('#f2d56a', { rim: 0.32, atmo })));
+    bell.position.y = 2.15;
+    const leafMat = toonMaterial('#8fbf58', { rim: 0.22, atmo });
+    for (const [lx, lz] of [[0.7, 0.2], [-0.55, 0.45], [0.15, -0.7]] as const) {
+      const leaf = shade(new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 5), leafMat), false);
+      leaf.position.set(lx, 0.7, lz);
+      leaf.scale.set(1.3, 0.45, 0.9);
+      group.add(leaf);
+    }
+    group.add(post, bell);
+    blocks.push({ x, z, r: 0.28 });
+  } else if (kind === 'salt_mirror') {
+    const disc = shade(new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.08, 20), toonMaterial('#d8fbff', { rim: 0.4, atmo })), false);
+    disc.position.y = 0.9;
+    const stand = shade(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.7), toonMaterial('#efe8dc', { rim: 0.16, atmo })));
+    stand.position.y = 0.45;
+    const salt = shade(new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.08, 6, 24), toonMaterial('#f7f1e4', { rim: 0.2, atmo })), false);
+    salt.rotation.x = Math.PI / 2;
+    salt.position.y = 0.06;
+    group.add(disc, stand, salt);
+    blocks.push({ x, z, r: 0.4 });
+  } else if (kind === 'hush_stones') {
+    const moss = toonMaterial('#3f6a4c', { rim: 0.18, atmo });
+    const stoneMat = toonMaterial('#6d7a72', { rim: 0.14, atmo });
+    const mound = shade(new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 7), moss), false);
+    mound.scale.set(1.2, 0.4, 1);
+    mound.position.y = 0.16;
+    group.add(mound);
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const stone = shade(new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), stoneMat));
+      stone.position.set(Math.cos(angle) * 1.35, 0.16, Math.sin(angle) * 1.35);
+      group.add(stone);
+      blocks.push({ x: x + Math.cos(angle) * 1.35, z: z + Math.sin(angle) * 1.35, r: 0.24 });
+    }
+    blocks.push({ x, z, r: 0.55 });
   }
   scene.add(group);
   selected.push(group);
@@ -1105,9 +1171,10 @@ function buildWings(
   for (const zone of ZONES) {
     const link = WING_LINKS[zone.id];
     if (!link) continue;
-    const floorMat = toonMaterial(WING_FLOOR_COLORS[zone.mood] ?? '#758665', { rim: 0.18, atmo });
-    const wallMat = toonMaterial(zone.mood === 'moonlit' ? '#50566f' : '#9b9d79', { rim: 0.18, atmo });
-    const plinthMat = toonMaterial(zone.mood === 'moonlit' ? '#30364c' : '#716c55', { rim: 0.08, atmo });
+    const palette = PALETTES[zone.id];
+    const floorMat = toonMaterial(palette?.floor ?? WING_FLOOR_COLORS[zone.mood] ?? '#758665', { rim: 0.18, atmo });
+    const wallMat = toonMaterial(palette?.wall ?? (zone.mood === 'moonlit' ? '#50566f' : '#9b9d79'), { rim: 0.18, atmo });
+    const plinthMat = toonMaterial(palette?.plinth ?? (zone.mood === 'moonlit' ? '#30364c' : '#716c55'), { rim: 0.08, atmo });
     addWingShell(scene, walls, zone, link, floorMat, wallMat, plinthMat);
     veilBarriers.push(...addWingGates(scene, zone, link, atmo, water, soft, gaps, launches));
 
@@ -1116,6 +1183,9 @@ function buildWings(
       if (gate.zone === zone.id) keepOut.push(around(gate.x, gate.z, gate.r + 1.15));
     }
     for (const spawn of WING_SPAWNS) {
+      if (insideRect(spawn.x, spawn.z, zone.rect)) keepOut.push(around(spawn.x, spawn.z, 1.3));
+    }
+    for (const spawn of CONTENT_SPAWNS) {
       if (insideRect(spawn.x, spawn.z, zone.rect)) keepOut.push(around(spawn.x, spawn.z, 1.3));
     }
     for (const shrine of SHRINES) {
@@ -1154,13 +1224,13 @@ function buildWings(
       kinds: kitFor(zone.id),
       seed: seed ^ Math.imul(wingIndex + 1, 0x45d9f3b),
     });
-    const layer = buildPropLayer(placements, { tint: WING_PROP_TINTS[zone.mood] ?? 0xffffff, lightBudget: 2 });
+    const layer = buildPropLayer(placements, { tint: palette?.propTint ?? WING_PROP_TINTS[zone.mood] ?? 0xffffff, lightBudget: 2 });
     scene.add(layer.group);
     blocks.push(...layer.solids);
     propLayers.push(layer);
     wingIndex++;
   }
-  enemySpawns.push(...WING_SPAWNS);
+  enemySpawns.push(...WING_SPAWNS, ...CONTENT_SPAWNS);
   return { veilBarriers, propLayers };
 }
 
@@ -1169,6 +1239,9 @@ function wingGrassClear(zone: ZoneDef, x: number, z: number): boolean {
     if (gate.zone === zone.id && Math.hypot(x - gate.x, z - gate.z) < gate.r + 1.15) return false;
   }
   for (const spawn of WING_SPAWNS) {
+    if (insideRect(spawn.x, spawn.z, zone.rect) && Math.hypot(x - spawn.x, z - spawn.z) < 1.15) return false;
+  }
+  for (const spawn of CONTENT_SPAWNS) {
     if (insideRect(spawn.x, spawn.z, zone.rect) && Math.hypot(x - spawn.x, z - spawn.z) < 1.15) return false;
   }
   for (const piece of WING_SETPIECES) {
@@ -1952,6 +2025,7 @@ export function buildWorld(
     sunOffset: [...initialMood.sunOffset],
     platesDone: false,
     bossAnnounced: false,
+    dressing: buildContentDressing(scene, atmo),
   };
 
   applyMoodToWorld(scene, world, initialMood);

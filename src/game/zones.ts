@@ -1,3 +1,5 @@
+import { CONTENT_ZONE_DEFS } from './content.ts';
+
 export type Ability = 'pounce' | 'burrow' | 'sight' | 'glide';
 
 export type ZoneRect = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -121,6 +123,7 @@ export const ZONES: readonly ZoneDef[] = [
     secret: { x: 6, z: -43 },
     mood: 'dusk',
   },
+  ...CONTENT_ZONE_DEFS,
 ];
 
 export function zoneAt(x: number, z: number): string {

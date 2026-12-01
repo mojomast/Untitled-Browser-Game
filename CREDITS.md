@@ -1,6 +1,6 @@
 # Credits
 
-This branch is a proposal slice (Pilot B2: Little Fox Diorama — Gemini Neon pass). Everything drawn in it is procedural: articulated Three.js geometry, TSL node/compute shaders (grass, caustic water, volumetric beams, fireflies/leaves/rain), and synthesized Web Audio in `src/game/audio.ts`. The only bitmap art is a set of dialogue portraits (below).
+This branch is a proposal slice (Pilot B2: Little Fox Diorama — Gemini Neon pass). Everything drawn in it is procedural: articulated Three.js geometry, TSL node/compute shaders (grass, caustic water, volumetric beams, fireflies/leaves/rain), and synthesized Web Audio in `src/game/audio.ts`. The only bitmap art is a set of dialogue portraits (below). The 2026-12-01 content pass (Bellmeadow, Saltglass Reach, Hush Grove, and the new creatures) adds no new bitmap files; the assetrizz credit below still covers the portraits already in the pilot.
 
 | Thing | Source | Licence |
 |---|---|---|

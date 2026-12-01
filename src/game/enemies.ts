@@ -9,8 +9,9 @@ import type { BuildState } from './charms';
 import type { Player, SwingHit } from './player';
 import { checkBlock, hurtPlayer } from './player';
 import { absorbNewFoeHit, animateNewFoe, canDamageNewFoe, isNewFoe, removeNewFoe, updateFoeShield, updateNewFoe } from './foes2';
+import { animateWildFoe, beginWildDefeat, isWildFoe, tickWildDefeats, updateWildFoe } from './foes3';
 
-export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
+export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap' | 'bumble' | 'toad' | 'newt' | 'hare' | 'cricket' | 'hart';
 
 export interface Actor {
   id: number;
@@ -831,7 +832,7 @@ function addPoise(actor: Actor, amount: number, hooks: EnemyHooks): boolean {
   actor.poise = 0;
   actor.state = 'stunned';
   actor.stateT = 0;
-  actor.stunFor = actor.kind === 'keeper' || actor.kind === 'boss' ? TUNE.keeperBreak : TUNE.breakTime;
+  actor.stunFor = actor.kind === 'keeper' || actor.kind === 'boss' || actor.kind === 'hart' ? TUNE.keeperBreak : TUNE.breakTime;
   actor.flash = 1;
   actor.ring.visible = false;
   actor.lane.visible = false;
@@ -867,6 +868,12 @@ export function applyDamageToActor(
   if (actor.kind === 'boss') hooks.onBossHit(Math.max(0, actor.hp / actor.maxHp));
 
   if (actor.hp <= 0) {
+    if (isWildFoe(actor)) {
+      hooks.onDie(actor);
+      hooks.sparks(actor.x, actor.r + 0.2, actor.z, 14, sparkHex);
+      beginWildDefeat(actor, scene, selected);
+      return { killed: true, bossDead: false, broke };
+    }
     if (actor.kind === 'slime' && actor.gen < 2 && living(actors).length + spawned.length < TUNE.slime.splitCap) {
       split(actor, scene, selected, spawned, hooks, atmo);
       return { killed: true, bossDead: false, broke };
@@ -906,6 +913,18 @@ function tunedHit(actor: Actor, hit: SwingHit): { damage: number; poise: number;
     if (w === 'heavy' || w === 'charged' || w === 'dash') poise *= 1.5;
   } else if (actor.kind === 'lurker' && hit.finisher) {
     poise *= 1.4;
+  } else if (actor.kind === 'toad') {
+    if (w === 'light') {
+      poise *= 0.4;
+      damage *= 0.75;
+    }
+    if (w === 'heavy' || w === 'charged' || w === 'upper') poise *= 1.7;
+  } else if (actor.kind === 'hare') {
+    if (w === 'heavy' || w === 'charged') poise *= 1.4;
+  } else if (actor.kind === 'hart') {
+    if (w === 'heavy' || w === 'charged') poise *= 1.35;
+  } else if (actor.kind === 'newt' && (w === 'light' || w === 'dash')) {
+    poise *= 1.25;
   }
   return { damage, poise, knock: hit.knock };
 }
@@ -1149,6 +1168,9 @@ export function updateEnemies(
     } else if (isNewFoe(actor)) {
       const hit = updateNewFoe(actor, dt * slowMul, newFoeCtx);
       playerHit = playerHit || hit;
+    } else if (isWildFoe(actor)) {
+      const hit = updateWildFoe(actor, dt * slowMul, newFoeCtx);
+      playerHit = playerHit || hit;
     } else if (actor.kind === 'boss') {
       const hit = updateBoss(actor, projectiles, player, walls, blocks, dt * slowMul, blocking, scene, selected, spawned, hooks, atmo, iFrameMul);
       playerHit = playerHit || hit;
@@ -1187,6 +1209,7 @@ export function updateEnemies(
     }
   }
 
+  tickWildDefeats(dt);
   return { playerHit, bossDead, spawned, kills, breaks };
 }
 
@@ -2064,6 +2087,8 @@ function poseActor(actor: Actor): void {
 
   if (isNewFoe(actor)) {
     animateNewFoe(actor, actor.age);
+  } else if (isWildFoe(actor)) {
+    animateWildFoe(actor);
   } else if (actor.kind === 'slime') {
     actor.body.scale.set(actor.r * (1.5 - squash * 0.5), actor.r * squash, actor.r);
     actor.body.position.y = actor.r * squash + bob;

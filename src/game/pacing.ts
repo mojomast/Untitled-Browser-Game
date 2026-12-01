@@ -42,6 +42,9 @@ export const INTENSITY: Readonly<Record<string, number>> = {
   cliffs: 0.65,
   gloam: 0.85,
   hollow: 0.35,
+  bellmead: 0.36,
+  hush: 0.26,
+  saltglass: 0.58,
   boss: 1,
 };
 
@@ -57,6 +60,9 @@ export const REWARDS: Readonly<Record<string, string>> = {
   cliffs: 'Kite shrine',
   gloam: 'Moon-dark circle secret',
   hollow: 'Ember-hearth heal',
+  bellmead: 'Scent Trail',
+  saltglass: 'Salt Hart',
+  hush: 'Cloud Hop',
   boss: 'Moss Warden bloom',
 };
 

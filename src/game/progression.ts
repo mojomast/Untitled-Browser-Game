@@ -3,6 +3,9 @@ import type { CharmId, SynergyId } from './charms';
 import type { PadLayout } from './metro';
 import type { RunStats } from './achievements';
 import { clampStep, QUESTS } from './quests';
+import { readUpgradeFlags } from './content.ts';
+
+export { readUpgradeFlags };
 
 export type BlessingId = 'vitality' | 'keen_blade' | 'swift_paws' | 'lucky_dew';
 
@@ -98,8 +101,13 @@ export interface SaveData {
   gloamOpen: boolean;
   questStep: number;
   stats?: RunStats;
+  /** Scent Trail, learned in Bellmeadow. Older saves load locked. */
+  scentUnlocked: boolean;
+  /** Cloud Hop, learned in Hush Grove. Older saves load locked. */
+  hopUnlocked: boolean;
 }
 
+/** Missing upgrade flags on an older little-fox-neon-v1 save stay locked. */
 const STORAGE_KEY = 'little-fox-neon-v1';
 
 function legacyQuestStep(parsed: Partial<SaveData>): number {
@@ -171,6 +179,8 @@ function defaultSave(): SaveData {
     bridgeOpen: false,
     gloamOpen: false,
     questStep: 0,
+    scentUnlocked: false,
+    hopUnlocked: false,
     fenQuestsCleared: 0,
     motesBanked: 0,
     lastModifier: 'standard',
@@ -241,6 +251,7 @@ export class ProgressionStore {
         bridgeOpen: parsed.bridgeOpen === true,
         gloamOpen: parsed.gloamOpen === true,
         questStep: typeof parsed.questStep === 'number' ? clampStep(parsed.questStep) : legacyQuestStep(parsed),
+        ...readUpgradeFlags(parsed),
       };
     } catch {
       return base;

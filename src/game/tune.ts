@@ -163,4 +163,10 @@ export const POISE_MAX: Record<string, number> = {
   beetle: 7,
   keeper: 9,
   boss: 12,
+  bumble: 2.4,
+  toad: 6.5,
+  newt: 3,
+  hare: 3.6,
+  cricket: 2.2,
+  hart: 10,
 };

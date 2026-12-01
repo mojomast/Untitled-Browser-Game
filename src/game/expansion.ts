@@ -1,3 +1,5 @@
+import { CONTENT_GATES, CONTENT_OLD_SPAWNS, CONTENT_SETPIECES } from './content.ts';
+
 export type WingGate = { zone: string; kind: 'water' | 'soil' | 'veil' | 'gap'; x: number; z: number; r: number };
 
 export type WingSpawnKind =
@@ -21,6 +23,7 @@ export const WING_GATES: readonly WingGate[] = [
   { zone: 'cliffs', kind: 'gap', x: 24, z: -5.8, r: 1.18 },
   { zone: 'hollow', kind: 'veil', x: -4.35, z: -28.55, r: 1.1 },
   { zone: 'hollow', kind: 'gap', x: -4.35, z: -29.75, r: 1.12 },
+  ...CONTENT_GATES,
 ];
 
 export const WING_SPAWNS: readonly { kind: WingSpawnKind; x: number; z: number }[] = [
@@ -44,6 +47,7 @@ export const WING_SPAWNS: readonly { kind: WingSpawnKind; x: number; z: number }
   { kind: 'stag', x: 5.5, z: -35 },
   { kind: 'wisp', x: -5.5, z: -43 },
   { kind: 'mole', x: 4.5, z: -43.5 },
+  ...CONTENT_OLD_SPAWNS,
 ];
 
 export const WING_SETPIECES: readonly { zone: string; kind: string; x: number; z: number }[] = [
@@ -52,4 +56,5 @@ export const WING_SETPIECES: readonly { zone: string; kind: string; x: number; z
   { zone: 'mire', kind: 'reflecting_pool', x: 32, z: 18 },
   { zone: 'cliffs', kind: 'kite_ledge', x: 34, z: -8 },
   { zone: 'hollow', kind: 'ember_circle', x: 0, z: -42 },
+  ...CONTENT_SETPIECES,
 ];

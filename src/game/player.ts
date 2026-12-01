@@ -14,7 +14,7 @@ export interface Target {
   r: number;
   alive: boolean;
   grace: number;
-  kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
+  kind: 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap' | 'bumble' | 'toad' | 'newt' | 'hare' | 'cricket' | 'hart';
 }
 
 export type SwingWeight = 'light' | 'heavy' | 'charged' | 'glide' | 'upper' | 'dash';
@@ -35,7 +35,14 @@ export interface SwingHit {
   marked: boolean;
 }
 
-export type PlayerState = 'free' | 'attack' | 'dodge' | 'pounce' | 'burrow' | 'glide' | 'dead';
+export type PlayerState = 'free' | 'attack' | 'dodge' | 'pounce' | 'burrow' | 'glide' | 'hop' | 'dead';
+
+interface DustPuff {
+  mesh: THREE.Mesh;
+  life: number;
+  max: number;
+  base: number;
+}
 
 export interface Player {
   x: number;
@@ -82,6 +89,15 @@ export interface Player {
   swingPulse: number;
   walkCycle: number;
   blinkTimer: number;
+  earFlick: number;
+  landSquash: number;
+  jumpStretch: number;
+  wasAir: boolean;
+  hopCd: number;
+  hopEnabled: boolean;
+  scentEnabled: boolean;
+  dust: DustPuff[];
+  stepDust: number;
   // Articulated rig nodes
   root: THREE.Group;
   yawPivot: THREE.Group;
@@ -149,6 +165,41 @@ function makeLeg(furMat: THREE.Material, pawMat: THREE.Material): THREE.Group {
   paw.position.set(0, -0.23, 0.025);
   g.add(upper, paw);
   return g;
+}
+
+function createDust(scene: THREE.Scene, selected: THREE.Object3D[]): DustPuff[] {
+  const geo = new THREE.SphereGeometry(0.08, 6, 5);
+  const puffs: DustPuff[] = [];
+  for (let i = 0; i < 8; i++) {
+    const material = new THREE.MeshStandardNodeMaterial({
+      color: '#efe2cf',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      roughness: 1,
+    });
+    const mesh = new THREE.Mesh(geo, material);
+    mesh.visible = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    scene.add(mesh);
+    selected.push(mesh);
+    puffs.push({ mesh, life: 0, max: 0.35, base: 0.7 });
+  }
+  return puffs;
+}
+
+function puffDust(player: Player, strength: number): void {
+  const puff = player.dust.find((entry) => entry.life <= 0);
+  if (!puff) return;
+  puff.life = 0.28 + strength * 0.18;
+  puff.max = puff.life;
+  puff.base = 0.55 + strength * 0.7;
+  puff.mesh.visible = true;
+  puff.mesh.position.set(player.x + (Math.random() - 0.5) * 0.2, 0.08, player.z + (Math.random() - 0.5) * 0.2);
+  puff.mesh.scale.setScalar(puff.base);
+  const material = puff.mesh.material as THREE.MeshStandardNodeMaterial;
+  material.opacity = 0.42 * Math.min(1, strength);
 }
 
 export function createPlayer(
@@ -379,6 +430,15 @@ export function createPlayer(
     swingPulse: 0,
     walkCycle: 0,
     blinkTimer: 2.5,
+    earFlick: 1.8,
+    landSquash: 0,
+    jumpStretch: 0,
+    wasAir: false,
+    hopCd: 0,
+    hopEnabled: false,
+    scentEnabled: false,
+    dust: createDust(scene, selected),
+    stepDust: 0.2,
     root,
     yawPivot,
     hips,
@@ -428,6 +488,16 @@ export function resetPlayer(player: Player, x: number, z: number, maxHp: number)
   player.pounceCd = 0;
   player.burrowCd = 0;
   player.glideCd = 0;
+  player.hopCd = 0;
+  player.landSquash = 0;
+  player.jumpStretch = 0;
+  player.wasAir = false;
+  player.earFlick = 1.8;
+  player.stepDust = 0.2;
+  for (const puff of player.dust) {
+    puff.life = 0;
+    puff.mesh.visible = false;
+  }
   player.sightHeld = false;
   player.sightOrb.visible = false;
   player.sightLight.intensity = 0;
@@ -501,6 +571,8 @@ export function updatePlayer(
   soft: readonly Circle[] = [],
   gaps: readonly Circle[] = [],
   launches: readonly { x: number; z: number }[] = [],
+  hopCracks: readonly Circle[] = [],
+  hopPads: readonly { x: number; z: number }[] = [],
 ): PlayerStep {
   const hitsOut: SwingHit[] = [];
   let attacked = false;
@@ -542,6 +614,7 @@ export function updatePlayer(
   player.pounceCd = Math.max(0, player.pounceCd - dt);
   player.burrowCd = Math.max(0, player.burrowCd - dt);
   player.glideCd = Math.max(0, player.glideCd - dt);
+  player.hopCd = Math.max(0, player.hopCd - dt);
   player.sightHeld = input.sight && player.sightEnabled;
   player.sightOrb.visible = player.sightHeld;
   player.sightLight.intensity = player.sightHeld ? 2.6 : 0;
@@ -558,7 +631,7 @@ export function updatePlayer(
   }
 
   const aimLen = Math.hypot(input.aimX, input.aimZ);
-  if (player.state !== 'dodge' && player.state !== 'attack' && player.state !== 'pounce' && player.state !== 'burrow' && player.state !== 'glide' && aimLen > 0.2) {
+  if (player.state !== 'dodge' && player.state !== 'attack' && player.state !== 'pounce' && player.state !== 'burrow' && player.state !== 'glide' && player.state !== 'hop' && aimLen > 0.2) {
     player.yaw = Math.atan2(input.aimX, input.aimZ);
   }
 
@@ -568,7 +641,8 @@ export function updatePlayer(
   const passSoft = player.state === 'burrow';
   const passGap = player.state === 'glide';
   const passWater = player.state === 'pounce' || player.state === 'glide';
-  const groundCircles = blocks.concat(passWater ? [] : water, passSoft ? [] : soft, passGap ? [] : gaps);
+  const passHop = player.state === 'hop';
+  const groundCircles = blocks.concat(passWater ? [] : water, passSoft ? [] : soft, passGap ? [] : gaps, passHop ? [] : hopCracks);
   const pounceCircles = blocks.concat(soft, gaps);
   const glideCircles = blocks.concat(soft);
 
@@ -664,6 +738,24 @@ export function updatePlayer(
         player.stateT = 0;
       }
     }
+  } else if (player.state === 'hop') {
+    player.stateT += dt;
+    const moved = slide(
+      player.x,
+      player.z,
+      TUNE.playerRadius,
+      player.dodgeX * 8.6 * dt,
+      player.dodgeZ * 8.6 * dt,
+      walls,
+      groundCircles,
+    );
+    player.x = moved.x;
+    player.z = moved.z;
+    if (player.stateT >= 0.42) {
+      player.state = 'free';
+      player.stateT = 0;
+      ejectFromCircles(player, player.dodgeX, player.dodgeZ, walls, blocks.concat(water, soft, gaps, hopCracks));
+    }
   } else if (player.state === 'attack') {
     const isDash = player.isDashStrike;
     const spec = swingSpec(player);
@@ -728,6 +820,7 @@ export function updatePlayer(
     }
   } else {
     const nearLaunch = launches.some((stone) => Math.hypot(player.x - stone.x, player.z - stone.z) < 1.35);
+    const nearHop = player.hopEnabled && player.hopCd <= 0 && hopPads.some((pad) => Math.hypot(player.x - pad.x, player.z - pad.z) < 1.25);
     if (input.pounce && player.pounceEnabled && player.pounceCd <= 0) {
       beginPounce(player, input, mods);
       pounced = true;
@@ -737,6 +830,8 @@ export function updatePlayer(
     } else if (input.glide && player.glideEnabled && player.glideCd <= 0 && nearLaunch) {
       beginLeap(player, input, 'glide', TUNE.glide.time + TUNE.glide.cooldown, TUNE.glide.iframes, mods);
       glided = true;
+    } else if (input.glide && nearHop) {
+      beginHop(player, input);
     } else if (input.dodge && player.dodgeCd <= 0) {
       beginDodge(player, input, mods);
       dodged = true;
@@ -997,6 +1092,32 @@ function beginLeap(
   player.vz = 0;
 }
 
+function beginHop(player: Player, input: PlayerInput): void {
+  const len = Math.hypot(input.moveX, input.moveZ);
+  if (len > 0.1) {
+    player.dodgeX = input.moveX / len;
+    player.dodgeZ = input.moveZ / len;
+  } else {
+    player.dodgeX = Math.sin(player.yaw);
+    player.dodgeZ = Math.cos(player.yaw);
+  }
+  player.yaw = Math.atan2(player.dodgeX, player.dodgeZ);
+  player.state = 'hop';
+  player.stateT = 0;
+  puffDust(player, 0.85);
+  player.hopCd = 0.97;
+  player.iframes = Math.max(player.iframes, 0.12);
+  player.combo = 0;
+  player.string = '';
+  player.follow = null;
+  player.style = 'light';
+  player.charge = 0;
+  player.pending = '';
+  player.isDashStrike = false;
+  player.vx = 0;
+  player.vz = 0;
+}
+
 function beginPounce(player: Player, input: PlayerInput, mods: PlayerModifiers): void {
   const len = Math.hypot(input.moveX, input.moveZ);
   if (len > 0.1) {
@@ -1069,6 +1190,7 @@ function beginDodge(player: Player, input: PlayerInput, mods: PlayerModifiers): 
   player.yaw = Math.atan2(player.dodgeX, player.dodgeZ);
   player.state = 'dodge';
   player.stateT = 0;
+  puffDust(player, 0.7);
   player.dodgeCd = TUNE.rollCooldown / Math.max(0.8, mods.speedMul);
   player.iframes = Math.max(player.iframes, TUNE.rollIFrames * mods.iFrameMul);
   player.combo = 0;
@@ -1161,10 +1283,15 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
   player.eyeL.scale.y = eyeScaleY;
   player.eyeR.scale.y = eyeScaleY;
 
-  // Ear perk & gentle twitch
+  // Ear perk, plus a quick flick every few seconds
+  player.earFlick -= dt;
+  if (player.earFlick < -0.14) player.earFlick = 2.2 + Math.random() * 3.2;
+  const flick = player.earFlick < 0 ? Math.sin((-player.earFlick / 0.14) * Math.PI) * 0.7 : 0;
   const earTwitch = Math.sin(player.age * 3.1) * 0.05;
   player.earL.rotation.x = -runRatio * 0.25 + earTwitch;
   player.earR.rotation.x = -runRatio * 0.25 - earTwitch * 0.6;
+  player.earL.rotation.z = 0.28 + flick;
+  player.earR.rotation.z = -0.28 - flick * 0.4;
 
   // 4-leg articulated trot/gallop cycle
   const stride = Math.sin(player.walkCycle) * 0.62 * runRatio;
@@ -1174,11 +1301,14 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
   player.legFR.rotation.x = opp;
   player.legBL.rotation.x = opp;
 
-  // Tail wag & counter-balance
+  // Tail sway: a slow sweep with a quicker tip, plus the trot wag
+  const sway = Math.sin(player.age * (1.7 + runRatio * 1.4));
   const wagFreq = 4.2 + runRatio * 6.0;
-  player.tailBase.rotation.y = Math.sin(player.age * wagFreq) * (0.24 + runRatio * 0.18);
-  player.tailBase.rotation.x = 0.22 - runRatio * 0.16;
-  player.tailMid.rotation.y = Math.sin(player.age * wagFreq - 0.9) * 0.3;
+  player.tailBase.rotation.y = sway * (0.34 + runRatio * 0.42) + Math.sin(player.age * wagFreq) * 0.1;
+  player.tailBase.rotation.x = 0.22 - runRatio * 0.16 + Math.sin(player.age * 2.2) * 0.06;
+  player.tailBase.rotation.z = Math.sin(player.age * 1.9 + 0.4) * 0.1;
+  player.tailMid.rotation.y = Math.sin(player.age * (1.7 + runRatio * 1.4) - 0.75) * (0.38 + runRatio * 0.2);
+  player.tailMid.rotation.x = Math.sin(player.age * 3.1) * 0.07;
 
   // Billowing scarf trails with speed
   player.scarf.rotation.x = 0.15 + runRatio * 0.55 + Math.sin(player.age * 7.5) * 0.1;
@@ -1271,10 +1401,49 @@ function pose(player: Player, dt: number, blocking: boolean, build: BuildState):
     player.hips.position.y = 0.7 + Math.sin(u * Math.PI) * 0.35;
     player.hips.rotation.x = -0.35;
     player.scarf.rotation.x = 1.25;
+  } else if (player.state === 'hop') {
+    const u = Math.min(1, player.stateT / 0.42);
+    player.hips.position.y = 0.34 + Math.sin(u * Math.PI) * 0.82;
+    player.hips.rotation.x = -0.42;
+    player.scarf.rotation.x = 0.95;
   } else {
     player.hips.rotation.x = 0;
     const strideBob = Math.abs(Math.sin(player.walkCycle)) * 0.08 * runRatio;
     player.hips.position.y = 0.26 + strideBob;
+    if (runRatio > 0.55) {
+      player.stepDust -= dt;
+      if (player.stepDust <= 0) {
+        player.stepDust = 0.24;
+        puffDust(player, 0.4);
+      }
+    }
+  }
+
+  const airborne = player.state === 'pounce' || player.state === 'glide' || player.state === 'hop';
+  if (airborne && !player.wasAir) player.jumpStretch = 1;
+  if (!airborne && player.wasAir) {
+    player.landSquash = 1;
+    puffDust(player, 1);
+  }
+  player.wasAir = airborne;
+  if (!airborne) player.jumpStretch = Math.max(0, player.jumpStretch - dt * 3.4);
+  else player.jumpStretch = Math.max(0.5, player.jumpStretch - dt * 1.6);
+  player.landSquash = Math.max(0, player.landSquash - dt * 4.2);
+  const stretch = player.jumpStretch;
+  const squash = player.landSquash;
+  player.hips.scale.set(1 + squash * 0.22 - stretch * 0.1, 1 - squash * 0.28 + stretch * 0.24, 1 + squash * 0.18 - stretch * 0.08);
+
+  for (const puff of player.dust) {
+    if (puff.life <= 0) {
+      puff.mesh.visible = false;
+      continue;
+    }
+    puff.life -= dt;
+    puff.mesh.position.y += dt * 0.7;
+    const u = 1 - Math.max(0, puff.life) / puff.max;
+    puff.mesh.scale.setScalar(puff.base * (1 + u * 0.85));
+    const material = puff.mesh.material as THREE.MeshStandardNodeMaterial;
+    material.opacity = Math.max(0, 1 - u) * 0.4;
   }
 }
 
