@@ -8,8 +8,9 @@ import type { AtmosphereUniforms } from '../render/moods';
 import type { BuildState } from './charms';
 import type { Player, SwingHit } from './player';
 import { checkBlock, hurtPlayer } from './player';
+import { absorbNewFoeHit, animateNewFoe, canDamageNewFoe, isNewFoe, removeNewFoe, updateFoeShield, updateNewFoe } from './foes2';
 
-export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
+export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
 
 export interface Actor {
   id: number;
@@ -783,6 +784,7 @@ export function spawnBoss(
 }
 
 export function removeActor(actor: Actor, scene: THREE.Scene, selected: THREE.Object3D[]): void {
+  removeNewFoe(actor);
   actor.alive = false;
   scene.remove(actor.root);
   scene.remove(actor.ring);
@@ -829,7 +831,7 @@ export function applyDamageToActor(
   poiseGain = 0,
   knockMul = 1,
 ): { killed: boolean; bossDead: boolean; broke: boolean } {
-  if (!actor.alive) return { killed: false, bossDead: false, broke: false };
+  if (!actor.alive || absorbNewFoeHit(actor, hooks)) return { killed: false, bossDead: false, broke: false };
   const stunBonus = actor.state === 'stunned' ? 2 : 1;
   actor.flash = 1;
   actor.hp -= damage * stunBonus;
@@ -907,11 +909,12 @@ export function updateEnemies(
   let kills = 0;
   let breaks = 0;
   const byId = new Map(actors.map((a) => [a.id, a]));
+  const newFoeCtx = { actors, projectiles, player, walls, blocks, blocking, scene, hooks, iFrameMul, spawnProjectile, strike };
 
   // Apply melee hits + Charm status & synergy procs
   for (const hit of hitsIn) {
     const actor = byId.get(hit.id);
-    if (!actor || !actor.alive) continue;
+    if (!actor || !actor.alive || absorbNewFoeHit(actor, hooks)) continue;
 
     // Sunfire Edge ignite + Steam Burst duo synergy
     if (build.has('sunfire')) {
@@ -1007,7 +1010,7 @@ export function updateEnemies(
       }
     } else if (!remove && p.friendly) {
       for (const a of actors) {
-        if (!a.alive) continue;
+        if (!a.alive || !canDamageNewFoe(a)) continue;
         if (Math.hypot(p.x - a.x, p.z - a.z) < p.r + a.r) {
           const len = Math.hypot(p.vx, p.vz) || 1;
           const res = applyDamageToActor(
@@ -1042,6 +1045,7 @@ export function updateEnemies(
   for (const actor of alive) {
     if (!actor.alive) continue;
     actor.age += dt;
+    updateFoeShield(actor, dt);
     ensurePoise(actor);
     if (actor.state !== 'stunned' && actor.poise > 0) {
       actor.poiseIdle += dt;
@@ -1082,12 +1086,17 @@ export function updateEnemies(
     }
 
     const slowMul = actor.chillTimer > 0 ? 0.56 : 1;
-    const damp = Math.exp(-TUNE.knockDecay * dt);
-    const moved = slide(actor.x, actor.z, actor.r * 0.85, actor.vx * dt, actor.vz * dt, walls, blocks);
-    actor.x = moved.x;
-    actor.z = moved.z;
-    actor.vx *= damp;
-    actor.vz *= damp;
+    if (actor.kind === 'thornling') {
+      actor.vx = 0;
+      actor.vz = 0;
+    } else {
+      const damp = Math.exp(-TUNE.knockDecay * dt);
+      const moved = slide(actor.x, actor.z, actor.r * 0.85, actor.vx * dt, actor.vz * dt, walls, blocks);
+      actor.x = moved.x;
+      actor.z = moved.z;
+      actor.vx *= damp;
+      actor.vz *= damp;
+    }
 
     if (player.state === 'dead') {
       actor.state = 'idle';
@@ -1103,6 +1112,9 @@ export function updateEnemies(
         actor.stateT = 0;
         actor.stunFor = 0;
       }
+    } else if (isNewFoe(actor)) {
+      const hit = updateNewFoe(actor, dt * slowMul, newFoeCtx);
+      playerHit = playerHit || hit;
     } else if (actor.kind === 'boss') {
       const hit = updateBoss(actor, projectiles, player, walls, blocks, dt * slowMul, blocking, scene, selected, spawned, hooks, atmo, iFrameMul);
       playerHit = playerHit || hit;
@@ -1131,9 +1143,9 @@ export function updateEnemies(
       playerHit = playerHit || hit;
     }
 
-    separate(actor, alive, walls, blocks);
+    if (actor.kind !== 'thornling') separate(actor, alive, walls, blocks);
     poseActor(actor);
-    if (actor.alive && actor.poise > 0.25 && actor.state !== 'telegraph' && actor.state !== 'stunned') {
+    if (actor.alive && canDamageNewFoe(actor) && actor.poise > 0.25 && actor.state !== 'telegraph' && actor.state !== 'stunned') {
       actor.ring.visible = true;
       actor.ring.position.set(actor.x, 0.05, actor.z);
       actor.ring.scale.setScalar(actor.r + 0.28);
@@ -2010,7 +2022,9 @@ function poseActor(actor: Actor): void {
   const squash = actor.state === 'telegraph' ? 0.74 : actor.state === 'attack' ? 1.18 : 1;
   const bob = Math.sin(actor.age * (actor.kind === 'boss' ? 2.4 : actor.kind === 'sprite' ? 4.2 : 4.8)) * 0.065;
 
-  if (actor.kind === 'slime') {
+  if (isNewFoe(actor)) {
+    animateNewFoe(actor, actor.age);
+  } else if (actor.kind === 'slime') {
     actor.body.scale.set(actor.r * (1.5 - squash * 0.5), actor.r * squash, actor.r);
     actor.body.position.y = actor.r * squash + bob;
   } else if (actor.kind === 'boss') {

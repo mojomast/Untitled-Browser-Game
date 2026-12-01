@@ -130,7 +130,7 @@ export interface FenGate {
 }
 
 export interface EnemySpawn {
-  kind: 'slime' | 'beetle' | 'sprite' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
+  kind: 'slime' | 'beetle' | 'sprite' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper' | 'thornling' | 'mole' | 'stag' | 'glowcap';
   x: number;
   z: number;
 }
@@ -1317,6 +1317,13 @@ export function buildWorld(
     { kind: 'snapper', x: -12.2, z: 21.35 },
     { kind: 'wisp', x: 16.9, z: 18.7 },
     { kind: 'keeper', x: -4.35, z: -25.15 },
+    { kind: 'thornling', x: 5.8, z: 3.4 },
+    { kind: 'thornling', x: -5.7, z: -5.4 },
+    { kind: 'mole', x: 5.6, z: 11.5 },
+    { kind: 'mole', x: 5.8, z: -7.8 },
+    { kind: 'stag', x: 13.8, z: -7.55 },
+    { kind: 'glowcap', x: -10.2, z: 4.4 },
+    { kind: 'glowcap', x: 0.8, z: -6.4 },
   ];
 
   const metro = buildMetro(scene, walls, selected, atmo, relics, fen.motes);

@@ -37,6 +37,7 @@ import {
   type EnemyHooks,
   type Projectile,
 } from './enemies';
+import { spawnGlowcap, spawnMole, spawnStag, spawnThornling } from './foes2';
 import { createPlayer, resetPlayer, updatePlayer } from './player';
 import {
   computeRank,
@@ -632,6 +633,10 @@ export function createPilot(
       else if (spot.kind === 'snapper') actors.push(spawnSnapper(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'wisp') actors.push(spawnWisp(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'keeper') actors.push(spawnKeeper(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'thornling') actors.push(spawnThornling(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'mole') actors.push(spawnMole(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'stag') actors.push(spawnStag(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'glowcap') actors.push(spawnGlowcap(scene, selected, spot.x, spot.z, atmo));
       else actors.push(spawnSprite(scene, selected, spot.x, spot.z, atmo));
     }
     if (modifier === 'swarm') {
