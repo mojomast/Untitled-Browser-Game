@@ -7,5 +7,6 @@ This branch is a proposal slice (Pilot B2: Little Fox Diorama — Gemini Neon pa
 | three.js 0.187.0 | https://github.com/mrdoob/three.js | MIT |
 | Code and procedural art in this pilot | Written for this repository | Same as the repo |
 | Dialogue portraits in `public/portraits/` (`tea_host`, `orchard_hand`, `ferry_captain`, `herb_runner`, `lamp_lighter`, `well_keeper`, `night_watch`; downscaled to 160 px) | Kyle Durepos's [mojomast/assetrizz](https://github.com/mojomast/assetrizz), pack `storybook_gouache/portraits` | MIT (Kyle's own library; public use OK) |
+| Map markers in `public/markers/` and UI icons in `public/ui/` (downscaled) | mojomast/assetrizz, pack `storybook_gouache` (`markers/status`, `markers/travel`, `ui/widget`) | MIT (Kyle's own library) |
 
 Kyle confirmed (2026-12-01) that mojomast/assetrizz is MIT-licensed by him, so its assets are fine in these public deploys.
