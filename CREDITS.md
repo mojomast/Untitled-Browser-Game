@@ -10,6 +10,7 @@ The PNGs under `public/px/` are from Kyle Durepos's [mojomast/assetrizz](https:/
 - VFX flipbooks: `sword_slash`, `dust_kick`, `impact_star`, `spark_burst`, `flame_loop`, `smoke_puff`, `lightning_arc`, `ice_burst`, `heal_burst`.
 - UI & ornate relic/weapon icons under `public/px/ui/` and `public/px/icons/`.
 - Dialogue portraits under `public/px/portraits/` (pack `pixel_32`, `portraits/`): `bell_keeper`, `night_watch`, `lamp_lighter`, `well_keeper`, `map_apprentice`, `path_marker_npc`, `dye_merchant`.
+- Map markers under `public/px/markers/` (pack `pixel_32`, `markers/status` and `markers/travel`) and settings/map UI widgets under `public/px/ui/` (`ui/widget`).
 
 Tangent-space normal maps for sprites and tiles are derived procedurally at load time in `src/assets.ts` (silhouette pillow distance field + Sobel shading relief).
 

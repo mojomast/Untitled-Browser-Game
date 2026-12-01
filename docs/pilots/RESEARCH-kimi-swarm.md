@@ -156,3 +156,31 @@ Portraits come from Kyle's [mojomast/assetrizz](https://github.com/mojomast/asse
 | Merchant stands in a rest area | `shop.ts` MERCHANT, tested |
 | Side quests from story speakers: slay / visit / collect, with a payoff, no double rewards | `sidequests.ts`, tested |
 | Arenas: 3-5 escalating waves, sealed until clear, reset on death, never in rest rooms | `setpieces.ts` ArenaRun, tested |
+
+---
+
+# Wave 4 (2026-12-01): UI and quality of life
+
+**Gap check:** you can't remap keys from a pause menu. There is no colour-blind palette, no text-size option and no minimap fog. The PK region map draws under the HUD and the PK journal lore rows overlap. There's no fast travel and no save indicator, damage numbers can't be turned off, controller prompts always show keyboard glyphs, and cutscenes are skipped with one press (too easy to skip by accident).
+
+## 12. Settings and accessibility
+
+- Let players remap every control in-game, including Esc on PC. Remapped bindings must update every hint and prompt. Menus should work with single digital presses and keyboard only. Avoid long holds unless there is an alternative. Source: [Xbox Accessibility Guideline 107, input](https://docs.xbox.com/build/game-principles/accessibility/xag-deep-dives/xag-107-input).
+- Don't use colour alone. Separate protanopia, deuteranopia and tritanopia palettes that recolour the gameplay-critical elements count; a full-screen filter alone does not. Text should scale (about 46 px at 1080p, i.e. roughly 1.4-1.5x). Single-player gameplay and cutscenes must be pausable. Sources: [Xbox accessibility feature tags](https://docs.xbox.com/build/game-principles/accessibility/accessibility-feature-tags); [Microsoft accessibility metadata](https://learn.microsoft.com/en-us/gaming/game-publishing/concepts/metadata-accessibility); [Game Accessibility Guidelines](https://gameaccessibilityguidelines.com/full-list/).
+
+## 13. Map, markers, fast travel, saving
+
+- A map that is revealed as you discover it, updated in real time, showing where you are, with per-area completion, markers for gates, bosses, collectibles and fast-travel nodes, custom pins, and filters. Sources: [r/metroidvania map threads](https://www.reddit.com/r/metroidvania/comments/1jgany1/what_kind_of_interactive_map_or_travel_map_do_you/); [id Studio automap reveal states](https://idstudio.idsoftware.com/automap/geometry).
+- Earn fast travel at discovered nodes (walking teaches the space first). Node density is the tuning lever. Source: [Hayao design codex, map and navigation](https://hayao.dev/docs/codex/system-map-and-navigation).
+- Autosave with a brief HUD confirmation, and keep meaningful save points. Source: [TV Tropes, make a metroidvania](https://tvtropes.org/pmwiki/pmwiki.php/SoYouWantTo/MakeAMetroidvania).
+
+| Rule | Where |
+| --- | --- |
+| Rebind every action, swap on conflict, Esc reserved for pause, labels in prompts | `settings.ts` rebind/keyLabel, tested |
+| Protan/deutan/tritan palettes for danger/ally/pickup/telegraph/quest; text scale up to 1.45x | `settings.ts` PALETTES/TEXT_SCALE, tested |
+| Fog-of-war grid, compact save, markers with a custom-pin cap, the map never under the HUD | `mapfog.ts`, tested |
+| Fast travel only between discovered safe nodes, never in combat | `travel.ts`, tested |
+| Damage numbers merge, cap, expire and can be turned off; xbox/playstation glyphs | `qol.ts`, tested |
+| Throttled autosave with immediate saves on key events; hold-to-skip cutscenes | `qol.ts` AutoSave/HoldSkip, tested |
+
+assetrizz has no audio, so UI sounds stay procedural (Web Audio). Map markers and UI icons come from assetrizz `pixel_32` (PK) and `storybook_gouache` (LF, downscaled).
