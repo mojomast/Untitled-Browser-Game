@@ -3,6 +3,12 @@ import { instancedBufferAttribute, uniform } from 'three/tsl';
 import type { AABB, Circle } from './collision';
 import { TUNE } from './tune';
 import { GALE_SWITCH, LAUNCH, SECRET_SOIL, SHRINES, SIGHT_DOOR, SOIL_GATE, TENDER } from './metro';
+import { ZONES } from './zones';
+import type { ZoneDef, ZoneRect } from './zones';
+import { WING_GATES, WING_SETPIECES, WING_SPAWNS } from './expansion';
+import { kitFor, scatter } from './scatter';
+import { buildPropLayer } from '../render/propkit';
+import type { PropLayer } from '../render/propkit';
 import {
   emissiveCrystalMaterial,
   groundMaterial,
@@ -98,6 +104,19 @@ export interface SoftPatch {
   crumble: boolean;
 }
 
+export interface GapCircle extends Circle {
+  wing?: boolean;
+}
+
+export interface VeilBarrier {
+  id: string;
+  x: number;
+  z: number;
+  bars: THREE.Group;
+  box: AABB;
+  open: boolean;
+}
+
 export interface Shrine {
   id: string;
   name: string;
@@ -153,9 +172,11 @@ export interface World {
   keeper: Mothkeeper;
   fenGate: FenGate;
   soft: SoftPatch[];
-  gaps: Circle[];
+  gaps: GapCircle[];
   launches: { x: number; z: number }[];
   shrines: Shrine[];
+  veilBarriers: VeilBarrier[];
+  propLayers: PropLayer[];
   tender: { x: number; z: number; taught: boolean; mesh: THREE.Group };
   galeSwitch: { x: number; z: number };
   soilMound: THREE.Mesh;
@@ -293,7 +314,7 @@ function buildMetro(
   motes: DewMote[],
 ): {
   soft: SoftPatch[];
-  gaps: Circle[];
+  gaps: GapCircle[];
   launches: { x: number; z: number }[];
   shrines: Shrine[];
   tender: World['tender'];
@@ -322,11 +343,12 @@ function buildMetro(
   rootFloor.position.set(-12.4, 0.02, 20.2);
   scene.add(rootFloor);
   const hedge = toonMaterial('#2c4034', { rim: 0.15, atmo });
-  addWall(scene, walls, -15.6, 20.2, 0.7, 6.2, 1.2, hedge);
+  addWall(scene, walls, -15.6, 18.5, 0.7, 2.8, 1.2, hedge);
+  addWall(scene, walls, -15.6, 23.1, 0.7, 0.4, 1.2, hedge);
   addWall(scene, walls, -12.2, 23.4, 6.4, 0.7, 1.2, hedge);
   addWall(scene, walls, -12.2, 17.1, 6.4, 0.7, 1.2, hedge);
 
-  const gaps: Circle[] = [
+  const gaps: GapCircle[] = [
     { x: 12.15, z: 18.35, r: 1.12 },
     { x: 13.45, z: 18.35, r: 1.12 },
     { x: 14.75, z: 18.35, r: 1.12 },
@@ -363,7 +385,8 @@ function buildMetro(
   const gloam = toonMaterial('#241f36', { rim: 0.2, atmo });
   addWall(scene, walls, -8.6, -25.2, 0.7, 5.2, 1.4, gloam);
   addWall(scene, walls, 0.3, -25.2, 0.7, 5.2, 1.4, gloam);
-  addWall(scene, walls, -4.2, -27.7, 8.2, 0.7, 1.4, gloam);
+  addWall(scene, walls, -7.125, -27.7, 2.35, 0.7, 1.4, gloam);
+  addWall(scene, walls, -1.425, -27.7, 2.65, 0.7, 1.4, gloam);
   const sightBars = new THREE.Group();
   const barMat = toonMaterial('#6d6494', { rim: 0.3, atmo });
   for (let i = 0; i < 3; i++) {
@@ -657,6 +680,426 @@ function buildLanternFen(
   return { water, braziers, motes, bell, keeper, fenGate };
 }
 
+type BoundarySide = 'north' | 'south' | 'west' | 'east';
+type WingLink = { side: BoundarySide; at: number; axis: 'x' | 'z'; corridor: ZoneRect };
+
+const WING_LINKS: Record<string, WingLink | undefined> = {
+  orchard: { side: 'east', at: 2.8, axis: 'x', corridor: { minX: -20, maxX: -16, minZ: 1.25, maxZ: 4.35 } },
+  burrows: { side: 'east', at: 21.4, axis: 'x', corridor: { minX: -20, maxX: -15.6, minZ: 19.85, maxZ: 22.95 } },
+  mire: { side: 'west', at: 11.7, axis: 'x', corridor: { minX: 13.45, maxX: 24, minZ: 10.15, maxZ: 13.25 } },
+  cliffs: { side: 'west', at: -5.8, axis: 'x', corridor: { minX: 16, maxX: 24, minZ: -7.35, maxZ: -4.25 } },
+  hollow: { side: 'south', at: -4.35, axis: 'z', corridor: { minX: -5.9, maxX: -2.8, minZ: -30, maxZ: -27.7 } },
+};
+
+const WING_FLOOR_COLORS: Record<string, string> = {
+  morning: '#91ad72',
+  dusk: '#687452',
+  moonlit: '#343b58',
+  sunshower: '#78a58c',
+};
+
+const WING_PROP_TINTS: Record<string, number> = {
+  morning: 0xfff0c8,
+  dusk: 0xd8cda8,
+  moonlit: 0xb8c8ff,
+  sunshower: 0xd8fff0,
+};
+
+function insideRect(x: number, z: number, rect: ZoneRect): boolean {
+  return x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
+}
+
+function around(x: number, z: number, r: number): ZoneRect {
+  return { minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r };
+}
+
+function addBoundaryWall(
+  scene: THREE.Scene,
+  walls: AABB[],
+  rect: ZoneRect,
+  side: BoundarySide,
+  opening: { side: BoundarySide; at: number; width: number },
+  mat: THREE.Material,
+): void {
+  const horizontal = side === 'north' || side === 'south';
+  const start = horizontal ? rect.minX - 0.28 : rect.minZ - 0.28;
+  const end = horizontal ? rect.maxX + 0.28 : rect.maxZ + 0.28;
+  const fixed = side === 'north' ? rect.minZ : side === 'south' ? rect.maxZ : side === 'west' ? rect.minX : rect.maxX;
+  const addSegment = (from: number, to: number): void => {
+    if (to - from < 0.05) return;
+    if (horizontal) addWall(scene, walls, (from + to) * 0.5, fixed, to - from, 0.55, 0.9, mat);
+    else addWall(scene, walls, fixed, (from + to) * 0.5, 0.55, to - from, 0.9, mat);
+  };
+  if (opening.side !== side) {
+    addSegment(start, end);
+    return;
+  }
+  const cutStart = opening.at - opening.width * 0.5;
+  const cutEnd = opening.at + opening.width * 0.5;
+  addSegment(start, cutStart);
+  addSegment(cutEnd, end);
+}
+
+function addWingShell(
+  scene: THREE.Scene,
+  walls: AABB[],
+  zone: ZoneDef,
+  link: WingLink,
+  floorMat: THREE.Material,
+  wallMat: THREE.Material,
+  plinthMat: THREE.Material,
+): void {
+  const { rect } = zone;
+  const width = rect.maxX - rect.minX;
+  const depth = rect.maxZ - rect.minZ;
+  const cx = (rect.minX + rect.maxX) * 0.5;
+  const cz = (rect.minZ + rect.maxZ) * 0.5;
+  const plinth = shade(new THREE.Mesh(new THREE.BoxGeometry(width, 1.1, depth), plinthMat), false);
+  plinth.position.set(cx, -0.56, cz);
+  scene.add(plinth);
+  const floor = shade(new THREE.Mesh(new THREE.PlaneGeometry(width, depth), floorMat), false);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(cx, 0.004, cz);
+  scene.add(floor);
+  const sides: readonly BoundarySide[] = ['north', 'south', 'west', 'east'];
+  for (const side of sides) addBoundaryWall(scene, walls, rect, side, { side: link.side, at: link.at, width: 3.1 }, wallMat);
+
+  const corridor = link.corridor;
+  const corridorWidth = corridor.maxX - corridor.minX;
+  const corridorDepth = corridor.maxZ - corridor.minZ;
+  const corridorX = (corridor.minX + corridor.maxX) * 0.5;
+  const corridorZ = (corridor.minZ + corridor.maxZ) * 0.5;
+  const corridorPlinth = shade(new THREE.Mesh(new THREE.BoxGeometry(corridorWidth, 1.0, corridorDepth), plinthMat), false);
+  corridorPlinth.position.set(corridorX, -0.51, corridorZ);
+  scene.add(corridorPlinth);
+  const corridorFloor = shade(new THREE.Mesh(new THREE.PlaneGeometry(corridorWidth, corridorDepth), floorMat), false);
+  corridorFloor.rotation.x = -Math.PI / 2;
+  corridorFloor.position.set(corridorX, 0.006, corridorZ);
+  scene.add(corridorFloor);
+  if (link.axis === 'x') {
+    addWall(scene, walls, corridorX, corridor.minZ, corridorWidth + 0.5, 0.45, 0.95, wallMat);
+    addWall(scene, walls, corridorX, corridor.maxZ, corridorWidth + 0.5, 0.95, wallMat);
+  } else {
+    addWall(scene, walls, corridor.minX, corridorZ, 0.45, corridorDepth + 0.5, 0.95, wallMat);
+    addWall(scene, walls, corridor.maxX, corridorZ, 0.45, corridorDepth + 0.5, 0.95, wallMat);
+  }
+}
+
+function buildVeilBarrier(
+  scene: THREE.Scene,
+  atmo: AtmosphereUniforms,
+  id: string,
+  x: number,
+  z: number,
+  axis: 'x' | 'z',
+): VeilBarrier {
+  const bars = new THREE.Group();
+  const mat = toonMaterial('#837aaa', { rim: 0.34, atmo });
+  for (let i = 0; i < 7; i++) {
+    const bar = shade(new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.55, 0.14), mat));
+    const offset = (i - 3) * 0.45;
+    bar.position.set(axis === 'z' ? offset : 0, 0.78, axis === 'x' ? offset : 0);
+    bars.add(bar);
+  }
+  bars.position.set(x, 0, z);
+  scene.add(bars);
+  const box = axis === 'x'
+    ? { minX: x - 0.32, maxX: x + 0.32, minZ: z - 1.55, maxZ: z + 1.55 }
+    : { minX: x - 1.55, maxX: x + 1.55, minZ: z - 0.32, maxZ: z + 0.32 };
+  return { id, x, z, bars, box, open: false };
+}
+
+function addWingGates(
+  scene: THREE.Scene,
+  zone: ZoneDef,
+  link: WingLink,
+  atmo: AtmosphereUniforms,
+  water: Circle[],
+  soft: SoftPatch[],
+  gaps: GapCircle[],
+  launches: { x: number; z: number }[],
+): VeilBarrier[] {
+  const barriers: VeilBarrier[] = [];
+  for (const gate of WING_GATES) {
+    if (gate.zone !== zone.id) continue;
+    if (gate.kind === 'water') {
+      water.push({ x: gate.x, z: gate.z, r: gate.r });
+      const bed = new THREE.Mesh(new THREE.CircleGeometry(gate.r + 0.18, 24), toonMaterial('#244752', { rim: 0.05, atmo }));
+      bed.rotation.x = -Math.PI / 2;
+      bed.position.set(gate.x, 0.018, gate.z);
+      scene.add(bed);
+      const poolGeo = new THREE.CircleGeometry(gate.r + 0.18, 28);
+      poolGeo.rotateX(-Math.PI / 2);
+      const pool = new THREE.Mesh(poolGeo, waterMaterial(atmo, gate.x, gate.z, gate.r + 0.18));
+      pool.position.set(gate.x, 0.085, gate.z);
+      pool.renderOrder = 1;
+      scene.add(pool);
+    } else if (gate.kind === 'soil') {
+      soft.push({ id: `${zone.id}-gate`, x: gate.x, z: gate.z, r: gate.r, crumble: false });
+      const mound = shade(new THREE.Mesh(new THREE.SphereGeometry(gate.r, 12, 8), toonMaterial('#896145', { rim: 0.2, atmo })));
+      mound.scale.set(1.1, 0.36, 1.1);
+      mound.position.set(gate.x, 0.16, gate.z);
+      scene.add(mound);
+    } else if (gate.kind === 'gap') {
+      gaps.push({ x: gate.x, z: gate.z, r: gate.r, wing: true });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(gate.r + 0.15, 20), toonMaterial('#182231', { rim: 0.04, atmo }));
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(gate.x, 0.025, gate.z);
+      scene.add(disc);
+      const launchMat = toonMaterial('#d4c396', { rim: 0.28, atmo });
+      for (const side of [-1, 1]) {
+        const x = gate.x + (link.axis === 'x' ? side * 2.1 : 0);
+        const z = gate.z + (link.axis === 'z' ? side * 2.1 : 0);
+        launches.push({ x, z });
+        const stone = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.52, 0.26, 8), launchMat));
+        stone.position.set(x, 0.14, z);
+        scene.add(stone);
+      }
+    } else {
+      barriers.push(buildVeilBarrier(scene, atmo, zone.id, gate.x, gate.z, link.axis));
+    }
+  }
+  return barriers;
+}
+
+function buildWingSetPiece(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  blocks: Circle[],
+  atmo: AtmosphereUniforms,
+  kind: string,
+  x: number,
+  z: number,
+): void {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  if (kind === 'windfall_apple') {
+    const trunk = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.86, 3.7, 7), toonMaterial('#815638', { rim: 0.2, atmo })));
+    trunk.position.y = 1.85;
+    group.add(trunk);
+    const canopyGeo = new THREE.IcosahedronGeometry(1.35, 1);
+    const canopyMat = toonMaterial('#6f9c52', { rim: 0.22, atmo });
+    for (const [cx, cy, cz, scale] of [[0, 4.0, 0, 1.25], [-1.05, 3.65, 0.3, 0.9], [0.95, 3.7, -0.35, 0.95]] as const) {
+      const crown = shade(new THREE.Mesh(canopyGeo, canopyMat));
+      crown.position.set(cx, cy, cz);
+      crown.scale.setScalar(scale);
+      group.add(crown);
+    }
+    const fruit = new THREE.InstancedMesh(new THREE.SphereGeometry(0.18, 7, 5), toonMaterial('#f2bd4e', { rim: 0.3, atmo }), 9);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 9; i++) {
+      const angle = (i / 9) * Math.PI * 2;
+      dummy.position.set(Math.cos(angle) * (1.0 + (i % 2) * 0.55), 3.15 + (i % 3) * 0.48, Math.sin(angle) * 1.1);
+      dummy.updateMatrix();
+      fruit.setMatrixAt(i, dummy.matrix);
+    }
+    fruit.instanceMatrix.needsUpdate = true;
+    group.add(fruit);
+    const hazard = new THREE.Mesh(new THREE.TorusGeometry(2.45, 0.055, 6, 32), emissiveCrystalMaterial('#ffd270', '#ff9e45', 0.8));
+    hazard.rotation.x = Math.PI / 2;
+    hazard.position.y = 0.055;
+    group.add(hazard);
+    blocks.push({ x, z, r: 0.88 });
+  } else if (kind === 'warren_mounds') {
+    const moundPositions = [[0, 0, 1.35], [-1.75, 0.7, 0.9], [1.65, 0.75, 0.85], [-1.1, -1.35, 0.72], [1.25, -1.2, 0.68]] as const;
+    const mounds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 7), toonMaterial('#7e6549', { rim: 0.18, atmo }), moundPositions.length);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < moundPositions.length; i++) {
+      const [mx, mz, scale] = moundPositions[i];
+      dummy.position.set(mx, 0.05, mz);
+      dummy.scale.set(scale, scale * 0.48, scale * 0.86);
+      dummy.updateMatrix();
+      mounds.setMatrixAt(i, dummy.matrix);
+      blocks.push({ x: x + mx, z: z + mz, r: scale * 0.55 });
+    }
+    mounds.instanceMatrix.needsUpdate = true;
+    mounds.castShadow = true;
+    mounds.receiveShadow = true;
+    group.add(mounds);
+    const door = shade(new THREE.Mesh(new THREE.CircleGeometry(0.56, 18), toonMaterial('#5686a6', { rim: 0.28, atmo })), false);
+    door.position.set(0, 0.61, -1.16);
+    group.add(door);
+    const frame = shade(new THREE.Mesh(new THREE.TorusGeometry(0.59, 0.07, 6, 20), toonMaterial('#b99a6a', { rim: 0.2, atmo })), false);
+    frame.position.copy(door.position);
+    group.add(frame);
+  } else if (kind === 'reflecting_pool') {
+    const bed = new THREE.Mesh(new THREE.CircleGeometry(2.45, 30), toonMaterial('#202b46', { rim: 0.08, atmo }));
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.y = 0.018;
+    group.add(bed);
+    const poolGeo = new THREE.CircleGeometry(2.35, 32);
+    poolGeo.rotateX(-Math.PI / 2);
+    const pool = new THREE.Mesh(poolGeo, waterMaterial(atmo, x, z, 2.35));
+    pool.position.y = 0.075;
+    pool.renderOrder = 1;
+    group.add(pool);
+    const rim = shade(new THREE.Mesh(new THREE.TorusGeometry(2.46, 0.12, 7, 30), toonMaterial('#65718a', { rim: 0.22, atmo })), false);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.06;
+    group.add(rim);
+    const stars = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.11, 0), emissiveCrystalMaterial('#d8ebff', '#94bfff', 1.8), 7);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 7; i++) {
+      const angle = (i / 7) * Math.PI * 2;
+      dummy.position.set(Math.cos(angle) * 2.75, 0.28 + (i % 2) * 0.18, Math.sin(angle) * 2.75);
+      dummy.updateMatrix();
+      stars.setMatrixAt(i, dummy.matrix);
+    }
+    stars.instanceMatrix.needsUpdate = true;
+    group.add(stars);
+    blocks.push({ x, z, r: 2.28 });
+  } else if (kind === 'kite_ledge') {
+    const ledge = shade(new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.22, 3.4), toonMaterial('#9da88e', { rim: 0.16, atmo })), false);
+    ledge.position.y = 0.1;
+    group.add(ledge);
+    const poleMat = toonMaterial('#806044', { rim: 0.2, atmo });
+    const kiteMat = toonMaterial('#e68a68', { rim: 0.32, atmo });
+    for (const [px, pz, height] of [[-1.5, 0.5, 2.8], [0, -0.55, 3.5], [1.45, 0.65, 2.55]] as const) {
+      const pole = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, height, 6), poleMat));
+      pole.position.set(px, height * 0.5 + 0.2, pz);
+      group.add(pole);
+      const kite = shade(new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), kiteMat), false);
+      kite.scale.set(0.85, 1.3, 0.16);
+      kite.position.set(px + 0.35, height + 0.35, pz);
+      group.add(kite);
+      blocks.push({ x: x + px, z: z + pz, r: 0.18 });
+    }
+  } else if (kind === 'ember_circle') {
+    const hearth = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.86, 1.8, 7), toonMaterial('#594536', { rim: 0.18, atmo })));
+    hearth.position.y = 0.9;
+    group.add(hearth);
+    const bowlMat = toonMaterial('#7c6858', { rim: 0.2, atmo });
+    const flameMat = emissiveCrystalMaterial('#ffd080', '#ff683d', 2.2);
+    const bowls = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.24, 0.42, 7), bowlMat, 6);
+    const flames = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.19, 0), flameMat, 6);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const bx = Math.cos(angle) * 2.2;
+      const bz = Math.sin(angle) * 2.2;
+      dummy.position.set(bx, 0.22, bz);
+      dummy.updateMatrix();
+      bowls.setMatrixAt(i, dummy.matrix);
+      dummy.position.y = 0.62;
+      dummy.updateMatrix();
+      flames.setMatrixAt(i, dummy.matrix);
+      blocks.push({ x: x + bx, z: z + bz, r: 0.32 });
+    }
+    bowls.instanceMatrix.needsUpdate = true;
+    flames.instanceMatrix.needsUpdate = true;
+    bowls.castShadow = true;
+    group.add(bowls, flames);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.05, 6, 30), emissiveCrystalMaterial('#ffbc71', '#ff623d', 0.9));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = 0.05;
+    group.add(ring);
+    blocks.push({ x, z, r: 0.75 });
+  }
+  scene.add(group);
+  selected.push(group);
+}
+
+function buildWings(
+  scene: THREE.Scene,
+  selected: THREE.Object3D[],
+  atmo: AtmosphereUniforms,
+  seed: number,
+  walls: AABB[],
+  blocks: Circle[],
+  relics: SecretRelic[],
+  water: Circle[],
+  soft: SoftPatch[],
+  gaps: GapCircle[],
+  launches: { x: number; z: number }[],
+  enemySpawns: EnemySpawn[],
+): { veilBarriers: VeilBarrier[]; propLayers: PropLayer[] } {
+  const veilBarriers: VeilBarrier[] = [];
+  const propLayers: PropLayer[] = [];
+  const relicCoreGeo = new THREE.OctahedronGeometry(0.24, 0);
+  const relicHaloGeo = new THREE.TorusGeometry(0.32, 0.04, 6, 18);
+  const relicCoreMat = emissiveCrystalMaterial('#ffe894', '#ffca44', 3.4);
+  const relicHaloMat = emissiveCrystalMaterial('#fff6d1', '#ffd66b', 2.0);
+  let relicId = 5;
+  let wingIndex = 0;
+  for (const zone of ZONES) {
+    const link = WING_LINKS[zone.id];
+    if (!link) continue;
+    const floorMat = toonMaterial(WING_FLOOR_COLORS[zone.mood] ?? '#758665', { rim: 0.18, atmo });
+    const wallMat = toonMaterial(zone.mood === 'moonlit' ? '#50566f' : '#9b9d79', { rim: 0.18, atmo });
+    const plinthMat = toonMaterial(zone.mood === 'moonlit' ? '#30364c' : '#716c55', { rim: 0.08, atmo });
+    addWingShell(scene, walls, zone, link, floorMat, wallMat, plinthMat);
+    veilBarriers.push(...addWingGates(scene, zone, link, atmo, water, soft, gaps, launches));
+
+    const keepOut: ZoneRect[] = [link.corridor];
+    for (const gate of WING_GATES) {
+      if (gate.zone === zone.id) keepOut.push(around(gate.x, gate.z, gate.r + 1.15));
+    }
+    for (const spawn of WING_SPAWNS) {
+      if (insideRect(spawn.x, spawn.z, zone.rect)) keepOut.push(around(spawn.x, spawn.z, 1.3));
+    }
+    for (const shrine of SHRINES) {
+      if (shrine.id === zone.id) keepOut.push(around(shrine.x, shrine.z, 1.9));
+    }
+    if (zone.secret) keepOut.push(around(zone.secret.x, zone.secret.z, 1.25));
+
+    for (const piece of WING_SETPIECES) {
+      if (piece.zone !== zone.id) continue;
+      keepOut.push(around(piece.x, piece.z, 3.0));
+      buildWingSetPiece(scene, selected, blocks, atmo, piece.kind, piece.x, piece.z);
+    }
+
+    if (zone.secret) {
+      const relic = new THREE.Group();
+      const core = new THREE.Mesh(relicCoreGeo, relicCoreMat);
+      core.position.y = 0.58;
+      const halo = new THREE.Mesh(relicHaloGeo, relicHaloMat);
+      halo.position.y = 0.58;
+      relic.add(core, halo);
+      relic.position.set(zone.secret.x, 0, zone.secret.z);
+      scene.add(relic);
+      selected.push(relic);
+      relics.push({ id: relicId++, name: `${zone.name} Relic`, x: zone.secret.x, z: zone.secret.z, taken: false, mesh: relic });
+    }
+
+    const inset = 0.85;
+    const placements = scatter({
+      bounds: {
+        minX: zone.rect.minX + inset,
+        maxX: zone.rect.maxX - inset,
+        minZ: zone.rect.minZ + inset,
+        maxZ: zone.rect.maxZ - inset,
+      },
+      keepOut,
+      kinds: kitFor(zone.id),
+      seed: seed ^ Math.imul(wingIndex + 1, 0x45d9f3b),
+    });
+    const layer = buildPropLayer(placements, { tint: WING_PROP_TINTS[zone.mood] ?? 0xffffff, lightBudget: 2 });
+    scene.add(layer.group);
+    blocks.push(...layer.solids);
+    propLayers.push(layer);
+    wingIndex++;
+  }
+  enemySpawns.push(...WING_SPAWNS);
+  return { veilBarriers, propLayers };
+}
+
+function wingGrassClear(zone: ZoneDef, x: number, z: number): boolean {
+  for (const gate of WING_GATES) {
+    if (gate.zone === zone.id && Math.hypot(x - gate.x, z - gate.z) < gate.r + 1.15) return false;
+  }
+  for (const spawn of WING_SPAWNS) {
+    if (insideRect(spawn.x, spawn.z, zone.rect) && Math.hypot(x - spawn.x, z - spawn.z) < 1.15) return false;
+  }
+  for (const piece of WING_SETPIECES) {
+    if (piece.zone === zone.id && Math.hypot(x - piece.x, z - piece.z) < 2.8) return false;
+  }
+  for (const shrine of SHRINES) {
+    if (shrine.id === zone.id && Math.hypot(x - shrine.x, z - shrine.z) < 1.55) return false;
+  }
+  if (zone.secret && Math.hypot(x - zone.secret.x, z - zone.secret.z) < 1.1) return false;
+  return true;
+}
+
 export function buildWorld(
   scene: THREE.Scene,
   selected: THREE.Object3D[],
@@ -675,7 +1118,7 @@ export function buildWorld(
   sun.shadow.radius = 2.6;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 56;
-  const span = 15.5;
+  const span = 44;
   sun.shadow.camera.left = -span;
   sun.shadow.camera.right = span;
   sun.shadow.camera.top = span;
@@ -746,7 +1189,8 @@ export function buildWorld(
   // West Charm Grove perimeter walls (x: -16.0..-8.7, z: -1.1..6.7)
   addWall(scene, walls, -12.4, 6.65, 7.6, 0.8, 1.3, moss);
   addWall(scene, walls, -12.4, -1.05, 7.6, 0.8, 1.25, cream);
-  addWall(scene, walls, -16.0, 2.8, 0.85, 8.4, 1.45, dark);
+  addWall(scene, walls, -16.0, -0.05, 0.85, 2.7, 1.45, dark);
+  addWall(scene, walls, -16.0, 5.65, 0.85, 2.7, 1.45, dark);
 
   // East spine wall:
   // South segment below Blossom Alcove (z: 13.0..16.1)
@@ -760,12 +1204,14 @@ export function buildWorld(
   // East Blossom Alcove walls (behind secret cracked wall at x=8.7, z=10.3..13.0)
   addWall(scene, walls, 11.1, 9.95, 5.0, 0.75, 1.1, moss);
   addWall(scene, walls, 11.1, 13.45, 5.0, 0.75, 1.15, cream);
-  addWall(scene, walls, 13.45, 11.7, 0.75, 4.2, 1.25, dark);
+  addWall(scene, walls, 13.45, 9.875, 0.75, 0.55, 1.25, dark);
+  addWall(scene, walls, 13.45, 13.525, 0.75, 0.55, 1.25, dark);
 
   // East Watchtower perimeter walls (x: 8.7..16.0, z: -9.7..-1.9)
   addWall(scene, walls, 12.4, -1.95, 7.6, 0.8, 1.25, cream);
   addWall(scene, walls, 12.4, -9.65, 7.6, 0.8, 1.35, dark);
-  addWall(scene, walls, 16.0, -5.8, 0.85, 8.4, 1.45, moss);
+  addWall(scene, walls, 16.0, -8.7, 0.85, 2.6, 1.45, moss);
+  addWall(scene, walls, 16.0, -2.9, 0.85, 2.6, 1.45, moss);
 
   // --- ROOM DIVIDERS WITH ARCHES ---
   addWall(scene, walls, -5.15, 7.25, 6.5, 0.8, 1.2, cream);
@@ -1016,6 +1462,27 @@ export function buildWorld(
       phase: fenRng() * Math.PI * 2,
       hue: 0.42 + fenRng() * 0.2,
     });
+  }
+  let wingGrassIndex = 0;
+  for (const zone of ZONES) {
+    if (!WING_LINKS[zone.id]) continue;
+    const wingRng = createRng(seed ^ Math.imul(wingGrassIndex + 1, 0x27d4eb2d));
+    const target = zone.size === 'grand' ? 72 : 56;
+    let added = 0;
+    for (let n = 0; n < target * 5 && added < target; n++) {
+      const x = zone.rect.minX + 1 + wingRng() * (zone.rect.maxX - zone.rect.minX - 2);
+      const z = zone.rect.minZ + 1 + wingRng() * (zone.rect.maxZ - zone.rect.minZ - 2);
+      if (!wingGrassClear(zone, x, z)) continue;
+      grassSpots.push({
+        x,
+        z,
+        scale: 0.68 + wingRng() * 0.48,
+        phase: wingRng() * Math.PI * 2,
+        hue: (zone.mood === 'moonlit' ? 0.62 : zone.mood === 'dusk' ? 0.2 : 0.4) + wingRng() * 0.18,
+      });
+      added++;
+    }
+    wingGrassIndex++;
   }
   const grass = createGrassSystem(scene, grassSpots, atmo);
 
@@ -1327,6 +1794,20 @@ export function buildWorld(
   ];
 
   const metro = buildMetro(scene, walls, selected, atmo, relics, fen.motes);
+  const wings = buildWings(
+    scene,
+    selected,
+    atmo,
+    seed,
+    walls,
+    blocks,
+    relics,
+    fen.water,
+    metro.soft,
+    metro.gaps,
+    metro.launches,
+    enemySpawns,
+  );
 
   const world: World = {
     walls,
@@ -1349,6 +1830,23 @@ export function buildWorld(
     gaps: metro.gaps,
     launches: metro.launches,
     shrines: metro.shrines,
+    veilBarriers: [
+      {
+        id: 'gloam',
+        x: SIGHT_DOOR.x,
+        z: SIGHT_DOOR.z,
+        bars: metro.sightBars,
+        box: {
+          minX: SIGHT_DOOR.x - 0.9,
+          maxX: SIGHT_DOOR.x + 0.9,
+          minZ: SIGHT_DOOR.z - 0.45,
+          maxZ: SIGHT_DOOR.z + 0.45,
+        },
+        open: false,
+      },
+      ...wings.veilBarriers,
+    ],
+    propLayers: wings.propLayers,
     tender: metro.tender,
     galeSwitch: metro.galeSwitch,
     soilMound: metro.soilMound,
@@ -1428,11 +1926,25 @@ export function resetWorld(world: World): void {
 }
 
 /** Permanent backtracking shortcuts. Called after resetWorld so a loaded save restores them. */
-export function applyShortcuts(world: World, flags: { soilOpen: boolean; bridgeOpen: boolean; gloamOpen: boolean }): void {
+export function applyShortcuts(
+  world: World,
+  flags: { soilOpen: boolean; bridgeOpen: boolean; gloamOpen: boolean; veilOpen?: readonly string[] },
+): void {
   world.soilOpen = flags.soilOpen;
   world.bridgeOpen = flags.bridgeOpen;
   world.gloamOpen = flags.gloamOpen;
   world.soilMound.visible = !flags.soilOpen;
   world.bridgeMesh.visible = flags.bridgeOpen;
-  world.sightBars.visible = !flags.gloamOpen;
+  for (const barrier of world.veilBarriers) {
+    barrier.open = barrier.id === 'gloam' ? flags.gloamOpen : flags.veilOpen?.includes(`veil-${barrier.id}`) === true;
+    barrier.bars.visible = !barrier.open;
+  }
+}
+
+export function disposeWingProps(world: World): void {
+  for (const layer of world.propLayers) {
+    layer.group.removeFromParent();
+    layer.dispose();
+  }
+  world.propLayers.length = 0;
 }

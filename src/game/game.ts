@@ -56,7 +56,6 @@ import {
   parseExplored,
   revealAround,
   SECRET_SOIL,
-  SIGHT_DOOR,
   SOIL_GATE,
   TENDER,
   GALE_SWITCH,
@@ -64,6 +63,18 @@ import {
   MAP_ROWS,
 } from './metro';
 import { applyMoodToWorld, applyShortcuts, buildWorld, createRng, resetWorld, type World } from './world';
+import { ZONES } from './zones';
+
+const EXPANDED_ZONE_IDS = new Set(['orchard', 'burrows', 'mire', 'cliffs', 'hollow']);
+
+function wingAt(x: number, z: number) {
+  for (const zone of ZONES) {
+    if (!EXPANDED_ZONE_IDS.has(zone.id)) continue;
+    const rect = zone.rect;
+    if (x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ) return zone;
+  }
+  return null;
+}
 
 export interface Pilot {
   frame: () => void;
@@ -121,6 +132,8 @@ export interface PilotSnapshot {
 }
 
 function zoneNameAt(x: number, z: number): string {
+  const wing = wingAt(x, z);
+  if (wing) return wing.name;
   if (x < -8.2 && z > 16.2) return 'Rootway';
   if (x > 8.2 && z > 16.2) return 'Gale Span';
   if (z > 16.15) return 'Lantern Fen';
@@ -153,6 +166,7 @@ export function createPilot(
   const rig = createRig(window.innerWidth / Math.max(1, window.innerHeight));
   const selected: THREE.Object3D[] = [];
   const world = buildWorld(scene, selected, atmo, mood, seed);
+  const wingGapCircles = world.gaps.filter((gap) => gap.wing === true);
   const player = createPlayer(scene, selected, world.spawn.x, world.spawn.z, atmo);
   const ambientParticles = createAmbientParticles(scene, mood, 260);
   const actors: Actor[] = [];
@@ -168,6 +182,7 @@ export function createPilot(
 
   let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' | 'map' = 'title';
   let sightHold = 0;
+  let sightVeilId = '';
   const explored = parseExplored(store.data.explored);
   let modifier: RunModifier = store.data.lastModifier;
   let needsFresh = false;
@@ -292,7 +307,12 @@ export function createPilot(
   }
 
   function shortcutFlags() {
-    return { soilOpen: store.data.soilOpen, bridgeOpen: store.data.bridgeOpen, gloamOpen: store.data.gloamOpen };
+    return {
+      soilOpen: store.data.soilOpen,
+      bridgeOpen: store.data.bridgeOpen,
+      gloamOpen: store.data.gloamOpen,
+      veilOpen: store.data.secrets,
+    };
   }
 
   function mapPct(): number {
@@ -839,13 +859,8 @@ export function createPilot(
     const list = world.walls.slice();
     if (world.gate.t < 0.72) list.push(world.gateBox);
     if (world.fenGate.t < 0.72) list.push(world.fenGate.box);
-    if (!world.gloamOpen) {
-      list.push({
-        minX: SIGHT_DOOR.x - 0.9,
-        maxX: SIGHT_DOOR.x + 0.9,
-        minZ: SIGHT_DOOR.z - 0.45,
-        maxZ: SIGHT_DOOR.z + 0.45,
-      });
+    for (const barrier of world.veilBarriers) {
+      if (!barrier.open) list.push(barrier.box);
     }
     for (const b of world.breakables) {
       if (!b.broken && b.wallBox) list.push(b.wallBox);
@@ -979,6 +994,8 @@ export function createPilot(
 
   function objectiveLine(): string {
     if (mode === 'title') return '';
+    const wing = wingAt(player.x, player.z);
+    if (wing) return `Explore ${wing.name}; its shrine and secret relic wait within.`;
     if (player.x < -8.2 && player.z > 16.2) {
       if (!store.data.sightUnlocked) return 'The root tender can teach Foxfire Sight.';
       return 'Hold Sight at the north bars to open the Gloam Pocket.';
@@ -1059,19 +1076,33 @@ export function createPilot(
         hud.say('A buried shard cache. It will not refill.', 2.4);
       }
     }
-    const doorDist = Math.hypot(player.x - SIGHT_DOOR.x, player.z - (SIGHT_DOOR.z + 1.15));
-    if (!world.gloamOpen && player.sightHeld && doorDist < 1.7) {
+    const veil = world.veilBarriers.find(
+      (barrier) => !barrier.open && Math.hypot(player.x - barrier.x, player.z - barrier.z) < 2.15,
+    );
+    if (veil && player.sightHeld) {
+      if (sightVeilId !== veil.id) {
+        sightVeilId = veil.id;
+        sightHold = 0;
+      }
       sightHold += dt;
       if (sightHold >= 0.4) {
-        store.data.gloamOpen = true;
+        if (veil.id === 'gloam') {
+          store.data.gloamOpen = true;
+        } else {
+          const key = `veil-${veil.id}`;
+          if (!store.data.secrets.includes(key)) store.data.secrets.push(key);
+        }
         applyShortcuts(world, shortcutFlags());
         store.save();
         audio.gate();
-        sparks.burst(SIGHT_DOOR.x, 1.1, SIGHT_DOOR.z, 12, '#fff1c4');
-        hud.say('Foxfire parts the north bars.', 2.4);
+        sparks.burst(veil.x, 1.1, veil.z, 12, '#fff1c4');
+        hud.say(veil.id === 'gloam' ? 'Foxfire parts the north bars.' : 'Foxfire parts the wing veil.', 2.4);
+        sightHold = 0;
+        sightVeilId = '';
       }
     } else {
       sightHold = 0;
+      sightVeilId = '';
     }
   }
 
@@ -1107,7 +1138,7 @@ export function createPilot(
     const softCircles = world.soft
       .filter((patch) => !(patch.crumble && world.soilOpen))
       .map((patch) => ({ x: patch.x, z: patch.z, r: patch.r }));
-    const gapCircles = world.bridgeOpen ? [] : world.gaps;
+    const gapCircles = world.bridgeOpen ? wingGapCircles : world.gaps;
     const stepped = updatePlayer(
       player,
       dt,
@@ -1465,9 +1496,38 @@ export function createPilot(
   }
 
   function applyZoneLight(): void {
+    const wing = wingAt(player.x, player.z);
     const zone = zoneNameAt(player.x, player.z);
-    const mul = zone === 'Gloam Pocket' ? 0.55 : zone === 'Rootway' ? 0.78 : zone === 'Gale Span' ? 1.08 : 1;
-    const fogMul = zone === 'Gloam Pocket' ? 1.45 : zone === 'Gale Span' ? 0.82 : zone === 'Rootway' ? 1.12 : 1;
+    const mul = wing
+      ? wing.mood === 'moonlit'
+        ? 0.55
+        : wing.mood === 'dusk'
+          ? 0.78
+          : wing.mood === 'sunshower'
+            ? 1.08
+            : 1
+      : zone === 'Gloam Pocket'
+        ? 0.55
+        : zone === 'Rootway'
+          ? 0.78
+          : zone === 'Gale Span'
+            ? 1.08
+            : 1;
+    const fogMul = wing
+      ? wing.mood === 'moonlit'
+        ? 1.45
+        : wing.mood === 'dusk'
+          ? 1.12
+          : wing.mood === 'sunshower'
+            ? 0.82
+            : 1
+      : zone === 'Gloam Pocket'
+        ? 1.45
+        : zone === 'Gale Span'
+          ? 0.82
+          : zone === 'Rootway'
+            ? 1.12
+            : 1;
     world.hemi.intensity = mood.hemiIntensity * mul;
     world.sun.intensity = mood.sunIntensity * mul;
     const fog = scene.fog;
@@ -1796,4 +1856,5 @@ function animateWorldProps(world: World, t: number, motion = 1): void {
     pad.mesh.position.y = pad.baseY + Math.sin(t * 1.9 + pad.phase) * 0.018 * bob;
     pad.mesh.rotation.y = Math.sin(t * 0.4 + pad.phase) * 0.25 * bob;
   }
+  for (const layer of world.propLayers) layer.update(t * motion);
 }
