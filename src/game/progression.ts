@@ -1,5 +1,6 @@
 import type { QualityTier } from '../render/pipeline';
 import type { CharmId, SynergyId } from './charms';
+import type { PadLayout } from './metro';
 
 export type BlessingId = 'vitality' | 'keen_blade' | 'swift_paws' | 'lucky_dew';
 
@@ -17,7 +18,7 @@ export const MODIFIERS: readonly ModifierSpec[] = [
   { id: 'glass', name: 'Glass Paw', blurb: '1 heart. Score ×1.4. Gentle i-frames still apply.' },
   { id: 'rush', name: 'Dusk Rush', blurb: 'Pace target 3:00. Score ×1.15, plus a clear bonus.' },
   { id: 'swarm', name: 'Swarm Tide', blurb: 'Extra foes in the glade and fen. Score ×1.1.' },
-  { id: 'relic', name: 'Relic Hunt', blurb: 'The north gate waits for a relic. All 4 relics or the clear ranks no higher than B.' },
+  { id: 'relic', name: 'Relic Hunt', blurb: 'The north gate waits for a relic. All 5 relics or the clear ranks no higher than B.' },
 ] as const;
 
 export interface ModifierRecord {
@@ -26,7 +27,7 @@ export interface ModifierRecord {
   clears: number;
 }
 
-export const RELIC_GOAL = 4;
+export const RELIC_GOAL = 5;
 export const MOTE_GOAL = 3;
 export const RUSH_PACE_SEC = 180;
 
@@ -58,6 +59,10 @@ export interface PlayerSettings {
   /** 0–1 multiplier on the synthesized bus. 0.7 matches the original loudness. */
   masterVolume: number;
   touchControls: TouchMode;
+  /** Radial stick deadzone, 0.05–0.45. */
+  deadzone: number;
+  rumble: boolean;
+  padLayout: PadLayout;
 }
 
 export interface SaveData {
@@ -78,6 +83,17 @@ export interface SaveData {
   lastModifier: RunModifier;
   modifierBests: Record<RunModifier, ModifierRecord>;
   seenHints: string[];
+  burrowUnlocked: boolean;
+  sightUnlocked: boolean;
+  glideUnlocked: boolean;
+  /** Comma-separated map cell indices. */
+  explored: string;
+  shrinesLit: string[];
+  lastShrine: string | null;
+  secrets: string[];
+  soilOpen: boolean;
+  bridgeOpen: boolean;
+  gloamOpen: boolean;
 }
 
 const STORAGE_KEY = 'little-fox-neon-v1';
@@ -118,8 +134,21 @@ function defaultSave(): SaveData {
       largeHud: false,
       masterVolume: 0.7,
       touchControls: 'auto',
+      deadzone: 0.18,
+      rumble: true,
+      padLayout: 'garden',
     },
     pounceUnlocked: false,
+    burrowUnlocked: false,
+    sightUnlocked: false,
+    glideUnlocked: false,
+    explored: '',
+    shrinesLit: [],
+    lastShrine: null,
+    secrets: [],
+    soilOpen: false,
+    bridgeOpen: false,
+    gloamOpen: false,
     fenQuestsCleared: 0,
     motesBanked: 0,
     lastModifier: 'standard',
@@ -157,11 +186,20 @@ export class ProgressionStore {
         last === 'glass' || last === 'rush' || last === 'swarm' || last === 'relic' || last === 'standard'
           ? last
           : 'standard';
+      const layout = parsed.settings?.padLayout;
+      const padLayout: PadLayout = layout === 'shield' ? 'shield' : 'garden';
+      const dead = parsed.settings?.deadzone;
       return {
         ...base,
         ...parsed,
         blessings: { ...base.blessings, ...(parsed.blessings ?? {}) },
-        settings: { ...base.settings, ...(parsed.settings ?? {}) },
+        settings: {
+          ...base.settings,
+          ...(parsed.settings ?? {}),
+          padLayout,
+          deadzone: typeof dead === 'number' ? Math.min(0.45, Math.max(0.05, dead)) : base.settings.deadzone,
+          rumble: parsed.settings?.rumble !== false,
+        },
         seenCharms: Array.isArray(parsed.seenCharms) ? parsed.seenCharms : [],
         seenSynergies: Array.isArray(parsed.seenSynergies) ? parsed.seenSynergies : [],
         seenHints: Array.isArray(parsed.seenHints) ? parsed.seenHints.filter((h) => typeof h === 'string') : [],
@@ -170,6 +208,16 @@ export class ProgressionStore {
         pounceUnlocked: parsed.pounceUnlocked === true,
         fenQuestsCleared: typeof parsed.fenQuestsCleared === 'number' ? parsed.fenQuestsCleared : 0,
         motesBanked: typeof parsed.motesBanked === 'number' ? parsed.motesBanked : 0,
+        burrowUnlocked: parsed.burrowUnlocked === true,
+        sightUnlocked: parsed.sightUnlocked === true,
+        glideUnlocked: parsed.glideUnlocked === true,
+        explored: typeof parsed.explored === 'string' ? parsed.explored : '',
+        shrinesLit: Array.isArray(parsed.shrinesLit) ? parsed.shrinesLit.filter((s) => typeof s === 'string') : [],
+        lastShrine: typeof parsed.lastShrine === 'string' ? parsed.lastShrine : null,
+        secrets: Array.isArray(parsed.secrets) ? parsed.secrets.filter((s) => typeof s === 'string') : [],
+        soilOpen: parsed.soilOpen === true,
+        bridgeOpen: parsed.bridgeOpen === true,
+        gloamOpen: parsed.gloamOpen === true,
       };
     } catch {
       return base;

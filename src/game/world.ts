@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { instancedBufferAttribute, uniform } from 'three/tsl';
 import type { AABB, Circle } from './collision';
 import { TUNE } from './tune';
+import { GALE_SWITCH, LAUNCH, SECRET_SOIL, SHRINES, SIGHT_DOOR, SOIL_GATE, TENDER } from './metro';
 import {
   emissiveCrystalMaterial,
   groundMaterial,
@@ -83,6 +84,26 @@ export interface DewMote {
   z: number;
   taken: boolean;
   mesh: THREE.Group;
+  /** Hidden until Foxfire Sight is held nearby. */
+  veil?: boolean;
+  revealed?: boolean;
+}
+
+export interface SoftPatch {
+  id: string;
+  x: number;
+  z: number;
+  r: number;
+  /** Crumbles into a walking shortcut after the first crossing. */
+  crumble: boolean;
+}
+
+export interface Shrine {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  mesh: THREE.Group;
 }
 
 export interface FenBell {
@@ -109,7 +130,7 @@ export interface FenGate {
 }
 
 export interface EnemySpawn {
-  kind: 'slime' | 'beetle' | 'sprite' | 'lurker';
+  kind: 'slime' | 'beetle' | 'sprite' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
   x: number;
   z: number;
 }
@@ -131,6 +152,18 @@ export interface World {
   bell: FenBell;
   keeper: Mothkeeper;
   fenGate: FenGate;
+  soft: SoftPatch[];
+  gaps: Circle[];
+  launches: { x: number; z: number }[];
+  shrines: Shrine[];
+  tender: { x: number; z: number; taught: boolean; mesh: THREE.Group };
+  galeSwitch: { x: number; z: number };
+  soilMound: THREE.Mesh;
+  bridgeMesh: THREE.Mesh;
+  sightBars: THREE.Group;
+  soilOpen: boolean;
+  bridgeOpen: boolean;
+  gloamOpen: boolean;
   lilyPads: { mesh: THREE.Mesh; baseY: number; phase: number }[];
   shafts: THREE.Mesh[];
   lanternGlows: THREE.Mesh[];
@@ -251,6 +284,151 @@ export function applyMoodToWorld(scene: THREE.Scene, world: World, mood: MoodSpe
   }
 }
 
+function buildMetro(
+  scene: THREE.Scene,
+  walls: AABB[],
+  selected: THREE.Object3D[],
+  atmo: AtmosphereUniforms,
+  relics: SecretRelic[],
+  motes: DewMote[],
+): {
+  soft: SoftPatch[];
+  gaps: Circle[];
+  launches: { x: number; z: number }[];
+  shrines: Shrine[];
+  tender: World['tender'];
+  galeSwitch: { x: number; z: number };
+  soilMound: THREE.Mesh;
+  bridgeMesh: THREE.Mesh;
+  sightBars: THREE.Group;
+} {
+  const soft: SoftPatch[] = [
+    { id: 'root-gate', x: SOIL_GATE.x, z: SOIL_GATE.z, r: SOIL_GATE.r, crumble: true },
+    { id: 'court-cache', x: SECRET_SOIL.x, z: SECRET_SOIL.z, r: SECRET_SOIL.r, crumble: false },
+  ];
+  const soilMat = toonMaterial('#8a6248', { rim: 0.2, atmo });
+  const soilMound = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 8), soilMat);
+  soilMound.scale.set(1.15, 0.42, 1.05);
+  soilMound.position.set(SOIL_GATE.x, 0.22, SOIL_GATE.z);
+  scene.add(soilMound);
+  const cache = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), soilMat);
+  cache.scale.y = 0.38;
+  cache.position.set(SECRET_SOIL.x, 0.16, SECRET_SOIL.z);
+  cache.name = 'secret-soil';
+  scene.add(cache);
+
+  const rootFloor = new THREE.Mesh(new THREE.CircleGeometry(4.2, 20), toonMaterial('#3d5a42', { rim: 0.15, atmo }));
+  rootFloor.rotation.x = -Math.PI / 2;
+  rootFloor.position.set(-12.4, 0.02, 20.2);
+  scene.add(rootFloor);
+  const hedge = toonMaterial('#2c4034', { rim: 0.15, atmo });
+  addWall(scene, walls, -15.6, 20.2, 0.7, 6.2, 1.2, hedge);
+  addWall(scene, walls, -12.2, 23.4, 6.4, 0.7, 1.2, hedge);
+  addWall(scene, walls, -12.2, 17.1, 6.4, 0.7, 1.2, hedge);
+
+  const gaps: Circle[] = [
+    { x: 12.15, z: 18.35, r: 1.12 },
+    { x: 13.45, z: 18.35, r: 1.12 },
+    { x: 14.75, z: 18.35, r: 1.12 },
+  ];
+  const gapMat = toonMaterial('#1b2430', { rim: 0.05, atmo });
+  for (const gap of gaps) {
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(gap.r, 16), gapMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(gap.x, 0.03, gap.z);
+    scene.add(disc);
+  }
+  const galeWall = toonMaterial('#d5e2c4', { rim: 0.16, atmo });
+  // Lips keep the span from being walked around. The east wall is the far bank.
+  addWall(scene, walls, 13.05, 17.0, 11.3, 0.5, 1.15, galeWall);
+  addWall(scene, walls, 13.05, 19.5, 11.3, 0.5, 1.15, galeWall);
+  addWall(scene, walls, 18.4, 18.25, 0.55, 2.8, 1.2, galeWall);
+  const launches = [{ x: LAUNCH.x, z: LAUNCH.z }];
+  const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 0.28, 8), toonMaterial('#c9b48a', { rim: 0.25, atmo }));
+  stone.position.set(LAUNCH.x, 0.16, LAUNCH.z);
+  scene.add(stone);
+  const galeFloor = new THREE.Mesh(new THREE.CircleGeometry(2.4, 16), toonMaterial('#d7e4c8', { rim: 0.15, atmo }));
+  galeFloor.rotation.x = -Math.PI / 2;
+  galeFloor.position.set(16.8, 0.02, 18.7);
+  scene.add(galeFloor);
+  const bridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.12, 1.1), toonMaterial('#efe2c4', { rim: 0.2, atmo }));
+  bridgeMesh.position.set(13.45, 0.08, 18.35);
+  bridgeMesh.visible = false;
+  scene.add(bridgeMesh);
+
+  const gloamFloor = new THREE.Mesh(new THREE.CircleGeometry(4.6, 18), toonMaterial('#2a2740', { rim: 0.2, atmo }));
+  gloamFloor.rotation.x = -Math.PI / 2;
+  gloamFloor.position.set(-4.2, 0.02, -25.2);
+  scene.add(gloamFloor);
+  const gloam = toonMaterial('#241f36', { rim: 0.2, atmo });
+  addWall(scene, walls, -8.6, -25.2, 0.7, 5.2, 1.4, gloam);
+  addWall(scene, walls, 0.3, -25.2, 0.7, 5.2, 1.4, gloam);
+  addWall(scene, walls, -4.2, -27.7, 8.2, 0.7, 1.4, gloam);
+  const sightBars = new THREE.Group();
+  const barMat = toonMaterial('#6d6494', { rim: 0.3, atmo });
+  for (let i = 0; i < 3; i++) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.5, 0.16), barMat);
+    bar.position.set(SIGHT_DOOR.x + (i - 1) * 0.55, 0.75, SIGHT_DOOR.z);
+    sightBars.add(bar);
+  }
+  scene.add(sightBars);
+
+  const shrines: Shrine[] = SHRINES.map((def) => {
+    const mesh = new THREE.Group();
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.7, 6), toonMaterial('#efe6d2', { rim: 0.25, atmo }));
+    post.position.y = 0.35;
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), emissiveCrystalMaterial('#fff1c4', '#ffb15a', 1.4));
+    flame.position.y = 0.82;
+    mesh.add(post, flame);
+    mesh.position.set(def.x, 0, def.z);
+    scene.add(mesh);
+    selected.push(mesh);
+    return { id: def.id, name: def.name, x: def.x, z: def.z, mesh };
+  });
+
+  const tenderMesh = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, 1.1, 6), toonMaterial('#6b4a32', { rim: 0.2, atmo }));
+  trunk.position.y = 0.55;
+  const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), emissiveCrystalMaterial('#fff1c4', '#ffb15a', 2));
+  lamp.position.y = 1.2;
+  tenderMesh.add(trunk, lamp);
+  tenderMesh.position.set(TENDER.x, 0, TENDER.z);
+  scene.add(tenderMesh);
+
+  const switchMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.18, 8), toonMaterial('#9fd0c4', { rim: 0.3, atmo }));
+  switchMesh.position.set(GALE_SWITCH.x, 0.12, GALE_SWITCH.z);
+  scene.add(switchMesh);
+
+  const feather = new THREE.Group();
+  const plume = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.55, 5), emissiveCrystalMaterial('#e7fff4', '#9fe7ff', 2.2));
+  plume.position.y = 0.55;
+  feather.add(plume);
+  feather.position.set(17.1, 0, 21.15);
+  scene.add(feather);
+  relics.push({ id: 4, name: 'Gale Feather', x: 17.1, z: 21.15, taken: false, mesh: feather });
+
+  const veilMesh = new THREE.Group();
+  const drop = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), emissiveCrystalMaterial('#b7fff0', '#7dffe0', 2.1));
+  drop.position.y = 0.55;
+  veilMesh.add(drop);
+  veilMesh.position.set(3.4, 0, 13.6);
+  veilMesh.visible = false;
+  scene.add(veilMesh);
+  motes.push({ id: 3, x: 3.4, z: 13.6, taken: false, mesh: veilMesh, veil: true, revealed: false });
+
+  return {
+    soft,
+    gaps,
+    launches,
+    shrines,
+    tender: { x: TENDER.x, z: TENDER.z, taught: false, mesh: tenderMesh },
+    galeSwitch: { x: GALE_SWITCH.x, z: GALE_SWITCH.z },
+    soilMound,
+    bridgeMesh,
+    sightBars,
+  };
+}
+
 /**
  * Lantern Fen, south of the Sunlit Courtyard. A blackwater channel blocks walking;
  * Foxfire Pounce (unlocked by lighting the braziers) crosses it. The far bank holds
@@ -288,8 +466,12 @@ function buildLanternFen(
   ground.position.set(0, 0.004, 21.6);
   scene.add(ground);
 
-  addWall(scene, walls, -7.25, 21.5, 0.8, 10.2, 1.35, dark);
-  addWall(scene, walls, 7.25, 21.5, 0.8, 10.2, 1.35, moss);
+  // Split so the Rootway soil gate and the Gale Span walk have real openings.
+  addWall(scene, walls, -7.25, 17.95, 0.8, 3.1, 1.35, dark);
+  addWall(scene, walls, -7.25, 23.7, 0.8, 5.8, 1.35, dark);
+  // Dry corridor north of the blackwater (water sits at z 21). Gap is z 17.3–19.15.
+  addWall(scene, walls, 7.25, 16.85, 0.8, 0.9, 1.35, moss);
+  addWall(scene, walls, 7.25, 22.9, 0.8, 7.5, 1.35, moss);
   addWall(scene, walls, 0, 26.45, 14.8, 0.8, 1.45, cream);
 
   const water: Circle[] = [];
@@ -552,7 +734,9 @@ export function buildWorld(
   addWall(scene, walls, -5.4, 15.85, 7.4, 0.9, 1.35, cream);
   addWall(scene, walls, 5.4, 15.85, 7.4, 0.9, 1.35, cream);
   addArch(scene, 0, 15.85, 0, 3.4, moss);
-  addWall(scene, walls, 0, -22.75, 18.2, 0.9, 1.5, dark);
+  // North wall split for the sight door into the Gloam Pocket.
+  addWall(scene, walls, -7.15, -22.75, 3.9, 0.9, 1.5, dark);
+  addWall(scene, walls, 2.8, -22.75, 12.6, 0.9, 1.5, dark);
 
   // West spine wall (split at z = 1.4..4.2 for West Charm Grove arch)
   addWall(scene, walls, -8.7, 10.1, 0.9, 12.0, 1.35, cream); // z: 4.1 .. 16.1
@@ -1129,7 +1313,13 @@ export function buildWorld(
     // Lantern Fen far bank, south of the painted pools so they stand on grass
     { kind: 'lurker', x: -4.35, z: 23.5 },
     { kind: 'lurker', x: 4.4, z: 23.55 },
+    { kind: 'moth', x: -5.4, z: 18.35 },
+    { kind: 'snapper', x: -12.2, z: 21.35 },
+    { kind: 'wisp', x: 16.9, z: 18.7 },
+    { kind: 'keeper', x: -4.35, z: -25.15 },
   ];
+
+  const metro = buildMetro(scene, walls, selected, atmo, relics, fen.motes);
 
   const world: World = {
     walls,
@@ -1148,6 +1338,18 @@ export function buildWorld(
     bell: fen.bell,
     keeper: fen.keeper,
     fenGate: fen.fenGate,
+    soft: metro.soft,
+    gaps: metro.gaps,
+    launches: metro.launches,
+    shrines: metro.shrines,
+    tender: metro.tender,
+    galeSwitch: metro.galeSwitch,
+    soilMound: metro.soilMound,
+    bridgeMesh: metro.bridgeMesh,
+    sightBars: metro.sightBars,
+    soilOpen: false,
+    bridgeOpen: false,
+    gloamOpen: false,
     lilyPads,
     shafts,
     lanternGlows,
@@ -1197,7 +1399,8 @@ export function resetWorld(world: World): void {
   }
   for (const mote of world.motes) {
     mote.taken = false;
-    mote.mesh.visible = true;
+    mote.revealed = false;
+    mote.mesh.visible = !mote.veil;
   }
   world.bell.hits = 0;
   world.bell.cleared = false;
@@ -1214,4 +1417,15 @@ export function resetWorld(world: World): void {
   }
   world.platesDone = false;
   world.bossAnnounced = false;
+  applyShortcuts(world, { soilOpen: false, bridgeOpen: false, gloamOpen: false });
+}
+
+/** Permanent backtracking shortcuts. Called after resetWorld so a loaded save restores them. */
+export function applyShortcuts(world: World, flags: { soilOpen: boolean; bridgeOpen: boolean; gloamOpen: boolean }): void {
+  world.soilOpen = flags.soilOpen;
+  world.bridgeOpen = flags.bridgeOpen;
+  world.gloamOpen = flags.gloamOpen;
+  world.soilMound.visible = !flags.soilOpen;
+  world.bridgeMesh.visible = flags.bridgeOpen;
+  world.sightBars.visible = !flags.gloamOpen;
 }

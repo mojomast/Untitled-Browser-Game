@@ -52,7 +52,7 @@ export function createAmbientParticles(scene: THREE.Scene, initialMood: MoodSpec
   for (let i = 0; i < count; i++) {
     posData[i * 4 + 0] = -16 + rand() * 32;
     posData[i * 4 + 1] = 0.3 + rand() * 5.2;
-    posData[i * 4 + 2] = -24 + rand() * 51;
+    posData[i * 4 + 2] = -28 + rand() * 56;
     posData[i * 4 + 3] = rand() * Math.PI * 2;
 
     metaData[i * 4 + 0] = 0.65 + rand() * 0.85;
@@ -122,17 +122,17 @@ export function createAmbientParticles(scene: THREE.Scene, initialMood: MoodSpec
     If(y.greaterThan(float(5.6)), () => {
       y.assign(float(0.45));
     });
-    If(x.greaterThan(float(16.5)), () => {
-      x.assign(float(-16.0));
+    If(x.greaterThan(float(19.5)), () => {
+      x.assign(float(-17.5));
     });
-    If(x.lessThan(float(-16.5)), () => {
-      x.assign(float(16.0));
+    If(x.lessThan(float(-18.0)), () => {
+      x.assign(float(19.0));
     });
-    If(z.greaterThan(float(27.5)), () => {
-      z.assign(float(-24.0));
+    If(z.greaterThan(float(28.0)), () => {
+      z.assign(float(-27.5));
     });
-    If(z.lessThan(float(-24.5)), () => {
-      z.assign(float(27.0));
+    If(z.lessThan(float(-28.5)), () => {
+      z.assign(float(27.5));
     });
 
     p.assign(vec4(x, y, z, nextPhase));

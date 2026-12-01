@@ -23,10 +23,14 @@ import {
   removeActor,
   spawnBeetle,
   spawnBoss,
+  spawnKeeper,
   spawnLurker,
+  spawnMoth,
   spawnProjectile,
   spawnSlime,
+  spawnSnapper,
   spawnSprite,
+  spawnWisp,
   triggerChainLightning,
   updateEnemies,
   type Actor,
@@ -46,7 +50,19 @@ import {
 } from './progression';
 import { Sparks } from './vfx';
 import { TUNE } from './tune';
-import { applyMoodToWorld, buildWorld, createRng, resetWorld, type World } from './world';
+import {
+  formatExplored,
+  parseExplored,
+  revealAround,
+  SECRET_SOIL,
+  SIGHT_DOOR,
+  SOIL_GATE,
+  TENDER,
+  GALE_SWITCH,
+  MAP_COLS,
+  MAP_ROWS,
+} from './metro';
+import { applyMoodToWorld, applyShortcuts, buildWorld, createRng, resetWorld, type World } from './world';
 
 export interface Pilot {
   frame: () => void;
@@ -61,7 +77,7 @@ export interface Pilot {
 }
 
 export interface PilotSnapshot {
-  mode: 'title' | 'play' | 'charm' | 'recap' | 'pause';
+  mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' | 'map';
   renderer: string;
   quality: QualityTier;
   mood: MoodId;
@@ -83,6 +99,15 @@ export interface PilotSnapshot {
   braziers: number;
   quest: boolean;
   pounce: boolean;
+  burrow: boolean;
+  sight: boolean;
+  glide: boolean;
+  soil: boolean;
+  bridge: boolean;
+  gloam: boolean;
+  shrines: string[];
+  device: string;
+  map: number;
   modifier: RunModifier;
   charms: CharmId[];
   synergies: string[];
@@ -92,7 +117,10 @@ export interface PilotSnapshot {
 }
 
 function zoneNameAt(x: number, z: number): string {
+  if (x < -8.2 && z > 16.2) return 'Rootway';
+  if (x > 8.2 && z > 16.2) return 'Gale Span';
   if (z > 16.15) return 'Lantern Fen';
+  if (z < -22.4) return 'Gloam Pocket';
   if (x < -8.6) return 'West Charm Grove';
   if (x > 8.6 && z > 8) return 'East Blossom Alcove';
   if (x > 8.6) return 'East Watchtower Ruins';
@@ -134,7 +162,9 @@ export function createPilot(
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
-  let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' = 'title';
+  let mode: 'title' | 'play' | 'charm' | 'recap' | 'pause' | 'map' = 'title';
+  let sightHold = 0;
+  const explored = parseExplored(store.data.explored);
   let modifier: RunModifier = store.data.lastModifier;
   let needsFresh = false;
   let won = false;
@@ -248,8 +278,20 @@ export function createPilot(
     return world.braziers.filter((b) => b.lit).length;
   }
 
-  function syncPounce(): void {
+  function syncAbilities(): void {
     player.pounceEnabled = store.data.pounceUnlocked || litBraziers() >= world.braziers.length;
+    player.burrowEnabled = store.data.burrowUnlocked;
+    player.sightEnabled = store.data.sightUnlocked;
+    player.glideEnabled = store.data.glideUnlocked;
+    world.tender.taught = store.data.sightUnlocked;
+  }
+
+  function shortcutFlags() {
+    return { soilOpen: store.data.soilOpen, bridgeOpen: store.data.bridgeOpen, gloamOpen: store.data.gloamOpen };
+  }
+
+  function mapPct(): number {
+    return explored.size / (MAP_COLS * MAP_ROWS);
   }
 
   function addShards(amount: number): void {
@@ -303,6 +345,7 @@ export function createPilot(
         newBestTime: rec.newBestTime || rec.newModifierTime,
         newBestScore: rec.newBestScore || rec.newModifierScore,
         paceNote,
+        mapPct: mapPct(),
       },
       store,
     );
@@ -331,10 +374,32 @@ export function createPilot(
     },
     onDie: (actor) => {
       killsCount++;
-      addScore(
-        actor.kind === 'boss' ? 400 : actor.kind === 'beetle' ? 140 : actor.kind === 'lurker' ? 110 : actor.kind === 'sprite' ? 120 : 65,
-      );
-      addShards(actor.kind === 'boss' ? 15 : actor.kind === 'beetle' ? 4 : actor.kind === 'lurker' || actor.kind === 'sprite' ? 3 : 2);
+      const foeScore: Record<string, number> = {
+        boss: 400,
+        keeper: 280,
+        beetle: 140,
+        wisp: 120,
+        sprite: 120,
+        lurker: 110,
+        snapper: 100,
+        moth: 90,
+      };
+      addScore(foeScore[actor.kind] ?? 65);
+      const foeShards: Record<string, number> = { boss: 15, keeper: 8, beetle: 4, lurker: 3, sprite: 3, wisp: 3, snapper: 3, moth: 2 };
+      addShards(foeShards[actor.kind] ?? 2);
+      if (actor.kind === 'keeper' && !store.data.glideUnlocked) {
+        store.data.glideUnlocked = true;
+        store.save();
+        syncAbilities();
+        audio.ability();
+        hud.say('The Keeper drops a gale feather. Stand on the launch stone and press Z to glide.', 3.8);
+        hud.showCoach(
+          'glide',
+          'Glide',
+          'Z, or LT, only works on a launch stone. You cross the gale gap. Throw the far switch to leave a bridge.',
+          store.seenHint('glide'),
+        );
+      }
       if (build.has('thornbloom') && player.hp < player.maxHp && runRng() < 0.28) {
         player.hp = Math.min(player.maxHp, player.hp + 1);
         audio.heal();
@@ -355,7 +420,7 @@ export function createPilot(
       audio.block();
       feel.freeze(0.04);
       feel.shake(0.12);
-      input.rumble(0.25, 0.4, 80, store.data.settings.reducedShake);
+      input.rumble(0.25, 0.4, 80, !store.data.settings.rumble);
       if (build.hasSynergy('tempest_parry')) {
         const res = triggerChainLightning(player.x, player.z, -1, actors, [], scene, selected, hooks, atmo, 4);
         if (res.bossDead && !won) {
@@ -371,7 +436,7 @@ export function createPilot(
       audio.parry();
       feel.freeze(TUNE.hitstopParry);
       feel.shake(0.34);
-      input.rumble(0.65, 0.85, 130, store.data.settings.reducedShake);
+      input.rumble(0.65, 0.85, 130, !store.data.settings.rumble);
       sparks.burst(px, 0.65, pz, 14, '#ffe888');
       sparks.ring(px, pz, build.has('mirror') ? 3.8 : 2.1, '#a8e6ff', 0.34);
       hud.say('PARRY!', 1.1);
@@ -517,6 +582,7 @@ export function createPilot(
               newBestTime: false,
               newBestScore: false,
               paceNote: '',
+              mapPct: mapPct(),
             },
             store,
           );
@@ -534,6 +600,14 @@ export function createPilot(
       hud.renderTitleMeta(store);
     },
     onDismissHint: (id) => store.noteHint(id),
+    onContinue: () => continueFromShrine(),
+    onWarp: (id) => warpTo(id),
+    onMapClose: () => {
+      if (mode === 'map') {
+        mode = 'play';
+        hud.showMap(false);
+      }
+    },
   });
   hud.attachInput(input);
 
@@ -542,12 +616,17 @@ export function createPilot(
       if (spot.kind === 'slime') actors.push(spawnSlime(scene, selected, spot.x, spot.z, 0, atmo));
       else if (spot.kind === 'beetle') actors.push(spawnBeetle(scene, selected, spot.x, spot.z, atmo));
       else if (spot.kind === 'lurker') actors.push(spawnLurker(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'moth') actors.push(spawnMoth(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'snapper') actors.push(spawnSnapper(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'wisp') actors.push(spawnWisp(scene, selected, spot.x, spot.z, atmo));
+      else if (spot.kind === 'keeper') actors.push(spawnKeeper(scene, selected, spot.x, spot.z, atmo));
       else actors.push(spawnSprite(scene, selected, spot.x, spot.z, atmo));
     }
     if (modifier === 'swarm') {
       actors.push(spawnSlime(scene, selected, 1.6, 10.4, 0, atmo));
       actors.push(spawnSprite(scene, selected, 4.4, 2.4, atmo));
       actors.push(spawnLurker(scene, selected, 1.7, 23.48, atmo));
+      actors.push(spawnMoth(scene, selected, -2.2, 18.6, atmo));
     }
     actors.push(spawnBoss(scene, selected, world.bossSpawn.x, world.bossSpawn.z, atmo));
   }
@@ -584,7 +663,7 @@ export function createPilot(
     mode = 'play';
     player.maxHp = startingMaxHp();
     player.hp = player.maxHp;
-    syncPounce();
+    syncAbilities();
     hud.showTitle(false);
     const modName = MODIFIERS.find((m) => m.id === modifier)?.name ?? 'Standard';
     hud.say(`${mood.name} · ${modName}. South arch leads to the fen.`, 3.2);
@@ -601,6 +680,7 @@ export function createPilot(
     actors.length = 0;
     clearProjectiles(scene, projectiles);
     resetWorld(world);
+    applyShortcuts(world, shortcutFlags());
     build.reset();
     resetPlayer(player, world.spawn.x, world.spawn.z, startingMaxHp());
     spawnInitial();
@@ -628,7 +708,7 @@ export function createPilot(
     dodgedOnce = false;
     activeAltarId = null;
     needsFresh = false;
-    syncPounce();
+    syncAbilities();
     feel.hitstopLeft = 0;
     feel.trauma = 0;
     rig.snapped = false;
@@ -638,6 +718,98 @@ export function createPilot(
     hud.setBuild(build, charmById);
     mode = 'play';
     hud.say(`Seed #${seed} · ${mood.name}`, 2.4);
+  }
+
+  function placeAt(x: number, z: number): void {
+    player.x = x;
+    player.z = z;
+    player.vx = 0;
+    player.vz = 0;
+    player.state = 'free';
+    player.stateT = 0;
+    player.root.position.set(x, 0, z);
+    player.iframes = Math.max(player.iframes, 0.45);
+  }
+
+  function continueFromShrine(): void {
+    const shrine = world.shrines.find((s) => s.id === store.data.lastShrine);
+    if (!shrine) return;
+    if (mode === 'play' || mode === 'pause' || mode === 'charm') return;
+    start();
+    placeAt(shrine.x, shrine.z + 0.75);
+  }
+
+  function warpTo(id: string): void {
+    if (mode !== 'map' || !store.data.shrinesLit.includes(id)) return;
+    const shrine = world.shrines.find((s) => s.id === id);
+    if (!shrine) return;
+    placeAt(shrine.x, shrine.z + 0.7);
+    mode = 'play';
+    hud.showMap(false);
+    hud.say(shrine.name, 1.6);
+  }
+
+  function lightShrine(id: string): void {
+    if (!store.data.shrinesLit.includes(id)) store.data.shrinesLit.push(id);
+    store.data.lastShrine = id;
+    if (id === 'root') store.data.soilOpen = true;
+    applyShortcuts(world, shortcutFlags());
+    store.save();
+    hud.setContinue(store.data.lastShrine);
+  }
+
+  function tryInteract(): boolean {
+    const near = (x: number, z: number, r: number) => Math.hypot(player.x - x, player.z - z) < r;
+    for (const shrine of world.shrines) {
+      if (!near(shrine.x, shrine.z, 1.35)) continue;
+      player.hp = player.maxHp;
+      lightShrine(shrine.id);
+      audio.heal();
+      sparks.burst(shrine.x, 0.9, shrine.z, 10, '#fff1c4');
+      hud.say(`${shrine.name} remembers you. Hearts restored.`, 2.2);
+      return true;
+    }
+    if (near(SOIL_GATE.x, SOIL_GATE.z, 1.35) && !store.data.burrowUnlocked) {
+      if (!world.bell.cleared) {
+        hud.say('The mound stays firm until the fen bell is rung.', 2.2);
+        return true;
+      }
+      store.data.burrowUnlocked = true;
+      store.save();
+      syncAbilities();
+      audio.ability();
+      hud.say('The mound gives way. Hold a direction and press C to burrow.', 3.4);
+      hud.showCoach(
+        'burrow',
+        'Burrow',
+        'C, or X, dives through soft soil. You are invincible while underground. The shortcut stays on later runs.',
+        store.seenHint('burrow'),
+      );
+      return true;
+    }
+    if (store.data.burrowUnlocked && !store.data.sightUnlocked && near(TENDER.x, TENDER.z, 1.45)) {
+      store.data.sightUnlocked = true;
+      store.save();
+      syncAbilities();
+      audio.ability();
+      hud.say('The root tender lends Foxfire Sight. Hold G to reveal what the garden hides.', 3.6);
+      hud.showCoach(
+        'sight',
+        'Foxfire Sight',
+        'Hold G, or Y. It slows you, opens the north bars, unveils a dew mote, and staggers the Gloam Keeper.',
+        store.seenHint('sight'),
+      );
+      return true;
+    }
+    if (!store.data.bridgeOpen && player.x > 15.3 && near(GALE_SWITCH.x, GALE_SWITCH.z, 1.3)) {
+      store.data.bridgeOpen = true;
+      applyShortcuts(world, shortcutFlags());
+      store.save();
+      audio.gate();
+      hud.say('The wind lays a bridge across the gale span.', 2.8);
+      return true;
+    }
+    return false;
   }
 
   function resize(): void {
@@ -650,6 +822,14 @@ export function createPilot(
     const list = world.walls.slice();
     if (world.gate.t < 0.72) list.push(world.gateBox);
     if (world.fenGate.t < 0.72) list.push(world.fenGate.box);
+    if (!world.gloamOpen) {
+      list.push({
+        minX: SIGHT_DOOR.x - 0.9,
+        maxX: SIGHT_DOOR.x + 0.9,
+        minZ: SIGHT_DOOR.z - 0.45,
+        maxZ: SIGHT_DOOR.z + 0.45,
+      });
+    }
     for (const b of world.breakables) {
       if (!b.broken && b.wallBox) list.push(b.wallBox);
     }
@@ -669,7 +849,7 @@ export function createPilot(
         if (lit >= world.braziers.length) {
           store.data.pounceUnlocked = true;
           store.save();
-          syncPounce();
+          syncAbilities();
           audio.quest();
           triggerFocusPull(rig, 0, 21.05, 1.05, 0.55);
           hud.say('The moth lends you Foxfire Pounce. Face the water and press Q.', 3.6);
@@ -687,6 +867,15 @@ export function createPilot(
 
     for (const mote of world.motes) {
       if (mote.taken) continue;
+      if (mote.veil && !mote.revealed) {
+        if (player.sightHeld && Math.hypot(player.x - mote.x, player.z - mote.z) < 2.6) {
+          mote.revealed = true;
+          mote.mesh.visible = true;
+          audio.shard();
+          hud.say('Foxfire Sight uncovers a dew mote.', 2.2);
+        }
+        continue;
+      }
       if (mote.id === 2 && !world.bell.cleared) continue;
       if (Math.hypot(player.x - mote.x, player.z - mote.z) < 1.15) {
         mote.taken = true;
@@ -756,7 +945,7 @@ export function createPilot(
       questDone = true;
       store.data.pounceUnlocked = true;
       store.save();
-      syncPounce();
+      syncAbilities();
       addShards(14);
       addScore(320, false);
       audio.quest();
@@ -773,10 +962,25 @@ export function createPilot(
 
   function objectiveLine(): string {
     if (mode === 'title') return '';
+    if (player.x < -8.2 && player.z > 16.2) {
+      if (!store.data.sightUnlocked) return 'The root tender can teach Foxfire Sight.';
+      return 'Hold Sight at the north bars to open the Gloam Pocket.';
+    }
+    if (player.x > 8.2 && player.z > 16.2) {
+      if (!store.data.glideUnlocked) return 'Glide is learned from the Gloam Keeper.';
+      if (!store.data.bridgeOpen) return 'Glide the gale gap, then throw the wind switch.';
+      return 'The gale bridge stays. The Gale Feather waits on the far bank.';
+    }
+    if (player.z < -22.4) {
+      const keeper = actors.find((a) => a.kind === 'keeper' && a.alive);
+      if (keeper) return 'Hold Foxfire Sight during the Keeper slam.';
+      return 'The gloam shrine remembers the way back.';
+    }
     if (player.z > 16.15) {
       const lit = litBraziers();
       if (lit < world.braziers.length) return `Kindle the fen braziers (${lit}/${world.braziers.length})`;
       if (!world.bell.cleared) return `Ring the fen bell (${world.bell.hits}/3)`;
+      if (!store.data.burrowUnlocked) return 'The west mound can teach you to burrow.';
       if (motesFound < MOTE_GOAL) return `Gather dew motes (${motesFound}/${MOTE_GOAL})`;
       if (!questDone) return 'Return to the mothkeeper with the dew and the Lantern Heart';
       return 'Fen rite complete. The Sun-Stones wait to the north.';
@@ -811,6 +1015,44 @@ export function createPilot(
     }
   }
 
+  function updateMetro(dt: number): void {
+    if (revealAround(explored, player.x, player.z)) {
+      store.data.explored = formatExplored(explored);
+      store.save();
+    }
+    if (!world.soilOpen && store.data.burrowUnlocked && player.x < -8.4 && player.z > 17) {
+      store.data.soilOpen = true;
+      applyShortcuts(world, shortcutFlags());
+      store.save();
+      hud.say('The soil mound crumbles into a walking path.', 2.4);
+    }
+    if (player.state === 'burrow' && !store.data.secrets.includes('court-cache')) {
+      if (Math.hypot(player.x - SECRET_SOIL.x, player.z - SECRET_SOIL.z) < 1.05) {
+        store.data.secrets.push('court-cache');
+        addShards(8);
+        store.save();
+        const cache = scene.getObjectByName('secret-soil');
+        if (cache) cache.visible = false;
+        audio.shard();
+        hud.say('A buried shard cache. It will not refill.', 2.4);
+      }
+    }
+    const doorDist = Math.hypot(player.x - SIGHT_DOOR.x, player.z - (SIGHT_DOOR.z + 1.15));
+    if (!world.gloamOpen && player.sightHeld && doorDist < 1.7) {
+      sightHold += dt;
+      if (sightHold >= 0.4) {
+        store.data.gloamOpen = true;
+        applyShortcuts(world, shortcutFlags());
+        store.save();
+        audio.gate();
+        sparks.burst(SIGHT_DOOR.x, 1.1, SIGHT_DOOR.z, 12, '#fff1c4');
+        hud.say('Foxfire parts the north bars.', 2.4);
+      }
+    } else {
+      sightHold = 0;
+    }
+  }
+
   function step(dt: number): void {
     runTime += dt;
     movedDist += player.moveSpeed * dt;
@@ -837,6 +1079,13 @@ export function createPilot(
       .map((a) => ({ id: a.id, x: a.x, z: a.z, r: a.r, alive: a.alive, grace: a.grace, kind: a.kind }));
 
     const mods = playerModifiers();
+    const wantInteract = input.interactEdge || feel.peekAttack();
+    const interacted = wantInteract && player.state === 'free' && tryInteract();
+    if (interacted) feel.takeAttack();
+    const softCircles = world.soft
+      .filter((patch) => !(patch.crumble && world.soilOpen))
+      .map((patch) => ({ x: patch.x, z: patch.z, r: patch.r }));
+    const gapCircles = world.bridgeOpen ? [] : world.gaps;
     const stepped = updatePlayer(
       player,
       dt,
@@ -845,10 +1094,13 @@ export function createPilot(
         moveZ: -move.y,
         aimX,
         aimZ,
-        attack: feel.peekAttack(),
-        attackHeld: input.attackHeld,
+        attack: !interacted && feel.peekAttack(),
+        attackHeld: input.attackHeld && !interacted,
         dodge: feel.peekDodge(),
         pounce: feel.peekPounce(),
+        burrow: feel.peekBurrow(),
+        glide: feel.peekGlide(),
+        sight: input.sightHeld,
         block: input.blockHeld,
         blockEdge: input.blockEdge,
       },
@@ -858,6 +1110,9 @@ export function createPilot(
       targets,
       mods,
       build,
+      softCircles,
+      gapCircles,
+      world.launches,
     );
 
     if (stepped.attacked) {
@@ -891,6 +1146,14 @@ export function createPilot(
       feel.takePounce();
       audio.pounce();
       sparks.burst(player.x, 0.4, player.z, 8, '#ffe7a8');
+    }
+    if (stepped.burrowed) {
+      feel.takeBurrow();
+      sparks.burst(player.x, 0.15, player.z, 6, '#c48a62');
+    }
+    if (stepped.glided) {
+      feel.takeGlide();
+      sparks.burst(player.x, 0.8, player.z, 6, '#d7fff6');
     }
     if (stepped.pounceLanded) {
       audio.pounceLand();
@@ -1003,7 +1266,7 @@ export function createPilot(
       projectiles,
       player,
       walls,
-      world.blocks.concat(world.water),
+      world.blocks.concat(world.water, softCircles, gapCircles),
       dt,
       input.blockHeld,
       scene,
@@ -1023,7 +1286,7 @@ export function createPilot(
       audio.hit(heavy);
       feel.freeze(heavy ? TUNE.hitstopHeavy : TUNE.hitstopLight);
       feel.shake(heavy ? TUNE.shakeHeavy : TUNE.shakeLight);
-      input.rumble(heavy ? 0.55 : 0.25, heavy ? 0.65 : 0.35, heavy ? 110 : 60, store.data.settings.reducedShake);
+      input.rumble(heavy ? 0.55 : 0.25, heavy ? 0.65 : 0.35, heavy ? 110 : 60, !store.data.settings.rumble);
     }
 
     if (result.playerHit) {
@@ -1032,7 +1295,7 @@ export function createPilot(
       audio.hurt();
       feel.freeze(player.hp <= 0 ? TUNE.hitstopHeavy : TUNE.hitstopLight);
       feel.shake(player.hp <= 0 ? 0.6 : TUNE.shakeLight + 0.1);
-      input.rumble(0.8, 0.9, 170, store.data.settings.reducedShake);
+      input.rumble(0.8, 0.9, 170, !store.data.settings.rumble);
       if (player.state === 'dead') {
         audio.die();
         finishRun(false);
@@ -1147,6 +1410,7 @@ export function createPilot(
         atmo.rippleTime.value = 0;
       }
 
+      updateMetro(dt);
       if (updateFen()) return;
     }
 
@@ -1164,6 +1428,16 @@ export function createPilot(
     }
   }
 
+  function applyZoneLight(): void {
+    const zone = zoneNameAt(player.x, player.z);
+    const mul = zone === 'Gloam Pocket' ? 0.55 : zone === 'Rootway' ? 0.78 : zone === 'Gale Span' ? 1.08 : 1;
+    const fogMul = zone === 'Gloam Pocket' ? 1.45 : zone === 'Gale Span' ? 0.82 : zone === 'Rootway' ? 1.12 : 1;
+    world.hemi.intensity = mood.hemiIntensity * mul;
+    world.sun.intensity = mood.sunIntensity * mul;
+    const fog = scene.fog;
+    if (fog instanceof THREE.FogExp2) fog.density = mood.fogDensity * fogMul;
+  }
+
   function frame(): void {
     const now = performance.now();
     const realDt = Math.min(0.05, (now - last) / 1000);
@@ -1173,9 +1447,14 @@ export function createPilot(
 
     atmo.rippleTime.value += realDt;
 
-    input.beginFrame();
+    input.deadzone = store.data.settings.deadzone;
+    input.padLayout = store.data.settings.padLayout;
+    input.beginFrame(realDt);
     if (input.attackEdge) feel.noteAttack();
     if (input.dodgeEdge) feel.noteDodge();
+    if (input.burrowEdge) feel.noteBurrow();
+    if (input.glideEdge) feel.noteGlide();
+    if (input.pounceEdge) feel.notePounce();
     if (input.shakeEdge) {
       store.data.settings.reducedShake = !store.data.settings.reducedShake;
       store.save();
@@ -1186,24 +1465,49 @@ export function createPilot(
       const idx = MOODS.findIndex((m) => m.id === mood.id);
       applyMood(MOODS[(idx + 1) % MOODS.length].id, true);
     }
+    let openedPause = false;
     if (input.menuEdge) {
-      if (mode === 'play') openPause();
+      if (mode === 'play') {
+        openPause();
+        openedPause = true;
+      }
       else if (mode === 'pause') {
         if (hud.helpOpen()) hud.showHelp(false);
         else if (!document.querySelector('#settings-drawer')?.hasAttribute('hidden')) hud.toggleSettings(false);
         else resume();
+      } else if (mode === 'map') {
+        mode = 'play';
+        hud.showMap(false);
       } else if (mode === 'title' && !input.startEdge) {
         if (hud.helpOpen()) hud.showHelp(false);
         else hud.toggleSettings();
       }
     }
 
-    if (mode === 'title' && input.startEdge) start();
-    else if (mode === 'pause' && input.startEdge) resume();
+    if (mode !== 'play' && input.navEdge) hud.moveFocus(input.navEdge);
+    if (mode !== 'play' && mode !== 'charm' && input.confirmEdge) hud.activateFocus();
+    if (mode === 'charm' && input.confirmEdge) hud.activateFocus();
+    if (mode !== 'play' && input.cancelEdge) hud.cancelTop();
+    if (input.mapEdge) {
+      if (mode === 'play') {
+        mode = 'map';
+        hud.showMap(
+          true,
+          world.shrines.map((s) => ({ id: s.id, name: s.name, lit: store.data.shrinesLit.includes(s.id) })),
+        );
+      } else if (mode === 'map') {
+        mode = 'play';
+        hud.showMap(false);
+      }
+    }
+
+    const focused = document.activeElement;
+    const onTitleSecondary =
+      focused instanceof HTMLElement && focused.closest('#title') !== null && focused.id !== 'start' && focused.id !== 'continue';
+    if (mode === 'title' && input.startEdge && !onTitleSecondary && !hud.helpOpen() && hud.settingsClosed()) start();
+    else if (mode === 'pause' && input.startEdge && !openedPause && (focused === null || focused.id === 'resume' || !(focused instanceof HTMLElement && focused.closest('#pause')))) resume();
     else if (mode === 'charm' && input.choiceEdge !== null) hud.pickOfferIndex(input.choiceEdge);
     else if (mode === 'play' && input.restartEdge) restart(true);
-
-    if (input.pounceEdge) feel.notePounce();
 
     const simTime = mode === 'play' ? feel.consume(realDt) : 0;
     acc += simTime;
@@ -1256,8 +1560,9 @@ export function createPilot(
     pipeline.setDamageVignette(missingRatio * 0.9);
 
     const boss = actors.find((a) => a.kind === 'boss' && a.alive);
+    const keeper = actors.find((a) => a.kind === 'keeper' && a.alive && a.aggro);
     hud.setHearts(player.hp, player.maxHp);
-    hud.setBoss(boss && boss.aggro ? 'Moss Warden' : null, boss ? boss.hp / boss.maxHp : 0);
+    hud.setBoss(keeper ? 'Gloam Keeper' : boss && boss.aggro ? 'Moss Warden' : null, keeper ? keeper.hp / keeper.maxHp : boss ? boss.hp / boss.maxHp : 0);
     const pounceReady = player.pounceEnabled && player.pounceCd <= 0 && player.state === 'free';
     hud.setRunStats({
       timeSec: runTime,
@@ -1275,6 +1580,9 @@ export function createPilot(
       pounceRatio: player.pounceCd,
     });
     if (mode === 'play') coachTick();
+    hud.setHint(input.device, input.padLayout);
+    hud.paintMap(explored, player.x, player.z, store.data.shrinesLit);
+    applyZoneLight();
     hud.setPerf(fpsSmooth, input.gamepadConnected, seed);
     hud.tick();
     feel.decayShake(realDt);
@@ -1297,8 +1605,14 @@ export function createPilot(
   });
 
   // Initial setup
+  applyShortcuts(world, shortcutFlags());
+  if (store.data.secrets.includes('court-cache')) {
+    const cache = scene.getObjectByName('secret-soil');
+    if (cache) cache.visible = false;
+  }
   spawnInitial();
-  syncPounce();
+  syncAbilities();
+  hud.setContinue(store.data.lastShrine);
   applyQuality(initialQuality);
   applySettings();
   hud.showTitle(true, store);
@@ -1323,6 +1637,10 @@ export function createPilot(
     teleport: (x: number, z: number, yaw?: number) => {
       player.x = x;
       player.z = z;
+      player.vx = 0;
+      player.vz = 0;
+      player.state = 'free';
+      player.stateT = 0;
       if (yaw !== undefined) player.yaw = yaw;
       player.root.position.set(x, 0, z);
       player.yawPivot.rotation.y = player.yaw;
@@ -1351,6 +1669,15 @@ export function createPilot(
       braziers: litBraziers(),
       quest: questDone,
       pounce: player.pounceEnabled,
+      burrow: player.burrowEnabled,
+      sight: player.sightEnabled,
+      glide: player.glideEnabled,
+      soil: world.soilOpen,
+      bridge: world.bridgeOpen,
+      gloam: world.gloamOpen,
+      shrines: store.data.shrinesLit.slice(),
+      device: input.device,
+      map: explored.size,
       modifier,
       charms: Array.from(build.charms),
       synergies: Array.from(build.synergies),

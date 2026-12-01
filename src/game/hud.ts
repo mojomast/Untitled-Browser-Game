@@ -13,6 +13,8 @@ import {
   type RunModifier,
   type TouchMode,
 } from './progression';
+import { hintLine, MAP_CELL, MAP_COLS, MAP_ORIGIN_X, MAP_ORIGIN_Z, MAP_ROWS, SHRINES, type PadLayout, type PromptDevice } from './metro';
+import type { NavDir } from '../input';
 
 export interface HudCallbacks {
   onQualityChange: (q: QualityTier) => void;
@@ -26,6 +28,9 @@ export interface HudCallbacks {
   onAbandon: () => void;
   onModifier: (id: RunModifier) => void;
   onDismissHint: (id: string) => void;
+  onContinue: () => void;
+  onWarp: (id: string) => void;
+  onMapClose: () => void;
 }
 
 export interface RecapData {
@@ -47,6 +52,7 @@ export interface RecapData {
   newBestTime: boolean;
   newBestScore: boolean;
   paceNote: string;
+  mapPct: number;
 }
 
 export function formatTime(sec: number): string {
@@ -108,6 +114,17 @@ export class Hud {
   private optContrast: HTMLInputElement;
   private optLargeHud: HTMLInputElement;
   private optGentle: HTMLInputElement;
+  private optDeadzone: HTMLInputElement;
+  private deadReadout: HTMLElement;
+  private optRumble: HTMLInputElement;
+  private optLayout: HTMLSelectElement;
+  private hint: HTMLElement;
+  private minimap: HTMLCanvasElement;
+  private mapScreen: HTMLElement;
+  private mapCanvas: HTMLCanvasElement;
+  private mapWarps: HTMLElement;
+  private bossName: HTMLElement;
+  private focusEl: HTMLElement | null = null;
 
   private toastUntil = 0;
   private rendererLabel = '';
@@ -168,6 +185,16 @@ export class Hud {
     this.optContrast = must('#opt-contrast') as HTMLInputElement;
     this.optLargeHud = must('#opt-large-hud') as HTMLInputElement;
     this.optGentle = must('#opt-gentle') as HTMLInputElement;
+    this.optDeadzone = must('#opt-deadzone') as HTMLInputElement;
+    this.deadReadout = must('#dead-readout');
+    this.optRumble = must('#opt-rumble') as HTMLInputElement;
+    this.optLayout = must('#opt-layout') as HTMLSelectElement;
+    this.hint = must('#hint');
+    this.minimap = must('#minimap') as HTMLCanvasElement;
+    this.mapScreen = must('#map-screen');
+    this.mapCanvas = must('#map-canvas') as HTMLCanvasElement;
+    this.mapWarps = must('#map-warps');
+    this.bossName = must('#boss-name');
 
     must('#settings-btn').addEventListener('click', () => this.toggleSettings());
     this.moodBtn.addEventListener('click', () => {
@@ -214,6 +241,20 @@ export class Hud {
     this.optTouch.addEventListener('change', () => {
       this.callbacks?.onSettingsChange({ touchControls: this.optTouch.value as TouchMode });
     });
+    this.optDeadzone.addEventListener('input', () => {
+      const deadzone = Number(this.optDeadzone.value) / 100;
+      this.deadReadout.textContent = `${this.optDeadzone.value}%`;
+      this.callbacks?.onSettingsChange({ deadzone });
+    });
+    this.optRumble.addEventListener('change', () => {
+      this.callbacks?.onSettingsChange({ rumble: this.optRumble.checked });
+    });
+    this.optLayout.addEventListener('change', () => {
+      const padLayout: PadLayout = this.optLayout.value === 'shield' ? 'shield' : 'garden';
+      this.callbacks?.onSettingsChange({ padLayout });
+    });
+    must('#continue').addEventListener('click', () => this.callbacks?.onContinue());
+    must('#map-close').addEventListener('click', () => this.callbacks?.onMapClose());
     must('#new-run').addEventListener('click', () => this.callbacks?.onNewRun());
     must('#replay-seed').addEventListener('click', () => this.callbacks?.onReplaySeed());
     must('#resume').addEventListener('click', () => this.callbacks?.onResume());
@@ -253,7 +294,15 @@ export class Hud {
     press('#touch-attack', () => input.pulseAttack(), () => input.releaseAttack());
     press('#touch-dodge', () => input.pulseDodge());
     press('#touch-pounce', () => input.pulsePounce());
+    press('#touch-burrow', () => input.pulseBurrow());
+    press('#touch-glide', () => input.pulseGlide());
+    press('#touch-map', () => input.pulseMap());
     press('#touch-pause', () => input.pulseMenu());
+    press(
+      '#touch-sight',
+      () => input.pulseSight(true),
+      () => input.pulseSight(false),
+    );
     press(
       '#touch-block',
       () => input.setVirtualBlock(true),
@@ -329,6 +378,11 @@ export class Hud {
     this.optVolume.value = String(pct);
     this.volReadout.textContent = `${pct}%`;
     this.optTouch.value = settings.touchControls;
+    const deadPct = Math.round(settings.deadzone * 100);
+    this.optDeadzone.value = String(deadPct);
+    this.deadReadout.textContent = `${deadPct}%`;
+    this.optRumble.checked = settings.rumble;
+    this.optLayout.value = settings.padLayout;
     document.body.classList.toggle('large-hud', settings.largeHud);
     document.body.classList.toggle('reduced-motion', settings.reducedMotion);
   }
@@ -340,6 +394,11 @@ export class Hud {
   showTitle(show: boolean, store?: ProgressionStore): void {
     this.title.hidden = !show;
     if (show && store) this.renderTitleMeta(store);
+    if (show) {
+      const start = must('#start');
+      start.focus();
+      this.markFocus(start);
+    }
   }
 
   renderTitleMeta(store: ProgressionStore): void {
@@ -464,7 +523,21 @@ export class Hud {
 
   showHelp(show: boolean): void {
     this.help.hidden = !show;
-    if (show) must('#help-close').focus();
+    if (show) {
+      const close = must('#help-close');
+      close.focus();
+      this.markFocus(close);
+      return;
+    }
+    if (!this.title.hidden) {
+      const start = must('#start');
+      start.focus();
+      this.markFocus(start);
+    } else if (!this.pause.hidden) {
+      const resume = must('#resume');
+      resume.focus();
+      this.markFocus(resume);
+    }
   }
 
   helpOpen(): boolean {
@@ -499,8 +572,168 @@ export class Hud {
   setBoss(name: string | null, ratio: number): void {
     this.boss.hidden = name === null;
     if (name !== null) {
+      this.bossName.textContent = name;
       this.bossFill.style.width = `${Math.max(0, Math.min(1, ratio)) * 100}%`;
     }
+  }
+
+  setHint(device: PromptDevice, layout: PadLayout): void {
+    const line = hintLine(device, layout);
+    if (this.hint.textContent !== line) this.hint.textContent = line;
+  }
+
+  setContinue(shrineId: string | null): void {
+    const btn = must('#continue');
+    btn.hidden = !shrineId;
+    const shrine = SHRINES.find((s) => s.id === shrineId);
+    btn.textContent = shrine ? `Continue · ${shrine.name}` : 'Continue';
+  }
+
+  settingsClosed(): boolean {
+    return this.settingsDrawer.hidden;
+  }
+
+  showMap(show: boolean, warps: { id: string; name: string; lit: boolean }[] = []): void {
+    this.mapScreen.hidden = !show;
+    if (!show) return;
+    this.mapWarps.innerHTML = '';
+    for (const warp of warps) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary';
+      btn.disabled = !warp.lit;
+      btn.textContent = warp.lit ? warp.name : `${warp.name} (dark)`;
+      btn.addEventListener('click', () => {
+        if (warp.lit) this.callbacks?.onWarp(warp.id);
+      });
+      this.mapWarps.append(btn);
+    }
+    must('#map-close').focus();
+    this.markFocus(must('#map-close'));
+  }
+
+  paintMap(cells: Set<number>, x: number, z: number, lit: readonly string[]): void {
+    this.drawMap(this.minimap, cells, x, z, lit);
+    if (!this.mapScreen.hidden) this.drawMap(this.mapCanvas, cells, x, z, lit);
+  }
+
+  moveFocus(dir: NavDir): void {
+    const root = this.navRoot();
+    if (!root) return;
+    const nodes = this.navNodes(root);
+    if (nodes.length === 0) return;
+    const current = this.focusEl && nodes.includes(this.focusEl) ? this.focusEl : nodes[0];
+    if ((dir === 'left' || dir === 'right') && (current instanceof HTMLInputElement && current.type === 'range' || current instanceof HTMLSelectElement)) {
+      this.nudgeControl(current, dir === 'right' ? 1 : -1);
+      this.markFocus(current);
+      return;
+    }
+    const index = Math.max(0, nodes.indexOf(current));
+    const next = dir === 'up' || dir === 'left' ? nodes[(index - 1 + nodes.length) % nodes.length] : nodes[(index + 1) % nodes.length];
+    next.focus();
+    this.markFocus(next);
+  }
+
+  activateFocus(): void {
+    const root = this.navRoot();
+    if (!root) return;
+    const nodes = this.navNodes(root);
+    const current = this.focusEl && nodes.includes(this.focusEl) ? this.focusEl : (document.activeElement instanceof HTMLElement ? document.activeElement : nodes[0]);
+    if (!current || !root.contains(current)) return;
+    if (current instanceof HTMLInputElement && current.type === 'checkbox') {
+      current.checked = !current.checked;
+      current.dispatchEvent(new Event('change', { bubbles: true }));
+      this.markFocus(current);
+      return;
+    }
+    current.click();
+  }
+
+  cancelTop(): void {
+    if (!this.help.hidden) {
+      this.showHelp(false);
+      return;
+    }
+    if (!this.mapScreen.hidden) {
+      this.callbacks?.onMapClose();
+      return;
+    }
+    if (!this.settingsDrawer.hidden) {
+      this.toggleSettings(false);
+      return;
+    }
+    if (!this.pause.hidden) this.callbacks?.onResume();
+  }
+
+  private navRoot(): HTMLElement | null {
+    if (!this.help.hidden) return this.help;
+    if (!this.mapScreen.hidden) return this.mapScreen;
+    if (!this.charmModal.hidden) return this.charmModal;
+    if (!this.settingsDrawer.hidden) return this.settingsDrawer;
+    if (!this.pause.hidden) return this.pause;
+    if (!this.end.hidden) return this.end;
+    if (!this.title.hidden) return this.title;
+    return null;
+  }
+
+  private navNodes(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLElement>('button, input, select')].filter((el) => {
+      if (el.hidden || el.hasAttribute('disabled')) return false;
+      return el.getClientRects().length > 0;
+    });
+  }
+
+  private markFocus(el: HTMLElement): void {
+    this.focusEl?.classList.remove('pad-focus');
+    this.focusEl = el;
+    el.classList.add('pad-focus');
+  }
+
+  private nudgeControl(el: HTMLInputElement | HTMLSelectElement, dir: number): void {
+    if (el instanceof HTMLSelectElement) {
+      const next = Math.min(el.options.length - 1, Math.max(0, el.selectedIndex + dir));
+      if (next !== el.selectedIndex) {
+        el.selectedIndex = next;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return;
+    }
+    const min = Number(el.min || 0);
+    const max = Number(el.max || 100);
+    const step = Number(el.step || 1) || 1;
+    const value = Math.min(max, Math.max(min, Number(el.value) + dir * Math.max(step, (max - min) / 20)));
+    el.value = String(Math.round(value));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  private drawMap(canvas: HTMLCanvasElement, cells: Set<number>, x: number, z: number, lit: readonly string[]): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#243044';
+    ctx.fillRect(0, 0, w, h);
+    const cw = w / MAP_COLS;
+    const ch = h / MAP_ROWS;
+    ctx.fillStyle = '#8fbf8a';
+    for (const index of cells) {
+      const col = index % MAP_COLS;
+      const row = Math.floor(index / MAP_COLS);
+      ctx.fillRect(col * cw, row * ch, cw + 0.5, ch + 0.5);
+    }
+    for (const shrine of SHRINES) {
+      const col = (shrine.x - MAP_ORIGIN_X) / MAP_CELL;
+      const row = (shrine.z - MAP_ORIGIN_Z) / MAP_CELL;
+      ctx.fillStyle = lit.includes(shrine.id) ? '#ffe08a' : '#6d6458';
+      ctx.beginPath();
+      ctx.arc(col * cw, row * ch, Math.max(2, cw * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const px = ((x - MAP_ORIGIN_X) / MAP_CELL) * cw;
+    const pz = ((z - MAP_ORIGIN_Z) / MAP_CELL) * ch;
+    ctx.fillStyle = '#ff7a3c';
+    ctx.fillRect(px - 2, pz - 2, 4, 4);
   }
 
   showCharmOffer(offer: CharmSpec[], build: BuildState): void {
@@ -581,7 +814,8 @@ export class Hud {
       <div class="stat-box"><div class="stat-val">x${recap.maxCombo}</div><div class="stat-lbl">Max Combo</div></div>
       <div class="stat-box"><div class="stat-val">${recap.relics}/${RELIC_GOAL}</div><div class="stat-lbl">Relics</div></div>
       <div class="stat-box"><div class="stat-val">${recap.motes}/${MOTE_GOAL}</div><div class="stat-lbl">Dew</div></div>
-      <div class="stat-box"><div class="stat-val">${Math.round(recap.completion * 100)}%</div><div class="stat-lbl">Explored</div></div>
+      <div class="stat-box"><div class="stat-val">${Math.round(recap.completion * 100)}%</div><div class="stat-lbl">Run</div></div>
+      <div class="stat-box"><div class="stat-val">${Math.round(recap.mapPct * 100)}%</div><div class="stat-lbl">Map</div></div>
     `;
     this.renderBlessingGrid(this.endBlessings, store);
   }
@@ -593,6 +827,7 @@ export class Hud {
 
   clearOverlays(): void {
     this.end.hidden = true;
+    this.mapScreen.hidden = true;
     this.banner.hidden = true;
     this.manual.hidden = true;
     this.charmModal.hidden = true;

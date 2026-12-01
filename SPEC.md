@@ -133,6 +133,7 @@ Tick a question once it's answered and the answer is written into its section.
 
 - ___
 - [Grok] Pilot B2 depth pass on `pilot/little-fox-neon` (Lantern Fen, Foxfire Pounce, Reed Lurkers, dew motes, run modifiers, pause / volume / reduced motion / touch). Not promoted. See docs/pilots/little-fox-neon.md section 5.
+- [Grok] Pilot B2 controller and metroidvania pass on the same branch (Burrow, Foxfire Sight, Glide, Rootway, Gale Span, Gloam Keeper, map and shrines, standard gamepad menus). Not promoted. See docs/pilots/little-fox-neon.md section 6.
 
 ## Changelog
 
@@ -140,6 +141,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-12-01 | Grok, for Kyle | Pilot B2 proposal only, still on `pilot/little-fox-neon`: full standard-gamepad menus, Burrow / Foxfire Sight / Glide, Rootway, Gale Span, Gloam Keeper, map and shrines. Research appended to docs/pilots/RESEARCH-grok-pass.md. No other spec text locked |
 | 2026-12-01 | Grok, for Kyle | Pilot B2 proposal only, still on `pilot/little-fox-neon`: Lantern Fen quest, Foxfire Pounce, Reed Lurkers, dew motes, five run modifiers, pause/how-to/volume/reduced-motion/touch UI. Research in docs/pilots/RESEARCH-grok-pass.md. No other spec text locked |
 | 2026-11-30 | Gemini Neon (Cursor), for Kyle | Pilot B2 proposal only on branch `pilot/little-fox-neon` (compute reactive grass, TSL caustic water, volumetric sunbeams, 4 dynamic moods, denoised GTAO + MRT bloom + DOF focus pulls, articulated fox rig, 4 interconnected zones, 4 enemy types, 8 Charms + 3 Duo Synergies, localStorage meta-progression, gamepad support). Write-up & late-2026 research in docs/pilots/little-fox-neon.md. No other spec text changed |
 | 2026-11-30 | Cursor, for Kyle | Pilot proposal only: Little Fox Diorama on branch `pilot/little-fox-diorama` (pastel orthographic garden, splitting slimes, two-plate gate, Moss Warden). Write-up in docs/pilots/little-fox-diorama.md. No other spec text changed |

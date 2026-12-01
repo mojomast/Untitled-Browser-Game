@@ -54,3 +54,73 @@ Practices this pass keeps:
 | HUD scale, contrast, not color-only | Existing Large HUD and telegraph toggle; objective text |
 | instanceIndex compute only | Particle bounds extended; no new kernels |
 | Quality budget | Fen content is meshes; +64 grass tufts; density slider unchanged |
+
+## (c) Round 2 — gamepad, metroidvania, enemies, diorama look
+
+**Survey date:** 2026-11-30 (task brief) / written 2026-12-01. Still a proposal. Numbers in code comments are placeholders, not SPEC locks.
+
+### Gamepad API
+
+Sources:
+
+- [W3C Gamepad](https://www.w3.org/TR/gamepad/) — `mapping: "standard"`, `connected`, and `GamepadHapticActuator.playEffect("dual-rumble")` with `strongMagnitude` / `weakMagnitude` in 0–1. Check `effects` before playing. `xr-standard` is not what `getGamepads()` reports.
+- [MDN: Using the Gamepad API](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API) — poll `navigator.getGamepads()` each frame. `gamepadconnected` does not fire for a pad that was already plugged in until the user presses a button. `gamepaddisconnected` is the hot-unplug signal.
+- [MDN: Implementing controls](https://developer.mozilla.org/en-US/docs/Games/Techniques/Controls_Gamepad_API) — the standard layout is the one set of indices worth documenting (A=0, B=1, X=2, Y=3, LB=4, RB=5, LT=6, RT=7, Back=8, Start=9, sticks 10/11, d-pad 12–15, axes 0/1 left, 2/3 right).
+- [web.dev gamepad](https://web.dev/articles/gamepad) — haptics go through `vibrationActuator`, and the effect type that ships in browsers is `dual-rumble`.
+- [Handmade Web Games: controllers and haptics](https://handmadeweb.games/guides/handmade-web-games/controllers-and-haptics) — a per-axis cutoff kills diagonals. Radial deadzone: if the stick length is under the threshold, zero it; otherwise rescale the remainder so a full tilt still reaches 1.
+
+What this round takes from that:
+
+1. One documented **Garden** layout on the standard map, plus a saved **Shield** preset that swaps Block and Foxfire Sight (Y and LB). Prompts on the hint line follow the last device that actually sent input (keyboard, gamepad, or touch).
+2. Deadzone is a saved slider (default 0.18) applied as a radial rescale on both sticks. D-pad is digital and ignores it.
+3. Hot-plug uses `gamepadconnected` / `gamepaddisconnected`. A pad with an empty `mapping` still gets the standard indices, and the game says so once.
+4. Rumble is a saved toggle. Calls go through `vibrationActuator.playEffect` only when the toggle is on. Missing actuators are ignored.
+5. Menus (title, pause, settings, how-to, map, recap, charms) take left stick and d-pad as focus movement, A as activate, B as back. Focus gets a visible ring and `element.focus()`. Gameplay buttons are not read as menu confirm while the sim is running, except A near a shrine, which interacts instead of swinging.
+
+### Metroidvania layout
+
+Sources:
+
+- [Dreamnoid — How to create your own Metroidvania](https://dreamnoid.com/articles/how-to-create-your-own-metroidvania) — list mandatory abilities in unlock order first, then place gates. Optional toys must not be able to soft-lock the critical path. Save points and warps sit on crossroads. The room after an unlock should force the new verb.
+- [Hayao — Metroidvania](https://hayao.dev/docs/codex/genre-metroidvania) — a gate you can skip by accident breaks the promise. Each ability is a key and a verb. Backtracking should pay with a shortcut, a secret, or new reach.
+- [Hayao — Map and navigation](https://hayao.dev/docs/codex/system-map-and-navigation) — a discovered map (fog until visited) fits a connected world. Fast travel belongs on beacons you have already touched, not on the whole map from the start.
+- [All Things — Metroidvania explained](https://allthings.how/metroidvania-explained-design-pillars-history-scope/) — give every ability at least one progress use, one shortcut, and one combat or puzzle use.
+
+Critical path this round, in order, so a missing toy cannot trap a run:
+
+1. **Foxfire Pounce** (already in the fen) crosses blackwater. It does not cross the gale gap.
+2. **Burrow**, taught at the west mound after the fen bell, passes soft earth. The mound then crumbles into a walking shortcut. A second mound in the courtyard never crumbles and hides a one-time shard cache.
+3. **Foxfire Sight**, from the root tender in the room Burrow just opened. Hold it to open the north door, to reveal a veiled dew mote, and to stagger the Gloam Keeper.
+4. **Glide**, granted by the Keeper. It is the only way across the Gale Span. The wind switch on the far side leaves a bridge, so the return trip does not ask for another glide.
+
+Shrines record a discovered-map cell, heal, and become warp nodes on the full map. The save stays `little-fox-neon-v1`; new fields merge onto old saves. Run score, relics, and motes still reset with the run. Abilities, opened shortcuts, the map, and shrine warps persist.
+
+### Enemy readability
+
+Sources:
+
+- [GDKeys — Anatomy of an attack](https://gdkeys.com/keys-to-combat-design-1-anatomy-of-an-attack/) — the wind-up has to be a different silhouette from the hit, and it has to depict the hit.
+- [Hayao — Telegraphs](https://hayao.dev/docs/codex/system-telegraphs) — about 0.45s is a floor for a reactive tell; heavier moves get longer. Pair the pose with a second channel (a ground mark, a sound).
+- [Game Developer — Enemy attacks and telegraphing](https://www.gamedeveloper.com/design/enemy-attacks-and-telegraphing) — if the player cannot see the question, they cannot answer it.
+- [Game Developer — Readability in ARPGs](https://www.gamedeveloper.com/game-platforms/designing-for-difficulty-readability-in-arpgs) — do not buy difficulty by making tells quieter. Add a new pattern, or a counter the player already owns.
+
+This round's creatures, each with one tell and one counter that uses an ability or an existing verb:
+
+| Creature | Tell (about 0.6–0.8s) | Counter |
+|---|---|---|
+| Lantern Moth | Rises, ring fills, then dives | Dodge or parry the dive |
+| Soil Snapper | Paints a circle on the ground, then erupts | Step out, or Burrow (i-frames) |
+| Gale Wisp | Lays a wind lane, then gusts | Sidestep, or Glide (the gust ignores you) |
+| Gloam Keeper | Wide slam circle, longer than the others | Hold Foxfire Sight during the tell to stagger it |
+
+### Diorama visuals on r187
+
+Sources:
+
+- [three.js manual — WebGPURenderer](https://threejs.org/manual/pages/webgpurenderer) — WebGPU first, WebGL2 backend when WebGPU is missing. TSL compiles to either. This project already constructs `WebGPURenderer` that way.
+- [threejsresources — TSL examples](https://threejsresources.com/webgpu/tsl-examples) (checked against r186, November 2026) — fresnel rim on `emissiveNode`, a cheap stepped toon on `colorNode`, and `positionNode` wind. One material can be shared. Live values are `uniform()` so the shader is not rebuilt.
+- [three.js webgpu_custom_fog](https://threejs.org/examples/webgpu_custom_fog.html) — height fog is a TSL example; this slice already has exponential fog, so a per-area density multiply is the cheap version of a new fog pass.
+- [stylized-scene](https://github.com/dedekpo/stylized-scene) — instanced foliage with a shared wind node, which is the pattern `windField` already uses.
+- [three.js forum — forest on r187](https://discourse.threejs.org/t/forest-environment-built-with-three-js-and-webgpu/96126) (3 Nov 2026) — fake light shafts and a quality toggle beat a heavier volumetric pass. This slice already has those shafts.
+
+This round does not add a compute kernel or an MRT. New areas are meshes, one shared water-style approach is unchanged, and weather wrap constants grow so particles can drift over the Rootway, Gale Span, and Gloam. Each area shifts the existing hemisphere, sun, and fog density. Foxfire Sight is a point light plus an emissive orb, parented to the fox, intensity 0 unless the ability is held.

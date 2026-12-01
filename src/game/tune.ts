@@ -60,6 +60,15 @@ export const TUNE = {
     landRadius: 1.85,
     landDamage: 2,
   },
+  /** Soft-earth dive. Ignores soil circles, not walls or the gale gap. */
+  burrow: { speed: 11, time: 0.48, cooldown: 0.85, iframes: 0.48 },
+  /** Launch-stone leap. Ignores gap circles and water. Placeholder, not a SPEC lock. */
+  glide: { speed: 16, time: 0.62, cooldown: 1.1, iframes: 0.2 },
+  sightSlow: 0.84,
+  moth: { hp: 2, radius: 0.4, aggro: 7.2, telegraph: 0.62, dive: 0.24, diveSpeed: 11, recover: 0.5, damage: 1 },
+  snapper: { hp: 3, radius: 0.7, aggro: 4.6, telegraph: 0.72, burst: 1.15, recover: 0.7, damage: 1 },
+  wisp: { hp: 3, radius: 0.42, aggro: 8, telegraph: 0.58, gust: 0.28, reach: 4.4, damage: 1 },
+  keeper: { hp: 14, radius: 0.78, aggro: 7.5, telegraph: 0.82, slam: 1.85, damage: 2, stun: 1.15 },
   lurker: {
     hp: 3,
     radius: 0.52,

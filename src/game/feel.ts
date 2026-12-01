@@ -8,6 +8,8 @@ export class Feel {
   private attackAt = -1e9;
   private dodgeAt = -1e9;
   private pounceAt = -1e9;
+  private burrowAt = -1e9;
+  private glideAt = -1e9;
 
   noteAttack(): void {
     this.attackAt = performance.now();
@@ -19,6 +21,14 @@ export class Feel {
 
   notePounce(): void {
     this.pounceAt = performance.now();
+  }
+
+  noteBurrow(): void {
+    this.burrowAt = performance.now();
+  }
+
+  noteGlide(): void {
+    this.glideAt = performance.now();
   }
 
   takeAttack(): boolean {
@@ -55,6 +65,30 @@ export class Feel {
 
   peekPounce(): boolean {
     return performance.now() - this.pounceAt <= TUNE.bufferMs;
+  }
+
+  peekBurrow(): boolean {
+    return performance.now() - this.burrowAt <= TUNE.bufferMs;
+  }
+
+  takeBurrow(): boolean {
+    if (performance.now() - this.burrowAt <= TUNE.bufferMs) {
+      this.burrowAt = -1e9;
+      return true;
+    }
+    return false;
+  }
+
+  peekGlide(): boolean {
+    return performance.now() - this.glideAt <= TUNE.bufferMs;
+  }
+
+  takeGlide(): boolean {
+    if (performance.now() - this.glideAt <= TUNE.bufferMs) {
+      this.glideAt = -1e9;
+      return true;
+    }
+    return false;
   }
 
   freeze(seconds: number): void {

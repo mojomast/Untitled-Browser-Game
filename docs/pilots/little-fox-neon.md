@@ -89,17 +89,23 @@ Drawing from current analyses of *Tunic*, *Death's Door*, *Hades*, and modern Ze
 |---|---|---|
 | Move | WASD / Arrow keys | Left Stick / D-pad |
 | Aim | Mouse cursor | Right Stick (or movement facing) |
-| Attack / Dash-Strike | Left click / J | A / X / RB / RT |
-| Dodge Roll (i-frames) | Space / Shift / K | B / LT |
-| Block / Timed Parry | Right click / L | LB |
+| Attack / Dash-Strike | Left click / J | A / RB / RT |
+| Dodge Roll (i-frames) | Space / Shift / K | B |
+| Block / Timed Parry | Right click / L | LB (Y on the Shield layout) |
 | Choose Charm | Click / 1, 2, 3 | D-pad + A |
 | Foxfire Pounce | Q / F, while moving | R3 |
+| Burrow | C | X |
+| Foxfire Sight | Hold G | Hold Y (LB on the Shield layout) |
+| Glide | Z, on a launch stone | LT |
+| Interact / shrine | E, or attack while close | A while close |
+| Map | Tab | Back |
+| Menus | Arrows, Enter, Esc | Stick or d-pad, A, B, Start |
 | Cycle Mood | M | — |
 | Pause | Esc | Start |
-| How to play / Settings | Pause card, or the gear button | — |
-| Restart Run | R | Select / Back |
+| How to play / Settings | Pause card, or the gear button | Focus and A |
+| Restart Run | R, or the pause card | Pause card |
 | Toggle Reduced Shake | V | — |
-| Touch | On-screen stick, Attack, Dodge, Leap, Block, Pause | — |
+| Touch | Stick, Attack, Dodge, Leap, Block, Burrow, Sight, Glide, Map, Pause | — |
 
 ---
 
@@ -135,3 +141,14 @@ Still not a SPEC lock. Research for this pass is in [RESEARCH-grok-pass.md](RESE
 - **Run modifiers** on the title card, remembered as `lastModifier`: Standard, Glass Paw (1 heart, score ×1.4), Dusk Rush (3:00 pace, ×1.15, +400 if cleared inside the pace), Swarm Tide (extra spawns, ×1.1), Relic Hunt (the north gate wants a relic first; rank caps at B without all four relics). Per-modifier best time and score are stored beside the global bests.
 - **UI:** title with modifier chips and a How to play card; HUD objective line, relic count `/4`, dew, and pounce readiness; pause (Escape, Start, or hiding the tab) with Resume; settings for master volume, reduced motion, and touch (`auto` / `on` / `off`) in addition to the existing quality, mood, and accessibility toggles; coach marks that dismiss once and stay dismissed; results include modifier, quest, pace, and completion. Touch controls are a stick plus Attack, Block, Dodge, Leap, and Pause.
 - **Rendering budget:** no new compute kernels and no extra MRTs. Fen reeds are another `InstancedMesh`. Weather particles wrap a little farther south so they can drift over the fen. Grass adds a separate seeded patch (the original meadow loop is unchanged). WebGL2 remains the fallback.
+
+## 6. Controller and metroidvania pass (proposal, 2026-12-01)
+
+Still not a SPEC lock. Research is section (c) of [RESEARCH-grok-pass.md](RESEARCH-grok-pass.md). Distances, health, and tell times are placeholders.
+
+- **Whole-game gamepad.** Garden layout on the standard mapping, plus a saved Shield preset that swaps Sight and Block. The hint line follows the last device that sent input. Deadzone (radial, default 0.18) and rumble (`vibrationActuator` dual-rumble) are settings. Title, pause, settings, how-to, map, recap, and charm cards take stick or d-pad focus, A to activate, and B to go back. A focused control gets a ring and `element.focus()`.
+- **Ability order.** Pounce still crosses only the fen water. Burrow, after the fen bell, crosses the west soil mound, which then crumbles into a path. A second mound in the courtyard hides a one-time shard cache. Foxfire Sight, from the root tender, opens the north bars, reveals a veiled dew mote, and staggers the Gloam Keeper. Glide, dropped by the Keeper, crosses the Gale Span from the launch stone. The far switch leaves a bridge.
+- **Places.** Rootway, Gale Span, and Gloam Pocket. Five shrines heal, set a continue point, and warp from the map once lit. Explored cells persist. Relic Hunt now counts the Gale Feather, so the goal is 5.
+- **Creatures.** Lantern Moth (dive, dodge or parry), Soil Snapper (ground circle, step out or burrow), Gale Wisp (wind lane, sidestep or glide), Gloam Keeper (slam, hold Sight during the tell).
+- **Look.** Each new area multiplies the current mood's hemisphere, sun, and fog. Sight is a point light. Weather wrap reaches the new rooms. No new compute kernel and no extra MRT. WebGPU stays primary; WebGL2 stays the fallback.
+- **Save.** Same key `little-fox-neon-v1`. Missing fields load as locked, empty, or the new defaults, so an older save still opens.

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Input } from './input';
+import { Input, type SimPad } from './input';
 import { createPilot } from './game/game';
 import { Hud } from './game/hud';
 import type { MoodId } from './render/moods';
@@ -108,6 +108,7 @@ window.__FOX_PILOT__ = {
   start: () => pilot.start(),
   restart: (newSeed?: boolean) => pilot.restart(newSeed),
   teleport: (x: number, z: number, yaw?: number) => pilot.teleport(x, z, yaw),
+  setSimPad: (pad: SimPad | null) => input.setSimPad(pad),
 };
 
 declare global {
@@ -121,6 +122,7 @@ declare global {
       start: () => void;
       restart: (newSeed?: boolean) => void;
       teleport: (x: number, z: number, yaw?: number) => void;
+      setSimPad: (pad: SimPad | null) => void;
     };
   }
 }

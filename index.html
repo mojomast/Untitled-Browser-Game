@@ -281,12 +281,35 @@
       #hint {
         left: calc(16px + env(safe-area-inset-left));
         bottom: calc(12px + env(safe-area-inset-bottom));
-        max-width: min(640px, calc(100vw - 140px));
+        max-width: min(720px, calc(100vw - 160px));
         font: 11.5px/1.4 ui-sans-serif, system-ui, sans-serif;
         color: rgba(39, 32, 51, 0.82);
         background: rgba(255, 248, 238, 0.72);
         padding: 4px 10px;
         border-radius: 999px;
+      }
+      .pad-focus {
+        outline: 3px solid #c4552a;
+        outline-offset: 3px;
+      }
+      #minimap {
+        position: fixed;
+        top: calc(58px + env(safe-area-inset-top));
+        right: calc(14px + env(safe-area-inset-right));
+        width: 132px;
+        height: 184px;
+        border-radius: 12px;
+        background: rgba(255, 248, 238, 0.78);
+        z-index: 8;
+        pointer-events: none;
+      }
+      #map-canvas {
+        width: min(420px, 100%);
+        height: auto;
+        background: #1c2430;
+        border-radius: 12px;
+        display: block;
+        margin: 8px auto;
       }
       #badge {
         right: 16px;
@@ -739,6 +762,7 @@
       </div>
     </div>
 
+    <canvas id="minimap" width="132" height="184" aria-hidden="true"></canvas>
     <div id="zone-pill">Sunlit Courtyard · Morning Glade</div>
     <div id="objective" hidden></div>
 
@@ -804,6 +828,21 @@
           <option value="off">Off</option>
         </select>
       </div>
+      <div class="set-row">
+        <label for="opt-deadzone">Stick deadzone <span id="dead-readout">18%</span></label>
+        <input id="opt-deadzone" type="range" min="5" max="45" value="18" />
+      </div>
+      <div class="set-row">
+        <label for="opt-rumble">Controller rumble</label>
+        <input id="opt-rumble" type="checkbox" checked />
+      </div>
+      <div class="set-row">
+        <label for="opt-layout">Gamepad layout</label>
+        <select id="opt-layout">
+          <option value="garden">Garden (Y sight, LB block)</option>
+          <option value="shield">Shield (Y block, LB sight)</option>
+        </select>
+      </div>
     </div>
 
     <div id="toast"></div>
@@ -814,7 +853,7 @@
       <p>
         Step on both <strong>Sun-Stones</strong> to raise the northern bars. <strong>Right-click / LB</strong> just before
         a blow to <strong>Parry</strong>. The south arch leads to the <strong>Lantern Fen</strong>: light three braziers,
-        then <strong>Q</strong> to Foxfire Pounce across the blackwater. Cracked eastern stone hides a blossom.
+        then pounce the blackwater. Burrow the west mound, hold Sight for hidden paths, and glide the gale gap from a launch stone.
       </p>
     </div>
 
@@ -828,13 +867,14 @@
         <p class="kicker">Pilot B2 · Gemini Neon Pass · Proposal</p>
         <h1>Little Fox Diorama</h1>
         <p>
-          Explore the garden wings and the Lantern Fen, kindle the braziers, combine Charms, and defeat the Moss Warden.
+          Explore the garden, the fen, the rootway, and the gale. New abilities open old shortcuts. Kindle, burrow, and look.
         </p>
         <div id="modifier-row" class="mod-row" role="group" aria-label="Run modifier"></div>
         <p class="fine" id="title-meta"></p>
         <div id="title-blessings" class="blessing-list"></div>
         <div class="btn-row">
           <button id="start" class="primary" type="button">Step into the garden</button>
+          <button id="continue" class="secondary" type="button" hidden>Continue at shrine</button>
           <button id="title-help" class="secondary" type="button">How to play</button>
         </div>
         <p class="fine" style="margin-top: 10px">Keyboard, mouse, gamepad, or touch · Enter to start</p>
@@ -876,17 +916,22 @@
           <tbody>
             <tr><td>Move</td><td>WASD or arrows</td><td>Left stick</td><td>Left stick</td></tr>
             <tr><td>Aim</td><td>Mouse</td><td>Right stick</td><td>Last move facing</td></tr>
-            <tr><td>Attack</td><td>Click or J</td><td>A, X, RB, or RT</td><td>Attack</td></tr>
-            <tr><td>Dodge, then attack</td><td>Space, then attack</td><td>B or LT, then attack</td><td>Dodge, then Attack</td></tr>
-            <tr><td>Block / parry</td><td>Right click or L</td><td>LB or Y</td><td>Block</td></tr>
-            <tr><td>Foxfire Pounce</td><td>Q or F, toward your move</td><td>Right stick click</td><td>Leap</td></tr>
-            <tr><td>Pause</td><td>Esc</td><td>Start</td><td>Pause</td></tr>
+            <tr><td>Attack</td><td>Click or J</td><td>A, RB, or RT</td><td>Attack</td></tr>
+            <tr><td>Dodge</td><td>Space, Shift, or K</td><td>B</td><td>Dodge</td></tr>
+            <tr><td>Block / parry</td><td>Right click or L</td><td>LB (Y in Shield layout)</td><td>Block</td></tr>
+            <tr><td>Foxfire Pounce</td><td>Q or F</td><td>R3</td><td>Leap</td></tr>
+            <tr><td>Burrow</td><td>C</td><td>X</td><td>Burrow</td></tr>
+            <tr><td>Foxfire Sight</td><td>Hold G</td><td>Hold Y (LB in Shield)</td><td>Hold Sight</td></tr>
+            <tr><td>Glide</td><td>Z, on a launch stone</td><td>LT</td><td>Glide</td></tr>
+            <tr><td>Map / pause</td><td>Tab / Esc</td><td>Back / Start</td><td>Map / Pause</td></tr>
+            <tr><td>Menus</td><td>Arrows and Enter</td><td>Stick or d-pad, A confirm, B back</td><td>Tap</td></tr>
           </tbody>
         </table>
         <p class="fine">
-          Light the three fen braziers to learn Foxfire Pounce. It is saved on this browser. Leap south across the
-          blackwater, ring the bell three times, and bring three dew motes back to the mothkeeper. Charms are chosen
-          with 1 / 2 / 3. Sun Shards stay with you when a run ends.
+          Garden layout is the default. Shield layout swaps Y and LB. Deadzone and rumble live in Settings.
+          Pounce crosses fen water. Burrow crosses the west mound after the bell. Sight opens the north bars,
+          a veiled dew mote, and staggers the Gloam Keeper. Glide, from that fight, crosses the gale gap.
+          Lit shrines are save points and map warps. Sun Shards stay when a run ends.
         </p>
         <div class="btn-row">
           <button id="help-close" class="primary" type="button">Back</button>
@@ -906,10 +951,26 @@
       </div>
       <div class="touch-actions">
         <button id="touch-pause" class="touch-btn" type="button">Pause</button>
+        <button id="touch-map" class="touch-btn" type="button">Map</button>
         <button id="touch-block" class="touch-btn" type="button">Block</button>
+        <button id="touch-sight" class="touch-btn" type="button">Sight</button>
+        <button id="touch-burrow" class="touch-btn" type="button">Burrow</button>
+        <button id="touch-glide" class="touch-btn" type="button">Glide</button>
         <button id="touch-dodge" class="touch-btn" type="button">Dodge</button>
         <button id="touch-pounce" class="touch-btn wide" type="button">Leap</button>
         <button id="touch-attack" class="touch-btn" type="button">Attack</button>
+      </div>
+    </div>
+
+    <div id="map-screen" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="map-title">
+      <div class="card wide">
+        <p class="kicker">Explored ground stays marked</p>
+        <h2 id="map-title">Garden map</h2>
+        <canvas id="map-canvas" width="400" height="560"></canvas>
+        <div id="map-warps" class="btn-row"></div>
+        <div class="btn-row">
+          <button id="map-close" class="primary" type="button">Close</button>
+        </div>
       </div>
     </div>
 

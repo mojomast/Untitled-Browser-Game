@@ -260,6 +260,12 @@ export class AudioBus {
     this.tone(659, 0.22, 'triangle', 0.045, 1, 0.16);
     this.tone(880, 0.32, 'sine', 0.04, 1, 0.24);
   }
+
+  ability(): void {
+    this.tone(392, 0.12, 'triangle', 0.045, 1);
+    this.tone(523, 0.16, 'sine', 0.04, 1, 0.07);
+    this.tone(784, 0.28, 'sine', 0.035, 1, 0.14);
+  }
 }
 
 declare global {

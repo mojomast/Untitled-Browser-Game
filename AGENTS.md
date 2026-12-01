@@ -20,19 +20,20 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 
 ## Current status (2026-12-01)
 
-This branch is **Pilot B2 — Little Fox (Neon)**, a graphics and gameplay proposal branched from `pilot/little-fox-diorama`. It is not a locked direction. The Gemini write-up is [docs/pilots/little-fox-neon.md](docs/pilots/little-fox-neon.md). The 2026-12-01 depth pass notes are in that file's section 5 and in [docs/pilots/RESEARCH-grok-pass.md](docs/pilots/RESEARCH-grok-pass.md).
+This branch is **Pilot B2 — Little Fox (Neon)**, a graphics and gameplay proposal branched from `pilot/little-fox-diorama`. It is not a locked direction. The Gemini write-up is [docs/pilots/little-fox-neon.md](docs/pilots/little-fox-neon.md). Depth notes are section 5; the controller and metroidvania pass is section 6. Research is [docs/pilots/RESEARCH-grok-pass.md](docs/pilots/RESEARCH-grok-pass.md).
 
 On this branch:
-- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with WebGL2 fallback and automatic `onDeviceLost` recovery, TSL painterly toon lighting, GPU-instanced compute-driven interactive grass (`src/render/grass.ts`), TSL caustic water, orthographic volumetric sunbeams & ground mist, compute ambient weather particles (`src/render/particles.ts`), 4 dynamic moods (`src/render/moods.ts`), and a 4-tier quality `RenderPipeline` (MRT selective bloom, denoised GTAO, outline, tilt-shift DOF with live focus pulls, split-tone color grading, FXAA). The depth pass did not add compute kernels or extra MRTs.
-- Gameplay across the original four zones plus **Lantern Fen** (south arch): Foxfire Pounce, Reed Lurkers, braziers, dew motes, a bell gate, Relic #4, and a mothkeeper quest. Title-screen run modifiers (Standard, Glass Paw, Dusk Rush, Swarm Tide, Relic Hunt) and their bests live in the same `little-fox-neon-v1` save. UI adds a pause card, how-to, objective line, volume, reduced motion, touch controls, and coach marks.
-- Played through in headless Chrome on the WebGL2 fallback (0 console errors): the earlier Neon route (secret wall, pond moods, charm altar, sun-stones, Moss Warden, recap) plus the fen arch, all three braziers, the pounce across the blackwater, the bell, Lantern Heart, three dew motes, and the mothkeeper turn-in. Native hardware WebGPU remains to be smoke-tested outside SwiftShader.
+- three.js is pinned to 0.187.0 (`package-lock.json` included). `WebGPURenderer` with WebGL2 fallback and automatic `onDeviceLost` recovery, TSL painterly toon lighting, GPU-instanced compute-driven interactive grass (`src/render/grass.ts`), TSL caustic water, orthographic volumetric sunbeams & ground mist, compute ambient weather particles (`src/render/particles.ts`), 4 dynamic moods (`src/render/moods.ts`), and a 4-tier quality `RenderPipeline` (MRT selective bloom, denoised GTAO, outline, tilt-shift DOF with live focus pulls, split-tone color grading, FXAA). Later passes did not add compute kernels or extra MRTs. Areas tint the existing hemisphere, sun, and fog. Foxfire Sight is a point light on the fox.
+- Gameplay: the original zones, Lantern Fen, plus Rootway, Gale Span, and Gloam Pocket. Abilities in order are Foxfire Pounce, Burrow, Foxfire Sight, and Glide. Shrines heal and become map warps. A minimap and a full map record explored cells. New creatures are the Lantern Moth, Soil Snapper, Gale Wisp, and the ability-gated Gloam Keeper. The same `little-fox-neon-v1` save merges the new fields (abilities, map, shrines, shortcuts, deadzone, rumble, pad layout).
+- A standard gamepad can play the run and the menus (title, pause, settings, how-to, map, recap, charms). Prompts follow the last device. Garden and Shield layouts, a deadzone slider, and a rumble toggle are saved.
+- Headless Chrome on the WebGL2 fallback is the verification path (`window.__FOX_PILOT__.setSimPad`). Native hardware WebGPU and a physical gamepad remain to be smoke-tested outside SwiftShader.
 - `npm run build -- --base /Untitled-Browser-Game/pilots/little-fox-neon/` builds cleanly with relative paths for GitHub Pages preview publishing.
 
 Main's greybox is live at https://usr-frank.github.io/Untitled-Browser-Game/. This branch does not merge to `main` automatically; it is open as a draft PR for review.
 
 ## Next up
 
-Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and run a human playtest of combat feel (parry window, Dash-Strike, Foxfire Pounce, Beetle charge, fen bell, Moss Warden Phase-2, Charm/Synergy and modifier balance) before deciding whether to promote any piece into `SPEC.md`.
+Smoke-test on a real hardware WebGPU browser (desktop Chrome/Edge/Safari) and on a physical gamepad (hot-plug, rumble, both layouts). Then a human playtest of combat feel (parry window, Dash-Strike, Pounce, Burrow, Sight, Glide, the new tells, Gloam Keeper, Moss Warden Phase-2, Charm/Synergy and modifier balance) before deciding whether to promote any piece into `SPEC.md`.
 
 ## Commands
 

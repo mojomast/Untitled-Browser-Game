@@ -9,7 +9,7 @@ import type { BuildState } from './charms';
 import type { Player, SwingHit } from './player';
 import { checkBlock, hurtPlayer } from './player';
 
-export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker';
+export type EnemyKind = 'slime' | 'beetle' | 'sprite' | 'boss' | 'lurker' | 'moth' | 'snapper' | 'wisp' | 'keeper';
 
 export interface Actor {
   id: number;
@@ -291,6 +291,167 @@ export function spawnLurker(
     statusMixU,
     age: Math.random() * 4,
   };
+}
+
+function finishActor(
+  kind: EnemyKind,
+  x: number,
+  z: number,
+  hp: number,
+  r: number,
+  root: THREE.Group,
+  body: THREE.Group,
+  ring: THREE.Mesh,
+  ringFill: UniformNode<'float', number>,
+  lane: THREE.Mesh,
+  flashU: UniformNode<'float', number>,
+  statusTintU: UniformNode<'color', THREE.Color>,
+  statusMixU: UniformNode<'float', number>,
+): Actor {
+  return {
+    id: nextId++,
+    kind,
+    gen: 0,
+    x,
+    z,
+    vx: 0,
+    vz: 0,
+    hp,
+    maxHp: hp,
+    yaw: 0,
+    state: 'idle',
+    stateT: 0,
+    pattern: 'slam',
+    flash: 0,
+    grace: 0.35,
+    alive: true,
+    r,
+    aggro: false,
+    phase2: false,
+    summoned: false,
+    struck: false,
+    burnTimer: 0,
+    burnTick: 0,
+    chillTimer: 0,
+    root,
+    body,
+    ring,
+    ringFill,
+    lane,
+    flashU,
+    statusTintU,
+    statusMixU,
+    age: Math.random() * 4,
+  };
+}
+
+function ringAndLane(scene: THREE.Scene, hex: string, atmo: AtmosphereUniforms, fill: UniformNode<'float', number>): { ring: THREE.Mesh; lane: THREE.Mesh } {
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(1, 28), ringMaterial(hex, fill, atmo));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.visible = false;
+  ring.renderOrder = 2;
+  scene.add(ring);
+  const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 1), ring.material);
+  lane.rotation.x = -Math.PI / 2;
+  lane.visible = false;
+  lane.renderOrder = 2;
+  scene.add(lane);
+  return { ring, lane };
+}
+
+/** Lantern moth: rises, fills a ring, then dives. Dodge or parry the dive. */
+export function spawnMoth(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number, atmo: AtmosphereUniforms): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+  const bodyMat = toonMaterial('#f4e2a8', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.45, atmo });
+  const wingMat = toonMaterial('#ffe9b0', { flash: flashU, rim: 0.3, atmo });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const core = shade(new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), bodyMat), false);
+  core.position.y = 0.7;
+  const wingL = shade(new THREE.Mesh(new THREE.CircleGeometry(0.28, 3), wingMat), false);
+  const wingR = wingL.clone();
+  wingL.position.set(-0.28, 0.74, 0);
+  wingR.position.set(0.28, 0.74, 0);
+  body.add(core, wingL, wingR);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const marks = ringAndLane(scene, '#ffe7a0', atmo, fill);
+  return finishActor('moth', x, z, TUNE.moth.hp, TUNE.moth.radius, root, body, marks.ring, fill, marks.lane, flashU, statusTintU, statusMixU);
+}
+
+/** Soil snapper: paints a circle, then erupts. Step out, or burrow through the i-frames. */
+export function spawnSnapper(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number, atmo: AtmosphereUniforms): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+  const hide = toonMaterial('#6a5344', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.2, atmo });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const dome = shade(new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), hide));
+  dome.scale.y = 0.45;
+  dome.position.y = 0.16;
+  body.add(dome);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const marks = ringAndLane(scene, '#e7a15a', atmo, fill);
+  return finishActor('snapper', x, z, TUNE.snapper.hp, TUNE.snapper.radius, root, body, marks.ring, fill, marks.lane, flashU, statusTintU, statusMixU);
+}
+
+/** Gale wisp: lays a wind lane, then gusts. Sidestep, or glide so the gust misses. */
+export function spawnWisp(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number, atmo: AtmosphereUniforms): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), emissiveCrystalMaterial('#d7fff6', '#8ef0ff', 2.2));
+  orb.position.y = 0.85;
+  body.add(orb);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const marks = ringAndLane(scene, '#bff7ff', atmo, fill);
+  return finishActor('wisp', x, z, TUNE.wisp.hp, TUNE.wisp.radius, root, body, marks.ring, fill, marks.lane, flashU, statusTintU, statusMixU);
+}
+
+/** Gloam Keeper. Hold Foxfire Sight during the slam tell to stagger it. */
+export function spawnKeeper(scene: THREE.Scene, selected: THREE.Object3D[], x: number, z: number, atmo: AtmosphereUniforms): Actor {
+  const flashU = uniform(0);
+  const statusTintU = uniform(new THREE.Color('#ff8a4c'));
+  const statusMixU = uniform(0);
+  const fill = uniform(0);
+  const hide = toonMaterial('#3a3558', { flash: flashU, tint: statusTintU, tintMix: statusMixU, rim: 0.4, atmo });
+  const antler = toonMaterial('#c8b7e6', { flash: flashU, rim: 0.3, atmo });
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  const torso = shade(new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.7, 4, 8), hide));
+  torso.position.y = 0.85;
+  const hornL = shade(new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.55, 5), antler), false);
+  const hornR = hornL.clone();
+  hornL.position.set(-0.22, 1.45, 0);
+  hornR.position.set(0.22, 1.45, 0);
+  hornL.rotation.z = 0.4;
+  hornR.rotation.z = -0.4;
+  const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), emissiveCrystalMaterial('#c9b6ff', '#8d7cff', 2.4));
+  lamp.position.set(0, 1.15, 0.36);
+  body.add(torso, hornL, hornR, lamp);
+  root.add(body);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  selected.push(root);
+  const marks = ringAndLane(scene, '#c9b6ff', atmo, fill);
+  return finishActor('keeper', x, z, TUNE.keeper.hp, TUNE.keeper.radius, root, body, marks.ring, fill, marks.lane, flashU, statusTintU, statusMixU);
 }
 
 /** Armored forest beetle: telegraphs a bright lane charge; flips stunned on wall-slam or Parry! */
@@ -855,6 +1016,18 @@ export function updateEnemies(
     } else if (actor.kind === 'lurker') {
       const hit = updateLurker(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
       playerHit = playerHit || hit;
+    } else if (actor.kind === 'moth') {
+      const hit = updateMoth(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
+      playerHit = playerHit || hit;
+    } else if (actor.kind === 'snapper') {
+      const hit = updateSnapper(actor, player, dt * slowMul, hooks, iFrameMul);
+      playerHit = playerHit || hit;
+    } else if (actor.kind === 'wisp') {
+      const hit = updateWisp(actor, player, dt * slowMul, hooks, iFrameMul);
+      playerHit = playerHit || hit;
+    } else if (actor.kind === 'keeper') {
+      const hit = updateKeeper(actor, player, dt * slowMul, hooks, iFrameMul);
+      playerHit = playerHit || hit;
     } else {
       const hit = updateSlime(actor, player, walls, blocks, dt * slowMul, blocking, hooks, iFrameMul);
       playerHit = playerHit || hit;
@@ -919,6 +1092,267 @@ function split(
   }
   hooks.onSplit(actor.x, actor.z);
   removeActor(actor, scene, selected);
+}
+
+function placeRing(actor: Actor, radius: number, fill: number): void {
+  actor.ring.visible = true;
+  actor.ring.position.set(actor.lane.position.x || actor.x, 0.06, actor.lane.position.z || actor.z);
+  actor.ring.scale.setScalar(radius);
+  actor.ringFill.value = fill;
+}
+
+function updateMoth(
+  actor: Actor,
+  player: Player,
+  walls: readonly AABB[],
+  blocks: readonly Circle[],
+  dt: number,
+  blocking: boolean,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz);
+  actor.yaw = Math.atan2(dx, dz);
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.ring.visible = false;
+    if (dist < TUNE.moth.aggro) actor.aggro = true;
+    if (!actor.aggro) return false;
+    if (dist > 1.6) {
+      const step = slide(actor.x, actor.z, actor.r, (dx / dist) * 2.4 * dt, (dz / dist) * 2.4 * dt, walls, blocks);
+      actor.x = step.x;
+      actor.z = step.z;
+    }
+    actor.stateT += dt;
+    if (dist < 3.4 && actor.stateT > 0.45) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.struck = false;
+      actor.lane.position.set(actor.x, 0.06, actor.z);
+    }
+    return false;
+  }
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    placeRing(actor, 0.9, actor.stateT / TUNE.moth.telegraph);
+    if (actor.stateT >= TUNE.moth.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      hooks.sparks(actor.x, 0.8, actor.z, 6, '#ffe7a0');
+    }
+    return false;
+  }
+  if (actor.state === 'attack') {
+    actor.stateT += dt;
+    actor.ring.visible = false;
+    const step = slide(
+      actor.x,
+      actor.z,
+      actor.r,
+      Math.sin(actor.yaw) * TUNE.moth.diveSpeed * dt,
+      Math.cos(actor.yaw) * TUNE.moth.diveSpeed * dt,
+      walls,
+      blocks,
+    );
+    actor.x = step.x;
+    actor.z = step.z;
+    const hit = touchPlayer(actor, player, blocking, TUNE.moth.damage, hooks, walls, blocks, iFrameMul);
+    if (actor.stateT >= TUNE.moth.dive) {
+      actor.state = 'recover';
+      actor.stateT = 0;
+    }
+    return hit;
+  }
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.moth.recover) {
+    actor.state = 'chase';
+    actor.stateT = 0;
+  }
+  return false;
+}
+
+function updateSnapper(
+  actor: Actor,
+  player: Player,
+  dt: number,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dist = Math.hypot(player.x - actor.x, player.z - actor.z);
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.ring.visible = false;
+    if (dist < TUNE.snapper.aggro) {
+      actor.aggro = true;
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.struck = false;
+      actor.lane.position.set(player.x, 0.06, player.z);
+    }
+    return false;
+  }
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    placeRing(actor, TUNE.snapper.burst, actor.stateT / TUNE.snapper.telegraph);
+    if (actor.stateT >= TUNE.snapper.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      hooks.sparks(actor.lane.position.x, 0.3, actor.lane.position.z, 8, '#e7a15a');
+    }
+    return false;
+  }
+  if (actor.state === 'attack') {
+    actor.ring.visible = false;
+    const d = Math.hypot(player.x - actor.lane.position.x, player.z - actor.lane.position.z);
+    let hit = false;
+    if (!actor.struck && d < TUNE.snapper.burst) {
+      actor.struck = true;
+      const dx = player.x - actor.x;
+      const dz = player.z - actor.z;
+      const len = Math.hypot(dx, dz) || 1;
+      hit = strike(actor, player, false, TUNE.snapper.damage, hooks, iFrameMul);
+      void len;
+    }
+    actor.state = 'recover';
+    actor.stateT = 0;
+    return hit;
+  }
+  actor.stateT += dt;
+  if (actor.stateT >= TUNE.snapper.recover) {
+    actor.state = 'idle';
+    actor.stateT = 0;
+  }
+  return false;
+}
+
+function updateWisp(
+  actor: Actor,
+  player: Player,
+  dt: number,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  actor.yaw = Math.atan2(dx, dz);
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.lane.visible = false;
+    if (dist < TUNE.wisp.aggro) actor.aggro = true;
+    if (!actor.aggro) return false;
+    actor.stateT += dt;
+    if (dist < TUNE.wisp.reach + 0.4 && actor.stateT > 0.35) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.struck = false;
+    }
+    return false;
+  }
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    const grow = 0.4 + (actor.stateT / TUNE.wisp.telegraph) * TUNE.wisp.reach;
+    actor.lane.visible = true;
+    actor.lane.scale.set(1, grow, 1);
+    actor.lane.position.set(actor.x + Math.sin(actor.yaw) * grow * 0.5, 0.07, actor.z + Math.cos(actor.yaw) * grow * 0.5);
+    actor.lane.rotation.z = -actor.yaw;
+    if (actor.stateT >= TUNE.wisp.telegraph) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      actor.lane.visible = false;
+    }
+    return false;
+  }
+  if (actor.state === 'attack') {
+    const nx = dx / dist;
+    const nz = dz / dist;
+    const dot = Math.sin(actor.yaw) * nx + Math.cos(actor.yaw) * nz;
+    let hit = false;
+    if (!actor.struck && player.state !== 'glide' && dist < TUNE.wisp.reach && dot > 0.72) {
+      actor.struck = true;
+      player.vx += Math.sin(actor.yaw) * 9;
+      player.vz += Math.cos(actor.yaw) * 9;
+      hit = strike(actor, player, false, TUNE.wisp.damage, hooks, iFrameMul);
+      hooks.sparks(player.x, 0.6, player.z, 6, '#bff7ff');
+    } else if (player.state === 'glide') {
+      hooks.sparks(actor.x, 0.8, actor.z, 4, '#e7fff8');
+    }
+    actor.state = 'recover';
+    actor.stateT = 0;
+    return hit;
+  }
+  actor.stateT += dt;
+  if (actor.stateT >= 0.55) {
+    actor.state = 'chase';
+    actor.stateT = 0;
+  }
+  return false;
+}
+
+function updateKeeper(
+  actor: Actor,
+  player: Player,
+  dt: number,
+  hooks: EnemyHooks,
+  iFrameMul: number,
+): boolean {
+  const dx = player.x - actor.x;
+  const dz = player.z - actor.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist < TUNE.keeper.aggro) actor.aggro = true;
+  if (!actor.aggro) return false;
+  const fast = actor.hp < actor.maxHp * 0.5;
+  if (!actor.phase2 && fast) {
+    actor.phase2 = true;
+    hooks.onRoar(actor.x, actor.z);
+  }
+  const tell = TUNE.keeper.telegraph * (fast ? 0.8 : 1);
+  if (actor.state === 'idle' || actor.state === 'chase') {
+    actor.ring.visible = false;
+    actor.stateT += dt;
+    if (dist < 5.5 && actor.stateT > 0.4) {
+      actor.state = 'telegraph';
+      actor.stateT = 0;
+      actor.struck = false;
+      actor.lane.position.set(actor.x, 0.06, actor.z);
+    }
+    return false;
+  }
+  if (actor.state === 'telegraph') {
+    actor.stateT += dt;
+    placeRing(actor, TUNE.keeper.slam, actor.stateT / tell);
+    if (player.sightHeld && actor.stateT > tell * 0.35) {
+      actor.state = 'stunned';
+      actor.stateT = 0;
+      actor.ring.visible = false;
+      hooks.onStun(actor);
+      hooks.sparks(actor.x, 1.1, actor.z, 10, '#fff1c4');
+      return false;
+    }
+    if (actor.stateT >= tell) {
+      actor.state = 'attack';
+      actor.stateT = 0;
+      actor.ring.visible = false;
+    }
+    return false;
+  }
+  if (actor.state === 'attack') {
+    const d = Math.hypot(player.x - actor.x, player.z - actor.z);
+    let hit = false;
+    if (!actor.struck && d < TUNE.keeper.slam) {
+      actor.struck = true;
+      hit = strike(actor, player, false, TUNE.keeper.damage, hooks, iFrameMul);
+      hooks.sparks(actor.x, 0.4, actor.z, 8, '#c9b6ff');
+    }
+    actor.state = 'recover';
+    actor.stateT = 0;
+    return hit;
+  }
+  actor.stateT += dt;
+  if (actor.stateT >= 0.7) {
+    actor.state = 'chase';
+    actor.stateT = 0;
+  }
+  return false;
 }
 
 function updateLurker(
@@ -1481,6 +1915,19 @@ function poseActor(actor: Actor): void {
     // Flip beetle upside down and wobble when stunned!
     actor.body.rotation.z = actor.state === 'stunned' ? Math.PI + Math.sin(actor.age * 24) * 0.14 : 0;
     actor.body.position.y = actor.state === 'stunned' ? 0.78 : Math.abs(bob) * 0.6;
+  } else if (actor.kind === 'moth') {
+    actor.body.position.y = 0.15 + bob * 3;
+    actor.body.rotation.z = Math.sin(actor.age * 8) * 0.2;
+  } else if (actor.kind === 'snapper') {
+    const rise = actor.state === 'telegraph' ? actor.stateT * 0.4 : actor.state === 'attack' ? 0.55 : 0.05;
+    actor.body.position.y = rise;
+    actor.body.scale.y = actor.state === 'attack' ? 1.4 : 0.7;
+  } else if (actor.kind === 'wisp') {
+    actor.body.position.y = 0.2 + bob * 2;
+    actor.body.rotation.y = actor.age * 1.4;
+  } else if (actor.kind === 'keeper') {
+    actor.body.position.y = bob * 0.4;
+    actor.body.scale.setScalar(actor.state === 'telegraph' ? 1.06 : 1);
   } else if (actor.kind === 'lurker') {
     const buried = actor.state === 'idle' || actor.state === 'chase';
     const rise = buried ? 0.16 : actor.state === 'telegraph' ? 0.42 + Math.min(1, actor.stateT / TUNE.lurker.telegraph) * 0.7 : 1.05;
