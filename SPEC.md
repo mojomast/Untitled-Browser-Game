@@ -143,6 +143,7 @@ One row per pass, newest on top.
 
 | Date | Who | What changed |
 |---|---|---|
+| 2026-12-01 | Kimi bees, for Kyle | Little Fox Neon pilot: ten-step quest chain in ability gate order, objective tracker, waypoint arrow, saved quest progress. Proposal only; see docs/pilots/little-fox-neon.md. |
 | 2026-12-01 | Kimi bees, for Kyle | Little Fox Neon pilot: zone table and five gated wings, four new creatures, a prop kit, synthesized adaptive music and layered effects. Proposal only; see docs/pilots/little-fox-neon.md. |
 | 2026-12-01 | Grok, for Kyle | Pilot B2 proposal only, still on `pilot/little-fox-neon`: light/heavy attacks, combo routes, poise break, charged heavy, glide strike, burrow uppercut. Research appended to docs/pilots/RESEARCH-grok-pass.md. No other spec text locked |
 | 2026-12-01 | Grok, for Kyle | Pilot B2 proposal only, still on `pilot/little-fox-neon`: full standard-gamepad menus, Burrow / Foxfire Sight / Glide, Rootway, Gale Span, Gloam Keeper, map and shrines. Research appended to docs/pilots/RESEARCH-grok-pass.md. No other spec text locked |
