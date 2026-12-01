@@ -19,8 +19,9 @@ import { AudioBus } from './audio';
 import { createBillboard, decayFlash, facingPose, lookYaw, type SpriteRig } from './billboard';
 import { hitsAny, lineClear, type AABB } from './collision';
 import { hasAnyStatus, strikeEnemy, updateEnemy, wakeBoss, type Enemy } from './enemy';
-import type { Hud, SanctuaryOption } from './hud';
-import { Input } from './input';
+import type { Hud, SanctuaryOption, WellCard } from './hud';
+import { Input, type TouchAction } from './input';
+import { advanceCoach, coachText, loadCoach, saveCoach, type CoachStep } from './coach';
 import {
   buyUpgrade,
   loadMeta,
@@ -46,13 +47,29 @@ import { ProjectileManager } from './projectiles';
 import { computeBuildStats, rollRelicOffers, type BuildStats, type RelicDef, type RelicId } from './relics';
 import { getDailySeed, makeRandomSeed, SeededRng } from './rng';
 import {
+  letterGrade,
+  loadSetup,
+  modifierById,
+  oathById,
+  rollPact,
+  saveSetup,
+  stackMult,
+  type BoonId,
+  type CurseId,
+  type ModifierId,
+  type OathId,
+  type WellPact,
+} from './runmods';
+import {
   buildRoom,
   disposeRoom,
   makeBlueprint,
+  spawnFoe,
   TOTAL_ROOMS,
   type BuiltRoom,
   type PushBlock,
   type RoomKind,
+  type RoomRules,
 } from './rooms';
 import { TUNE, WEAPONS } from './tune';
 import { createPool, createRing, spawn, updateFlipbooks } from './vfx';
@@ -66,9 +83,20 @@ export type Game = {
   restart: () => void;
   cycleGrade: () => void;
   cycleQuality: () => void;
+  setQuality: (tier: QualityTier) => void;
+  setGrade: (next: Grade) => void;
   buyMetaUpgrade: (key: MetaUpgradeKey) => void;
-  toggleOption: (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted'>) => void;
+  toggleOption: (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways'>) => void;
+  setVolume: (volume: number) => void;
+  setOath: (id: OathId) => void;
+  toggleModifier: (id: ModifierId) => void;
   pickModal: (idx: number) => void;
+  requestPause: () => void;
+  resume: () => void;
+  abandon: () => void;
+  resetCoach: () => void;
+  setStick: (x: number, z: number) => void;
+  touchAction: (action: TouchAction) => void;
   backend: 'WebGPU' | 'WebGL2';
 };
 
@@ -91,6 +119,9 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const meta: MetaState = loadMeta();
   const opts: AccessibilityOpts = loadOpts();
+  const setup = loadSetup();
+  let oathId: OathId = setup.oath;
+  let modifiers: ModifierId[] = setup.modifiers.slice();
 
   const scene = new Scene();
   scene.background = new Color(0x1b2738);
@@ -152,6 +183,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   const input = new Input();
   input.attach(renderer.domElement);
   const audio = new AudioBus();
+  audio.setVolume(opts.volume);
   audio.setMuted(opts.muted);
 
   const raycaster = new Raycaster();
@@ -184,6 +216,21 @@ export async function createGame(hud: Hud): Promise<Game> {
   let comboTimer = 0;
   let runElapsed = 0;
   let lavaBurnCd = 0;
+  let boon: BoonId | null = null;
+  let curse: CurseId | null = null;
+  let boonName: string | null = null;
+  let curseName: string | null = null;
+  let wellPact: WellPact | null = null;
+  let riposteGauge = 0;
+  let paused = false;
+  let coachStep: CoachStep = loadCoach();
+  let perfectDodges = 0;
+  let riposteCasts = 0;
+  let damageTaken = 0;
+  let noHitRooms = 0;
+  let bossName = 'Sovereign Beetle';
+  const settledDeaths = new Set<number>();
+  const FOCUS_MAX = 100;
   let hitstop = 0;
   let slowmoT = 0;
   let trauma = 0;
@@ -191,7 +238,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   let elapsed = 0;
 
   // Modal state (Relic or Sanctuary choice)
-  let modalMode: 'none' | 'relic' | 'sanctuary' = 'none';
+  let modalMode: 'none' | 'relic' | 'sanctuary' | 'well' = 'none';
   let relicOffers: RelicDef[] = [];
   let sanctuaryOptions: SanctuaryOption[] = [];
   let modalSelected = 0;
@@ -217,11 +264,58 @@ export async function createGame(hud: Hud): Promise<Game> {
 
   const comboMult = (): number => Math.min(TUNE.maxComboMult, 1 + Math.floor(combo / 3) * 0.5);
 
+  const runScoreMult = () => buildStats.scoreMult * stackMult(oathId, modifiers, 'scoreMult');
+  const runShardMult = () => buildStats.scoreMult * stackMult(oathId, modifiers, 'shardMult');
+
   const addComboHit = (basePoints: number) => {
     combo += 1;
     if (combo > maxCombo) maxCombo = combo;
     comboTimer = TUNE.comboDecay;
-    score += Math.round(basePoints * comboMult() * buildStats.scoreMult);
+    score += Math.round(basePoints * comboMult() * runScoreMult());
+  };
+
+  const gainFocus = (amount: number) => {
+    const drill = 1 + (meta.upgrades.focusDrill ?? 0) * 0.25;
+    riposteGauge = Math.min(FOCUS_MAX, riposteGauge + amount * drill);
+  };
+
+  const syncBuild = () => {
+    const base = computeBuildStats(ownedRelics, meta);
+    buildStats = {
+      ...base,
+      moveSpeedMult: base.moveSpeedMult * (curse === 'leaden' ? 0.88 : 1),
+      javelinCdMult: base.javelinCdMult * (curse === 'dulled' ? 1.28 : 1),
+      dodgeIFrameMult: base.dodgeIFrameMult * (boon === 'ghost_step' ? 1.18 : 1),
+    };
+    player.javelinMaxCd = TUNE.javelinCd * buildStats.javelinCdMult;
+  };
+
+  const rulesFor = (): RoomRules => ({
+    swarm: oathId === 'swarm',
+    thickShell: modifiers.includes('thickShell'),
+    ashWarden: oathId === 'glass',
+  });
+
+  const foeScale = () => (1 + (room?.blueprint.index ?? 0) * 0.14) * (modifiers.includes('thickShell') ? 1.35 : 1);
+
+  const pushTags = () => {
+    if (!started) {
+      hud.tags([]);
+      return;
+    }
+    const labels: { text: string; risk?: boolean }[] = [];
+    const oath = oathById(oathId);
+    if (oath.id !== 'unbound') labels.push({ text: oath.name, risk: true });
+    for (const id of modifiers) labels.push({ text: modifierById(id).name, risk: true });
+    if (boonName && curseName) labels.push({ text: `${boonName} / ${curseName}` });
+    hud.tags(labels);
+  };
+
+  const noteCoach = (event: 'move' | 'dodge' | 'strike' | 'riposte' | 'gate') => {
+    const next = advanceCoach(coachStep, event);
+    if (next === coachStep) return;
+    coachStep = next;
+    saveCoach(next);
   };
 
   const addShake = (amount: number) => {
@@ -234,7 +328,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     saveOpts(opts);
     particles.setQuality(q);
     post.apply(grade, q);
-    hud.quality(QUALITY_LABEL[q]);
+    hud.quality(QUALITY_LABEL[q], q);
     const mapSize = q === 'low' || q === 'medium' ? 1024 : 2048;
     if (sun.shadow.mapSize.x !== mapSize) {
       sun.shadow.mapSize.set(mapSize, mapSize);
@@ -254,12 +348,20 @@ export async function createGame(hud: Hud): Promise<Game> {
     bossRing.mesh.visible = false;
   };
 
-  const loadRoom = (index: number, kind: RoomKind) => {
+  const loadRoom = (index: number, kind: RoomKind, forced?: RoomRules) => {
     disposeRoom(scene, room);
     resetBursts();
 
-    const bp = makeBlueprint(index, kind, rng);
-    room = buildRoom(scene, bank, bp, rng, quality);
+    const use = forced ?? rulesFor();
+    const bp = makeBlueprint(index, kind, rng, use.ashWarden);
+    if (kind === 'boss' && use.ashWarden) {
+      bp.title = 'Ash Warden';
+      bossName = 'Ash Warden';
+    } else if (kind === 'boss') {
+      bossName = 'Sovereign Beetle';
+    }
+    room = buildRoom(scene, bank, bp, rng, quality, use);
+    if (kind === 'well') wellPact = rollPact(rng);
 
     // Apply room atmosphere & lighting
     scene.background = new Color(room.bgHex);
@@ -291,7 +393,15 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
 
     hud.room(index, TOTAL_ROOMS, bp.title, currentSeed, isDailyRun);
-    hud.flashRoomBanner(`ROOM ${index + 1}/${TOTAL_ROOMS} · ${bp.title}`, kind === 'boss' ? 'Defeat the Sovereign!' : room.blueprint.reward === 'heal' ? 'Rest at the Campfire or visit the Altar' : 'Clear the chamber to unlock the gates');
+    const banner = kind === 'boss'
+      ? (use.ashWarden ? 'The Ash Warden answers the Glass Vow.' : 'Defeat the Sovereign!')
+      : kind === 'well'
+        ? 'Drink a pact, or break the seal and fight.'
+        : room.blueprint.reward === 'heal'
+          ? 'Rest at the campfire or visit the altar.'
+          : 'Clear the chamber to unlock the gates.';
+    if (started) hud.flashRoomBanner(`ROOM ${index + 1}/${TOTAL_ROOMS} · ${bp.title}`, banner);
+    pushTags();
   };
 
   const openRelicModal = () => {
@@ -312,7 +422,9 @@ export async function createGame(hud: Hud): Promise<Game> {
         title: 'Ember Hearth',
         badge: 'REST · VITALITY',
         icon: 'icons/chalice.png',
-        desc: 'Restore +3 HP, gain +1 Max HP for this run, and refill Aegis Shield.',
+        desc: oathId === 'greed'
+          ? 'Greed Pact: restore only +1 HP and refill Aegis. No extra Max HP.'
+          : 'Restore +3 HP, gain +1 Max HP for this run, and refill Aegis.',
       },
       {
         id: 'relic',
@@ -327,12 +439,35 @@ export async function createGame(hud: Hud): Promise<Game> {
     hud.showSanctuaryOffer(sanctuaryOptions, 0);
   };
 
+  const openWellModal = () => {
+    if (!wellPact || modalMode !== 'none') return;
+    const cards: WellCard[] = [
+      {
+        id: 'drink',
+        title: `${wellPact.boonName} / ${wellPact.curseName}`,
+        badge: 'DRINK · BOON AND CURSE',
+        icon: wellPact.icon,
+        desc: `${wellPact.boonDesc} Curse: ${wellPact.curseDesc}`,
+      },
+      {
+        id: 'ambush',
+        title: 'Break the Seal',
+        badge: 'FIGHT · CLEAN RELIC',
+        icon: 'icons/fang.png',
+        desc: 'Refuse the pact. Three shades rise. Win, and the relic is yours with no curse.',
+      },
+    ];
+    modalMode = 'well';
+    modalSelected = 0;
+    hud.showWellOffer(cards, 0);
+  };
+
   const pickModal = (idx: number) => {
     if (modalMode === 'relic') {
       const chosen = relicOffers[idx];
       if (!chosen) return;
       ownedRelics = [...ownedRelics, chosen.id];
-      buildStats = computeBuildStats(ownedRelics, meta);
+      syncBuild();
       player.maxShield = buildStats.roomShields;
       player.shield = Math.max(player.shield, buildStats.roomShields);
       modalMode = 'none';
@@ -349,15 +484,56 @@ export async function createGame(hud: Hud): Promise<Game> {
       hud.hideModal();
       if (opt.id === 'heal') {
         roomRewardClaimed = true;
-        player.maxHp += 1;
-        player.hp = Math.min(player.maxHp, player.hp + 3);
+        if (oathId === 'greed') {
+          player.hp = Math.min(player.maxHp, player.hp + 1);
+        } else {
+          player.maxHp += 1;
+          player.hp = Math.min(player.maxHp, player.hp + 3);
+        }
         player.shield = player.maxShield;
         audio.heal();
         spawn(heals, player.x, 0.1, player.z, 0.45);
         particles.emitBurst(player.x, 0.8, player.z, 22, 'heal', 0x55ffaa, 3.6);
-        floatAt(player.x, 1.8, player.z, '+3 HP · +1 MAX HP', 'heal');
+        floatAt(player.x, 1.8, player.z, oathId === 'greed' ? '+1 HP' : '+3 HP · +1 MAX HP', 'heal');
       } else {
         openRelicModal();
+      }
+    } else if (modalMode === 'well') {
+      const choice = idx === 0 ? 'drink' : 'ambush';
+      if (!room || !wellPact) return;
+      modalMode = 'none';
+      hud.hideModal();
+      if (choice === 'drink') {
+        boon = wellPact.boon;
+        curse = wellPact.curse;
+        boonName = wellPact.boonName;
+        curseName = wellPact.curseName;
+        if (boon === 'iron_lung') {
+          player.maxHp += 2;
+          player.hp += 2;
+        }
+        if (curse === 'brittle') {
+          player.maxHp = Math.max(1, player.maxHp - 1);
+          player.hp = Math.min(player.hp, player.maxHp);
+        }
+        syncBuild();
+        roomCleared = true;
+        roomRewardClaimed = true;
+        roomsClearedCount += 1;
+        const shardGain = Math.round(14 * runShardMult());
+        runShards += shardGain;
+        score += Math.round(180 * runScoreMult());
+        audio.relic();
+        particles.emitBurst(player.x, 1.1, player.z, 24, 'loot', 0x9ec4ff, 4.4);
+        floatAt(player.x, 1.9, player.z, `${boonName} / ${curseName}`, 'relic');
+        pushTags();
+      } else {
+        room.ambush = true;
+        spawnFoe(scene, bank, room, 'shade', -2.2, -2.2, { hpScale: foeScale() });
+        spawnFoe(scene, bank, room, 'shade', 2.3, -3.1, { hpScale: foeScale() });
+        spawnFoe(scene, bank, room, 'moth', 0.2, -5.2, { hpScale: foeScale() });
+        audio.roar();
+        hud.flashRoomBanner('SEAL BROKEN', 'Shades answer. A clean relic waits if you win.');
       }
     }
   };
@@ -368,8 +544,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     won = didWin;
     if (didWin) {
       roomsClearedCount = TOTAL_ROOMS;
-      const winBonus = Math.round(1200 * buildStats.scoreMult);
-      const shardBonus = Math.round(45 * buildStats.scoreMult);
+      const winBonus = Math.round(1200 * runScoreMult());
+      const shardBonus = Math.round(45 * runShardMult());
       score += winBonus;
       runShards += shardBonus;
       audio.win();
@@ -380,6 +556,13 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
     recordRunResult(meta, score, runShards, maxCombo, didWin, isDailyRun ? currentSeed : null);
     hud.refreshMeta(meta, opts);
+    const graded = letterGrade({
+      won: didWin,
+      roomsCleared: roomsClearedCount,
+      noHitRooms,
+      damageTaken,
+      elapsedSec: runElapsed,
+    });
     hud.showRecap({
       won: didWin,
       seed: currentSeed,
@@ -394,6 +577,17 @@ export async function createGame(hud: Hud): Promise<Game> {
       elapsedSec: runElapsed,
       shardsEarned: runShards,
       relics: ownedRelics,
+      grade: graded.letter,
+      gradeReason: graded.reason,
+      oathName: oathById(oathId).name,
+      modifierNames: modifiers.map((id) => modifierById(id).name),
+      boonName,
+      curseName,
+      perfectDodges,
+      ripostes: riposteCasts,
+      damageTaken,
+      noHitRooms,
+      bossName,
     }, meta);
   };
 
@@ -404,8 +598,25 @@ export async function createGame(hud: Hud): Promise<Game> {
     rng = new SeededRng(currentSeed);
 
     ownedRelics = [];
-    buildStats = computeBuildStats(ownedRelics, meta);
+    boon = null;
+    curse = null;
+    boonName = null;
+    curseName = null;
+    wellPact = null;
+    riposteGauge = 0;
+    paused = false;
+    perfectDodges = 0;
+    riposteCasts = 0;
+    damageTaken = 0;
+    noHitRooms = 0;
+    settledDeaths.clear();
+    syncBuild();
     resetPlayerForRun(player, buildStats);
+    const hpPenalty = Math.max(0, oathById(oathId).hpPenalty - (oathId === 'glass' && meta.upgrades.oathBrand ? 1 : 0));
+    if (hpPenalty > 0) {
+      player.maxHp = Math.max(3, player.maxHp - hpPenalty);
+      player.hp = player.maxHp;
+    }
     hud.relics(ownedRelics);
 
     started = true;
@@ -434,6 +645,9 @@ export async function createGame(hud: Hud): Promise<Game> {
     hud.title(false, currentSeed, meta, opts);
     hud.hideModal();
     hud.hideRecap();
+    hud.paused(false);
+    hud.playing(true);
+    hud.coach(coachText(coachStep));
     input.clearHeld();
 
     loadRoom(0, 'courtyard');
@@ -541,9 +755,10 @@ export async function createGame(hud: Hud): Promise<Game> {
     const wasChilled = enemy.chillT > 0;
     let triggerThermal = false;
 
-    if (optsHit.source === 'melee' || optsHit.source === 'ember') {
-      if (buildStats.hasBurn || optsHit.source === 'ember') {
-        enemy.burnT = 3.3;
+    const fromSip = boon === 'ember_sip' && (optsHit.source === 'melee' || optsHit.source === 'spin');
+    if (optsHit.source === 'melee' || optsHit.source === 'ember' || fromSip) {
+      if (buildStats.hasBurn || optsHit.source === 'ember' || fromSip) {
+        enemy.burnT = Math.max(enemy.burnT, fromSip && !buildStats.hasBurn ? 2.1 : 3.3);
         if (wasChilled && buildStats.hasThermalShock) triggerThermal = true;
       }
     }
@@ -567,6 +782,7 @@ export async function createGame(hud: Hud): Promise<Game> {
       || Math.random() < buildStats.baseCritChance;
 
     let dmg = baseDamage;
+    if (optsHit.source !== 'lava') dmg = Math.max(1, Math.round(dmg * oathById(oathId).damageMult));
     if (critRoll && optsHit.source !== 'lava' && optsHit.source !== 'shatter') {
       const mult = statused && buildStats.statusCritMult > 1 ? buildStats.statusCritMult : 1.5;
       dmg = Math.max(baseDamage + 1, Math.round(baseDamage * mult));
@@ -608,6 +824,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
 
     addComboHit(optsHit.source === 'deflect' ? 140 : critRoll ? 90 : 50);
+    if (optsHit.source !== 'lava') gainFocus(optsHit.source === 'deflect' ? 14 : 8);
 
     // Storm Coil: every 3rd melee hit or Dash-Strike chains lightning to 2 nearby foes!
     if (optsHit.source === 'melee' && buildStats.hasChainLightning) {
@@ -651,11 +868,22 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const handleEnemyDeath = (enemy: Enemy) => {
+    if (settledDeaths.has(enemy.id)) return;
+    settledDeaths.add(enemy.id);
     killsCount += 1;
     killHealCounter += 1;
-    const baseScore = enemy.kind === 'boss' ? 1000 : enemy.isElite ? 450 : enemy.kind === 'golem' ? 280 : 150;
-    const shardGain = Math.round((enemy.kind === 'boss' ? 35 : enemy.isElite ? 18 : enemy.kind === 'golem' ? 9 : 5) * buildStats.scoreMult);
-    score += Math.round(baseScore * comboMult() * buildStats.scoreMult);
+    const baseScore = enemy.kind === 'boss' ? 1000
+      : enemy.isElite ? 450
+        : enemy.kind === 'golem' ? 280
+          : enemy.kind === 'shade' || enemy.kind === 'moth' ? 180
+            : 150;
+    const shardBase = enemy.kind === 'boss' ? 35
+      : enemy.isElite ? 18
+        : enemy.kind === 'golem' ? 9
+          : enemy.kind === 'shade' || enemy.kind === 'moth' ? 6
+            : 5;
+    const shardGain = Math.round(shardBase * runShardMult());
+    score += Math.round(baseScore * comboMult() * runScoreMult());
     runShards += shardGain;
 
     spawn(sparks, enemy.x, 1.0, enemy.z, 0.38);
@@ -683,10 +911,14 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const applyPlayerHurt = (amount: number, dirX: number, dirZ: number, knock: number) => {
-    const outcome = hurtPlayer(player, amount, dirX, dirZ, knock, opts.assistMode);
+    const priced = modifiers.includes('bloodPrice') ? amount + 1 : amount;
+    const outcome = hurtPlayer(player, priced, dirX, dirZ, knock, opts.assistMode);
     if (outcome === 'perfect') {
+      perfectDodges += 1;
+      gainFocus(26 * buildStats.perfectFocusMult);
+      noteCoach('dodge');
       audio.perfectDodge();
-      slowmoT = Math.max(slowmoT, 0.22);
+      slowmoT = Math.max(slowmoT, opts.reducedMotion ? 0 : 0.22);
       particles.emitBurst(player.x, 0.8, player.z, 18, 'spark', 0x66f2ff, 4.8);
       floatAt(player.x, 1.7, player.z, 'PERFECT DODGE!', 'synergy');
       addComboHit(120);
@@ -705,6 +937,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     }
     if (outcome === 'hit') {
       roomTookDamage = true;
+      damageTaken += opts.assistMode ? Math.max(1, Math.round(priced * 0.65)) : priced;
+      riposteGauge = Math.max(0, riposteGauge - 34);
       combo = 0;
       comboTimer = 0;
       audio.hurt();
@@ -733,6 +967,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     const control = player.alive && !runOver && modalMode === 'none';
     const solids = activeSolids();
     const wish = input.wish();
+    if (control && Math.hypot(wish.x, wish.z) > 0.35) noteCoach('move');
     updatePlayer(player, dt, wish.x, wish.z, aim, buffers, solids, control, buildStats);
     if (control) resolveBlocks();
 
@@ -800,7 +1035,17 @@ export async function createGame(hud: Hud): Promise<Game> {
     const movers = solids.concat(blockBoxes());
     for (const enemy of room.enemies) {
       const see = lineClear(enemy.x, enemy.z, player.x, player.z, movers);
-      updateEnemy(enemy, dt, player.x, player.z, movers, see, opts.highContrastTelegraphs, buildStats.wallSlamBonus);
+      updateEnemy(
+        enemy,
+        dt,
+        player.x,
+        player.z,
+        movers,
+        see,
+        opts.highContrastTelegraphs,
+        buildStats.wallSlamBonus,
+        modifiers.includes('keenHunt') ? 0.82 : 1,
+      );
 
       // Enemy knocked into lava takes sizzling bonus damage
       if (enemy.alive && enemy.kind !== 'wisp' && enemy.invuln <= 0 && hitsAny(enemy.x, enemy.z, enemy.r * 0.5, room.lavaZones)) {
@@ -966,6 +1211,19 @@ export async function createGame(hud: Hud): Promise<Game> {
       } else if (enemy.cue === 'burnTick') {
         particles.emitBurst(enemy.x, 0.9, enemy.z, 6, 'ember', 0xff6622, 2.4);
         floatAt(enemy.x, 1.4, enemy.z, '1', 'burn');
+      } else if (enemy.cue === 'mine') {
+        audio.bolt();
+        particles.emitBurst(enemy.mineX, 0.35, enemy.mineZ, 16, 'ice', 0x79d4ff, 4.2);
+        const md = Math.hypot(player.x - enemy.mineX, player.z - enemy.mineZ);
+        if (player.alive && md < 1.35) {
+          const dirX = md > 0.001 ? (player.x - enemy.mineX) / md : 0;
+          const dirZ = md > 0.001 ? (player.z - enemy.mineZ) / md : 1;
+          applyPlayerHurt(1, dirX, dirZ, 5.2);
+        }
+      } else if (enemy.cue === 'summon') {
+        audio.roar();
+        spawnFoe(scene, bank, room, 'moth', enemy.x + 2.1, enemy.z + 0.8, { hpScale: foeScale() });
+        floatAt(enemy.x, 2.1, enemy.z, 'MOTH CALLED', 'hurt');
       } else if (enemy.cue === 'die') {
         handleEnemyDeath(enemy);
       } else if (enemy.cue === 'roar') {
@@ -977,6 +1235,7 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (!roomCleared && room.blueprint.kind !== 'boss') {
       const allDead = room.enemies.every((e) => !e.alive);
       const puzzleSolved = room.blueprint.kind !== 'puzzle' || plateDown();
+      const waitingWell = room.blueprint.kind === 'well' && !room.ambush;
       if (room.blueprint.kind === 'puzzle' && plateDown() && room.chestClosed && room.chestClosed.mesh.visible) {
         room.chestClosed.mesh.visible = false;
         if (room.chestOpen) room.chestOpen.mesh.visible = true;
@@ -985,12 +1244,30 @@ export async function createGame(hud: Hud): Promise<Game> {
         player.hp = Math.min(player.maxHp, player.hp + 2);
         floatAt(7.2, 1.6, -4.4, 'VAULT OPEN! +2 HP', 'heal');
       }
-      if (allDead && puzzleSolved) {
+      const waveKinds: RoomKind[] = ['courtyard', 'crypt', 'forge', 'elite'];
+      if (!waitingWell && allDead && puzzleSolved && room.wave === 0 && oathId === 'swarm' && waveKinds.includes(room.blueprint.kind)) {
+        room.wave = 1;
+        const kind = room.blueprint.kind;
+        const pack: [Enemy['kind'], number, number, boolean][] = kind === 'elite'
+          ? [['shade', -2.2, -3.2, true], ['moth', 2.4, -4.4, false]]
+          : kind === 'forge'
+            ? [['moth', -2.1, -4.2, false], ['wisp', 2.2, -5.1, false]]
+            : kind === 'crypt'
+              ? [['shade', 0.2, -3.4, false], ['skeleton', 3.1, -4.6, false]]
+              : [['shade', -2.2, -2.4, false], ['beetle', 2.4, -3.2, false]];
+        for (const [ek, x, z, elite] of pack) {
+          spawnFoe(scene, bank, room, ek, x, z, { hpScale: foeScale(), elite });
+        }
+        audio.roar();
+        hud.flashRoomBanner('ANOTHER WAVE', 'Swarm Pact — the next pack heard the first fall.');
+      } else if (!waitingWell && allDead && puzzleSolved) {
         roomCleared = true;
         roomsClearedCount += 1;
-        const noHitBonus = roomTookDamage ? 0 : Math.round(300 * buildStats.scoreMult);
-        const clearShards = Math.round((room.blueprint.kind === 'elite' ? 35 : 12) * buildStats.scoreMult);
-        score += Math.round(250 * buildStats.scoreMult) + noHitBonus;
+        const blood = modifiers.includes('bloodPrice') ? 1.5 : 1;
+        const noHitBonus = roomTookDamage ? 0 : Math.round(300 * runScoreMult() * blood);
+        const clearShards = Math.round((room.blueprint.kind === 'elite' ? 35 : room.blueprint.kind === 'well' ? 16 : 12) * runShardMult());
+        score += Math.round(250 * runScoreMult()) + noHitBonus;
+        if (!roomTookDamage) noHitRooms += 1;
         runShards += clearShards;
         if (noHitBonus > 0) floatAt(player.x, 2.0, player.z, `NO-HIT +${noHitBonus}!`, 'relic');
         if (buildStats.hasVampiric && player.hp < player.maxHp) {
@@ -1000,6 +1277,10 @@ export async function createGame(hud: Hud): Promise<Game> {
         audio.door();
         openRelicModal();
       }
+    }
+
+    if (room.blueprint.kind === 'well' && !room.ambush && !roomRewardClaimed && modalMode === 'none' && room.interactPos) {
+      if (Math.hypot(player.x - room.interactPos.x, player.z - room.interactPos.z) < 2.15) openWellModal();
     }
 
     // Sanctuary interaction
@@ -1018,6 +1299,7 @@ export async function createGame(hud: Hud): Promise<Game> {
         ex.gateMesh.position.x = ex.gateBaseX + ex.gateDir * doorSlide * 2.4;
         if (doorSlide > 0.65 && Math.hypot(player.x - ex.x, player.z - ex.z) < 1.25) {
           audio.door();
+          noteCoach('gate');
           loadRoom(room.blueprint.index + 1, ex.nextKind);
           return;
         }
@@ -1057,7 +1339,7 @@ export async function createGame(hud: Hud): Promise<Game> {
   };
 
   const sync = (dt: number) => {
-    const shakeScale = opts.softShake ? 0.15 : 1;
+    const shakeScale = opts.reducedMotion ? 0 : opts.softShake ? 0.15 : 1;
     trauma = Math.max(0, trauma - dt * 1.7);
     const aimX = MathUtils.clamp(player.x + player.facingX * TUNE.lookAhead, -6.5, 6.5);
     const aimZ = MathUtils.clamp(player.z + player.facingZ * TUNE.lookAhead, -6.5, 7.5);
@@ -1108,7 +1390,8 @@ export async function createGame(hud: Hud): Promise<Game> {
     // Update room torches (organic flicker), props, enemies, boss ring, exit labels
     if (room) {
       for (const t of room.torches) {
-        const flick = 1 + Math.sin(elapsed * 11 + t.phase) * 0.12 + Math.sin(elapsed * 23 + t.phase * 2) * 0.07;
+        const amp = opts.reducedMotion ? 0.02 : 1;
+        const flick = 1 + Math.sin(elapsed * 11 + t.phase) * 0.12 * amp + Math.sin(elapsed * 23 + t.phase * 2) * 0.07 * amp;
         t.light.intensity = t.baseIntensity * flick;
       }
       for (const prop of room.props) {
@@ -1176,17 +1459,23 @@ export async function createGame(hud: Hud): Promise<Game> {
         1 - player.javelinCd / Math.max(0.01, player.javelinMaxCd),
         1 - player.spinCd / Math.max(0.01, TUNE.spinCd * buildStats.spinCdMult),
       );
+      hud.focus(riposteGauge / FOCUS_MAX, riposteGauge >= FOCUS_MAX);
       hud.help(input.gamepadConnected);
+      hud.coach(started && !runOver && !paused && modalMode === 'none' ? coachText(coachStep) : null);
 
+      const aliveFoes = room.enemies.filter((e) => e.alive).length;
       let obj = 'Clear the room.';
-      if (!started) obj = 'Choose a seed or click Play Run.';
-      else if (runOver) obj = won ? 'Sovereign defeated!' : 'Fallen in battle.';
-      else if (modalMode !== 'none') obj = 'Pick a blessing with 1 / 2 / 3 or click.';
-      else if (roomCleared && roomRewardClaimed) obj = 'Step through a glowing North Gate to choose your next room.';
-      else if (room.blueprint.kind === 'sanctuary') obj = 'Walk up to the Campfire & Altar to claim your Sanctuary blessing.';
-      else if (room.blueprint.kind === 'puzzle' && !plateDown()) obj = 'Defeat the guards and push the crate East onto the golden plate.';
-      else if (room.blueprint.kind === 'boss') obj = 'Dodge the lunge & fire orbs (Spin deflects!). The slam ring is safe up close.';
-      else obj = `Defeat ${room.enemies.filter((e) => e.alive).length} remaining foes (${WEAPONS[player.weapon].name} · [Tab] to swap · [E] Javelin).`;
+      if (!started) obj = 'Pick an oath, then begin the run.';
+      else if (paused) obj = 'Paused.';
+      else if (runOver) obj = won ? `${bossName} defeated.` : 'The knight fell.';
+      else if (modalMode !== 'none') obj = 'Choose with 1 / 2 / 3, or click a card.';
+      else if (roomCleared && roomRewardClaimed) obj = 'Step through a north gate. The label shows the next room.';
+      else if (room.blueprint.kind === 'sanctuary') obj = 'Walk up to the campfire and altar to claim a blessing.';
+      else if (room.blueprint.kind === 'well' && !room.ambush) obj = 'Walk into the Moonwell. Drink a pact, or break the seal.';
+      else if (room.blueprint.kind === 'puzzle' && !plateDown()) obj = 'Defeat the guards and push the crate east onto the golden plate.';
+      else if (room.blueprint.kind === 'boss' && bossName === 'Ash Warden') obj = 'Ash Warden: leave the slam ring. At half health it calls a moth.';
+      else if (room.blueprint.kind === 'boss') obj = 'Dodge the lunge. The slam ring is safe up close. Spin deflects fire.';
+      else obj = `${aliveFoes} foes left. Q ripostes when the meter is full.`;
       hud.objective(obj);
     }
 
@@ -1198,7 +1487,11 @@ export async function createGame(hud: Hud): Promise<Game> {
     const rawDt = Math.min(0.05, Math.max(0, (now - lastMs) / 1000));
     lastMs = now;
 
-    // Brief Dead Cells-style slow-mo dip after crits/kills/perfect dodges
+    if (opts.reducedMotion) {
+      slowmoT = 0;
+      hitstop = 0;
+    }
+    // Brief slow-mo dip after crits, kills, and perfect dodges. Reduced motion skips it.
     let real = rawDt;
     if (slowmoT > 0) {
       slowmoT = Math.max(0, slowmoT - rawDt);
@@ -1215,7 +1508,28 @@ export async function createGame(hud: Hud): Promise<Game> {
     if (edges.mute) toggleOption('muted');
 
     if (!started) {
+      if (edges.startBtn) startRun(hud.getSeed());
+      else if (edges.pick1) setOath('unbound');
+      else if (edges.pick2) setOath('glass');
+      else if (edges.pick3) setOath('swarm');
+      else if (edges.pick4) setOath('greed');
       sync(rawDt);
+      post.pipeline.render();
+      input.endFrame();
+      return;
+    }
+
+    if (edges.pause || edges.startBtn) {
+      if (runOver) {
+        hud.hideRecap();
+        hud.playing(false);
+        hud.title(true, currentSeed, meta, opts);
+      } else if (modalMode === 'none') {
+        setPaused(!paused);
+      }
+    }
+    if (paused) {
+      sync(0);
       post.pipeline.render();
       input.endFrame();
       return;
@@ -1252,10 +1566,23 @@ export async function createGame(hud: Hud): Promise<Game> {
         audio.key();
         floatAt(player.x, 1.7, player.z, WEAPONS[player.weapon].name, 'relic');
       }
-      if (edges.attack) buffers.attack = TUNE.buffer;
-      if (edges.dodge) buffers.dodge = TUNE.buffer;
-      if (edges.spin) buffers.spin = TUNE.buffer;
-      if (edges.javelin) buffers.javelin = TUNE.buffer;
+      if (edges.attack) {
+        buffers.attack = TUNE.buffer;
+        noteCoach('strike');
+      }
+      if (edges.dodge) {
+        buffers.dodge = TUNE.buffer;
+        noteCoach('dodge');
+      }
+      if (edges.spin) {
+        buffers.spin = TUNE.buffer;
+        noteCoach('strike');
+      }
+      if (edges.javelin) {
+        buffers.javelin = TUNE.buffer;
+        noteCoach('strike');
+      }
+      if (edges.riposte) castRiposte();
     }
 
     if (hitstop > 0) {
@@ -1276,10 +1603,47 @@ export async function createGame(hud: Hud): Promise<Game> {
     input.endFrame();
   };
 
+  const castRiposte = () => {
+    if (!room || !player.alive || runOver || riposteGauge < FOCUS_MAX) return;
+    riposteGauge = 0;
+    riposteCasts += 1;
+    noteCoach('riposte');
+    audio.riposte();
+    player.iframes = Math.max(player.iframes, 0.26);
+    const bonus = buildStats.riposteBonus;
+    let killed = false;
+    for (const enemy of room.enemies) {
+      if (!enemy.alive) continue;
+      if (Math.hypot(enemy.x - player.x, enemy.z - player.z) > 2.85 + enemy.r) continue;
+      const dx = enemy.x - player.x;
+      const dz = enemy.z - player.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      const res = strikeEnemy(enemy, 3 + bonus, dx / dist, dz / dist, 1.4);
+      if (res === 'no') continue;
+      floatAt(enemy.x, 1.6, enemy.z, `${3 + bonus}`, 'synergy');
+      addComboHit(80);
+      if (res === 'kill') {
+        handleEnemyDeath(enemy);
+        killed = true;
+      }
+    }
+    if (killed && buildStats.riposteRefund) riposteGauge = Math.max(riposteGauge, 30);
+    particles.emitBurst(player.x, 0.9, player.z, 28, 'spark', 0xb388ff, 5.4);
+    spawn(slashes, player.x, 0.95, player.z, 0.3, 0, 0xd2c2ff, 1.4);
+    hitstop = Math.max(hitstop, opts.reducedMotion ? 0 : TUNE.hitstopHeavy);
+    addShake(TUNE.shakeHeavy);
+  };
+
+  const setPaused = (on: boolean) => {
+    if (!started || runOver) return;
+    paused = on;
+    hud.paused(on);
+  };
+
   const cycleGrade = () => {
     grade = GRADES[(GRADES.indexOf(grade) + 1) % GRADES.length];
     post.apply(grade, quality);
-    hud.grade(GRADE_LABEL[grade]);
+    hud.grade(GRADE_LABEL[grade], grade);
   };
 
   const cycleQuality = () => {
@@ -1287,26 +1651,74 @@ export async function createGame(hud: Hud): Promise<Game> {
     applyQuality(next);
   };
 
+  const setQuality = (tier: QualityTier) => {
+    if (!QUALITIES.includes(tier)) return;
+    applyQuality(tier);
+  };
+
+  const setGrade = (next: Grade) => {
+    if (!GRADES.includes(next)) return;
+    grade = next;
+    post.apply(grade, quality);
+    hud.grade(GRADE_LABEL[grade], grade);
+  };
+
+  const setOath = (id: OathId) => {
+    oathId = id;
+    saveSetup({ oath: oathId, modifiers });
+    hud.refreshSetup(oathId, modifiers);
+  };
+
+  const toggleModifier = (id: ModifierId) => {
+    modifiers = modifiers.includes(id) ? modifiers.filter((m) => m !== id) : [...modifiers, id];
+    saveSetup({ oath: oathId, modifiers });
+    hud.refreshSetup(oathId, modifiers);
+  };
+
   const buyMetaUpgrade = (key: MetaUpgradeKey) => {
     if (buyUpgrade(meta, key)) {
       audio.relic();
-      buildStats = computeBuildStats(ownedRelics, meta);
+      syncBuild();
       hud.refreshMeta(meta, opts);
     }
   };
 
-  const toggleOption = (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted'>) => {
+  const toggleOption = (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways'>) => {
     opts[key] = !opts[key];
     saveOpts(opts);
     if (key === 'muted') audio.setMuted(opts.muted);
     hud.refreshMeta(meta, opts);
   };
 
-  // Preload the courtyard in the background behind the Title card so the HD-2D scene shines immediately!
-  loadRoom(0, 'courtyard');
+  const setVolume = (volume: number) => {
+    opts.volume = Math.max(0, Math.min(1, volume));
+    saveOpts(opts);
+    audio.setVolume(opts.volume);
+    hud.refreshMeta(meta, opts);
+  };
+
+  const abandon = () => {
+    paused = false;
+    started = false;
+    runOver = false;
+    modalMode = 'none';
+    hud.paused(false);
+    hud.playing(false);
+    hud.hideModal();
+    hud.hideRecap();
+    hud.coach(null);
+    hud.title(true, currentSeed, meta, opts);
+    loadRoom(0, 'courtyard', { swarm: false, thickShell: false, ashWarden: false });
+  };
+
+  // Preview courtyard behind the title. The chosen oath applies once the run starts.
+  loadRoom(0, 'courtyard', { swarm: false, thickShell: false, ashWarden: false });
   applyQuality(quality);
-  hud.grade(GRADE_LABEL[grade]);
-  hud.ready('Ready · Pick a Seed or Start Daily Run');
+  hud.grade(GRADE_LABEL[grade], grade);
+  hud.quality(QUALITY_LABEL[quality], quality);
+  hud.refreshSetup(oathId, modifiers);
+  hud.playing(false);
+  hud.ready('Ready · pick an oath, then begin');
   hud.title(true, currentSeed, meta, opts);
 
   window.addEventListener('resize', () => {
@@ -1324,6 +1736,12 @@ export async function createGame(hud: Hud): Promise<Game> {
         isComputeParticles: particles.isCompute,
         grade,
         quality,
+        oath: oathId,
+        modifiers,
+        focus: riposteGauge,
+        paused,
+        boon,
+        curse,
         started,
         runOver,
         won,
@@ -1376,9 +1794,24 @@ export async function createGame(hud: Hud): Promise<Game> {
     restart,
     cycleGrade,
     cycleQuality,
+    setQuality,
+    setGrade,
     buyMetaUpgrade,
     toggleOption,
+    setVolume,
+    setOath,
+    toggleModifier,
     pickModal,
+    requestPause: () => setPaused(true),
+    resume: () => setPaused(false),
+    abandon,
+    resetCoach: () => {
+      coachStep = 'move';
+      saveCoach('move');
+      hud.coach(coachText('move'));
+    },
+    setStick: (x, z) => input.setStick(x, z),
+    touchAction: (action) => input.pulse(action),
     backend,
   };
 }

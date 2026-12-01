@@ -13,7 +13,8 @@ export type RelicId =
   | 'ricochet_rune'
   | 'whirlwind_talisman'
   | 'heavy_gauntlets'
-  | 'greed_crown';
+  | 'greed_crown'
+  | 'mirror_sigil';
 
 export type RelicTag = 'Ember' | 'Frost' | 'Volt' | 'Crit' | 'Aegis' | 'Mobility';
 
@@ -145,6 +146,16 @@ export const RELICS: readonly RelicDef[] = [
     desc: '+50% Score & Ember Shards earned, plus +14% Move Speed.',
     synergyWith: ['vampiric_chalice', 'phantom_cloak'],
   },
+  {
+    id: 'mirror_sigil',
+    name: 'Mirror Sigil',
+    socket: 'Dash',
+    tag: 'Crit',
+    icon: 'icons/javelin.png',
+    desc: 'Perfect Dodges charge Riposte twice as fast. Riposte deals +2 and refunds 30 focus on a kill.',
+    synergyWith: ['phantom_cloak', 'executioner_fang'],
+    synergyHint: 'Turns perfect dodges into a second Riposte',
+  },
 ];
 
 export function getRelicDef(id: RelicId): RelicDef {
@@ -199,6 +210,9 @@ export type BuildStats = {
   hasVampiric: boolean;
   hasWhirlwindBolts: boolean;
   hasRicochet: boolean;
+  perfectFocusMult: number;
+  riposteBonus: number;
+  riposteRefund: boolean;
 };
 
 export function computeBuildStats(owned: readonly RelicId[], meta: MetaState): BuildStats {
@@ -229,5 +243,8 @@ export function computeBuildStats(owned: readonly RelicId[], meta: MetaState): B
     hasVampiric: has('vampiric_chalice'),
     hasWhirlwindBolts: has('whirlwind_talisman'),
     hasRicochet: has('ricochet_rune'),
+    perfectFocusMult: has('mirror_sigil') ? 2 : 1,
+    riposteBonus: has('mirror_sigil') ? 2 : 0,
+    riposteRefund: has('mirror_sigil'),
   };
 }

@@ -6,7 +6,11 @@ import {
   type MetaState,
   type MetaUpgradeKey,
 } from './meta';
+import type { QualityTier } from './particles';
+import type { Grade } from './post';
 import { getRelicDef, hasSynergy, type RelicDef, type RelicId } from './relics';
+import { MODIFIERS, OATHS, type ModifierId, type OathId } from './runmods';
+import type { TouchAction } from './input';
 import { WEAPONS, type WeaponId } from './tune';
 
 export type RecapData = {
@@ -23,6 +27,17 @@ export type RecapData = {
   elapsedSec: number;
   shardsEarned: number;
   relics: RelicId[];
+  grade: string;
+  gradeReason: string;
+  oathName: string;
+  modifierNames: string[];
+  boonName: string | null;
+  curseName: string | null;
+  perfectDodges: number;
+  ripostes: number;
+  damageTaken: number;
+  noHitRooms: number;
+  bossName: string;
 };
 
 export type SanctuaryOption = {
@@ -33,6 +48,19 @@ export type SanctuaryOption = {
   desc: string;
 };
 
+export type WellCard = {
+  id: 'drink' | 'ambush';
+  title: string;
+  badge: string;
+  icon: string;
+  desc: string;
+};
+
+type OptKey = keyof Pick<
+  AccessibilityOpts,
+  'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted' | 'reducedMotion' | 'hudLarge' | 'touchAlways'
+>;
+
 export type HudCallbacks = {
   onStartRun: (seed: string) => void;
   onDailyRun: () => void;
@@ -40,9 +68,20 @@ export type HudCallbacks = {
   onRestart: () => void;
   onCycleGrade: () => void;
   onCycleQuality: () => void;
+  onSetQuality: (tier: QualityTier) => void;
+  onSetGrade: (grade: Grade) => void;
   onBuyUpgrade: (key: MetaUpgradeKey) => void;
-  onToggleOpt: (key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted'>) => void;
+  onToggleOpt: (key: OptKey) => void;
+  onSetVolume: (volume: number) => void;
+  onSetOath: (id: OathId) => void;
+  onToggleModifier: (id: ModifierId) => void;
   onPickModal: (index: number) => void;
+  onRequestPause: () => void;
+  onResume: () => void;
+  onAbandon: () => void;
+  onResetCoach: () => void;
+  onStick: (x: number, z: number) => void;
+  onTouchAction: (action: TouchAction) => void;
 };
 
 export type Hud = {
@@ -51,31 +90,47 @@ export type Hud = {
   room: (index: number, total: number, title: string, seed: string, isDaily: boolean) => void;
   combo: (score: number, combo: number, mult: number, timerFrac: number, shards: number) => void;
   weapon: (weapon: WeaponId, javelinFrac: number, spinFrac: number) => void;
+  focus: (frac: number, ready: boolean) => void;
+  tags: (labels: { text: string; risk?: boolean }[]) => void;
   relics: (owned: readonly RelicId[]) => void;
   objective: (text: string) => void;
+  coach: (text: string | null) => void;
   help: (gamepad: boolean) => void;
   title: (show: boolean, seed: string, meta: MetaState, opts: AccessibilityOpts) => void;
   ready: (text: string) => void;
-  grade: (text: string) => void;
-  quality: (text: string) => void;
+  grade: (text: string, id?: Grade) => void;
+  quality: (text: string, id?: QualityTier) => void;
   backend: (text: string) => void;
   refreshMeta: (meta: MetaState, opts: AccessibilityOpts) => void;
+  refreshSetup: (oath: OathId, modifiers: readonly ModifierId[]) => void;
   showRelicOffer: (offers: RelicDef[], owned: readonly RelicId[], selected: number) => void;
   showSanctuaryOffer: (options: SanctuaryOption[], selected: number) => void;
+  showWellOffer: (cards: WellCard[], selected: number) => void;
   hideModal: () => void;
   setModalSelection: (index: number) => void;
   showRecap: (data: RecapData, meta: MetaState) => void;
   hideRecap: () => void;
+  paused: (show: boolean) => void;
+  playing: (on: boolean) => void;
+  getSeed: () => string;
   spawnFloatText: (screenX: number, screenY: number, text: string, cls?: string) => void;
   setDoorLabels: (labels: { x: number; y: number; title: string; reward: string }[]) => void;
   flashRoomBanner: (title: string, sub: string) => void;
 };
 
+function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] ?? ch
+  ));
+}
+
 export function bindHud(cb: HudCallbacks): Hud {
   const pipsEl = document.getElementById('pips')!;
+  const hpTag = document.getElementById('hp-tag')!;
   const shieldsEl = document.getElementById('shields')!;
   const roomBadge = document.getElementById('room-badge')!;
   const seedBadge = document.getElementById('seed-badge')!;
+  const runTags = document.getElementById('run-tags')!;
   const relicTray = document.getElementById('relic-tray')!;
   const scoreEl = document.getElementById('score-val')!;
   const shardEl = document.getElementById('shard-val')!;
@@ -85,11 +140,16 @@ export function bindHud(cb: HudCallbacks): Hud {
   const bossWrap = document.getElementById('boss')!;
   const bossName = document.getElementById('boss-name')!;
   const bossFill = document.getElementById('boss-fill')!;
+  const weaponBox = document.getElementById('weapon-box')!;
   const weaponIcon = document.getElementById('weapon-icon') as HTMLImageElement;
   const weaponName = document.getElementById('weapon-name')!;
   const javelinFill = document.getElementById('javelin-fill')!;
   const spinFill = document.getElementById('spin-fill')!;
+  const focusFill = document.getElementById('focus-fill')!;
+  const riposteLabel = document.getElementById('riposte-label')!;
   const objective = document.getElementById('objective')!;
+  const coachEl = document.getElementById('coach')!;
+  const coachText = document.getElementById('coach-text')!;
   const helpEl = document.getElementById('help')!;
   const gradeBtn = document.getElementById('post-toggle')!;
   const qualityBtn = document.getElementById('quality-toggle')!;
@@ -110,56 +170,230 @@ export function bindHud(cb: HudCallbacks): Hud {
   const modalCards = document.getElementById('choice-cards')!;
   const recapWrap = document.getElementById('recap-modal')!;
   const recapBody = document.getElementById('recap-body')!;
+  const pauseWrap = document.getElementById('pause-modal')!;
   const floatLayer = document.getElementById('float-layer')!;
   const doorLayer = document.getElementById('door-layer')!;
   const roomToast = document.getElementById('room-toast')!;
   const roomToastTitle = document.getElementById('room-toast-title')!;
   const roomToastSub = document.getElementById('room-toast-sub')!;
+  const oathList = document.getElementById('oath-list')!;
+  const modList = document.getElementById('mod-list')!;
 
   let lastMaxHp = -1;
   let lastHp = -1;
   let lastShield = -1;
   let lastRelicKey = '';
+  let lastTagKey = '';
+  let lastCoach = '\0';
   let toastTimer = 0;
+  let latestOpts: AccessibilityOpts | null = null;
+
+  const stop = (e: Event) => e.stopPropagation();
 
   gradeBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     cb.onCycleGrade();
   });
   qualityBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     cb.onCycleQuality();
   });
   optsBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     optsPop.hidden = !optsPop.hidden;
+    optsBtn.setAttribute('aria-expanded', optsPop.hidden ? 'false' : 'true');
+  });
+  document.getElementById('pause-btn')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onRequestPause();
+  });
+  document.getElementById('resume-btn')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onResume();
+  });
+  document.getElementById('abandon-btn')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onAbandon();
+  });
+  document.getElementById('reset-coach')!.addEventListener('click', (e) => {
+    stop(e);
+    cb.onResetCoach();
   });
   playBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     cb.onStartRun(seedInput.value.trim());
   });
   dailyBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     cb.onDailyRun();
   });
   randBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+    stop(e);
     seedInput.value = cb.onRandomSeed();
   });
 
-  const bindOptCheck = (id: string, key: keyof Pick<AccessibilityOpts, 'softShake' | 'assistMode' | 'highContrastTelegraphs' | 'muted'>) => {
+  const tabs: [string, string][] = [
+    ['tab-venture', 'panel-venture'],
+    ['tab-sanctuary', 'panel-sanctuary'],
+    ['tab-codex', 'panel-codex'],
+    ['tab-settings', 'panel-settings'],
+  ];
+  for (const [tabId, panelId] of tabs) {
+    document.getElementById(tabId)!.addEventListener('click', (e) => {
+      stop(e);
+      for (const [otherTab, otherPanel] of tabs) {
+        const on = otherTab === tabId;
+        document.getElementById(otherTab)!.setAttribute('aria-selected', on ? 'true' : 'false');
+        document.getElementById(otherPanel)!.hidden = !on;
+      }
+      void panelId;
+    });
+  }
+
+  for (const oath of OATHS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'oath-card';
+    btn.dataset.oath = oath.id;
+    btn.setAttribute('aria-pressed', oath.id === 'unbound' ? 'true' : 'false');
+    btn.innerHTML = `<strong>${esc(oath.name)}</strong><span>${esc(oath.blurb)}</span><span>${esc(oath.risk)} · ${esc(oath.reward)}</span>`;
+    btn.addEventListener('click', (e) => {
+      stop(e);
+      cb.onSetOath(oath.id);
+    });
+    oathList.append(btn);
+  }
+  for (const mod of MODIFIERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mod-chip';
+    btn.dataset.mod = mod.id;
+    btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = `${mod.name}: ${mod.blurb}`;
+    btn.addEventListener('click', (e) => {
+      stop(e);
+      cb.onToggleModifier(mod.id);
+    });
+    modList.append(btn);
+  }
+
+  const checks: [string, OptKey][] = [
+    ['opt-shake', 'softShake'],
+    ['pause-shake', 'softShake'],
+    ['set-shake', 'softShake'],
+    ['opt-assist', 'assistMode'],
+    ['pause-assist', 'assistMode'],
+    ['set-assist', 'assistMode'],
+    ['opt-contrast', 'highContrastTelegraphs'],
+    ['pause-contrast', 'highContrastTelegraphs'],
+    ['set-contrast', 'highContrastTelegraphs'],
+    ['opt-mute', 'muted'],
+    ['pause-mute', 'muted'],
+    ['set-mute', 'muted'],
+    ['opt-motion', 'reducedMotion'],
+    ['pause-motion', 'reducedMotion'],
+    ['set-motion', 'reducedMotion'],
+    ['pause-hud', 'hudLarge'],
+    ['set-hud', 'hudLarge'],
+    ['set-touch', 'touchAlways'],
+  ];
+  const checkEls = new Map<string, HTMLInputElement>();
+  for (const [id, key] of checks) {
     const el = document.getElementById(id) as HTMLInputElement;
+    checkEls.set(id, el);
     el.addEventListener('change', () => cb.onToggleOpt(key));
-    return el;
+  }
+
+  const volumeEls = ['opt-volume', 'pause-volume', 'set-volume'].map((id) => document.getElementById(id) as HTMLInputElement);
+  for (const el of volumeEls) {
+    el.addEventListener('input', () => cb.onSetVolume(Number(el.value) / 100));
+  }
+
+  document.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      stop(e);
+      cb.onSetQuality(btn.dataset.q as QualityTier);
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-g]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      stop(e);
+      cb.onSetGrade(btn.dataset.g as Grade);
+    });
+  });
+
+  const stick = document.getElementById('stick')!;
+  const knob = document.getElementById('knob')!;
+  let stickId: number | null = null;
+  const moveStick = (clientX: number, clientY: number) => {
+    const rect = stick.getBoundingClientRect();
+    const dx0 = clientX - (rect.left + rect.width / 2);
+    const dy0 = clientY - (rect.top + rect.height / 2);
+    const max = rect.width * 0.34;
+    const mag = Math.hypot(dx0, dy0) || 1;
+    const clamped = Math.min(max, mag);
+    const dx = (dx0 / mag) * clamped;
+    const dy = (dy0 / mag) * clamped;
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    cb.onStick(dx / max, dy / max);
   };
-  const chkShake = bindOptCheck('opt-shake', 'softShake');
-  const chkAssist = bindOptCheck('opt-assist', 'assistMode');
-  const chkContrast = bindOptCheck('opt-contrast', 'highContrastTelegraphs');
-  const chkMute = bindOptCheck('opt-mute', 'muted');
+  const endStick = (e: PointerEvent) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null;
+    knob.style.transform = 'translate(0px, 0px)';
+    cb.onStick(0, 0);
+  };
+  stick.addEventListener('pointerdown', (e) => {
+    stickId = e.pointerId;
+    stick.setPointerCapture(e.pointerId);
+    moveStick(e.clientX, e.clientY);
+  });
+  stick.addEventListener('pointermove', (e) => {
+    if (e.pointerId === stickId) moveStick(e.clientX, e.clientY);
+  });
+  stick.addEventListener('pointerup', endStick);
+  stick.addEventListener('pointercancel', endStick);
+
+  document.querySelectorAll<HTMLButtonElement>('#touch-pad button').forEach((btn) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stop(e);
+      cb.onTouchAction(btn.dataset.act as TouchAction);
+    });
+  });
+
+  const coarse = window.matchMedia('(pointer: coarse)');
+  const applyTouch = () => {
+    const show = Boolean(latestOpts?.touchAlways) || coarse.matches || window.innerWidth < 860;
+    document.body.classList.toggle('show-touch', show);
+    document.getElementById('touch')!.setAttribute('aria-hidden', show ? 'false' : 'true');
+  };
+  window.addEventListener('resize', applyTouch);
+  coarse.addEventListener('change', applyTouch);
+
+  const applyChrome = (opts: AccessibilityOpts) => {
+    latestOpts = opts;
+    document.body.classList.toggle('reduced-motion', opts.reducedMotion);
+    document.body.classList.toggle('hud-lg', opts.hudLarge);
+    const flag: Record<OptKey, boolean> = {
+      softShake: opts.softShake,
+      assistMode: opts.assistMode,
+      highContrastTelegraphs: opts.highContrastTelegraphs,
+      muted: opts.muted,
+      reducedMotion: opts.reducedMotion,
+      hudLarge: opts.hudLarge,
+      touchAlways: opts.touchAlways,
+    };
+    for (const [id, key] of checks) checkEls.get(id)!.checked = flag[key];
+    const pct = String(Math.round(opts.volume * 100));
+    for (const el of volumeEls) if (el.value !== pct && document.activeElement !== el) el.value = pct;
+    applyTouch();
+  };
 
   const renderMeta = (meta: MetaState, opts: AccessibilityOpts) => {
+    applyChrome(opts);
     metaShards.textContent = `${meta.shards} Ember Shards`;
-    metaStats.textContent = `Runs: ${meta.runs} · Wins: ${meta.wins} · Best: ${meta.bestScore.toLocaleString()} · Max Combo: ${meta.bestCombo}`;
+    metaStats.textContent = `Runs ${meta.runs} · Wins ${meta.wins} · Best ${meta.bestScore.toLocaleString()} · Max combo ${meta.bestCombo}`;
     metaList.innerHTML = '';
     for (const def of META_UPGRADES) {
       const rank = meta.upgrades[def.key] ?? 0;
@@ -169,22 +403,36 @@ export function bindHud(cb: HudCallbacks): Hud {
       btn.type = 'button';
       btn.className = 'meta-row';
       btn.disabled = maxed || meta.shards < cost;
-      btn.innerHTML = `<span class="meta-name">${def.name} <small>${rank}/${def.maxRank}</small></span><span class="meta-desc">${def.desc}</span><span class="meta-cost">${maxed ? 'MAX' : `${cost}◆`}</span>`;
+      btn.innerHTML = `<span class="meta-name">${esc(def.name)} <small>${rank}/${def.maxRank}</small></span><span class="meta-desc">${esc(def.desc)}</span><span class="meta-cost">${maxed ? 'MAX' : `${cost} ◆`}</span>`;
       btn.addEventListener('click', (e) => {
-        e.stopPropagation();
+        stop(e);
         cb.onBuyUpgrade(def.key);
       });
       metaList.append(btn);
     }
-    chkShake.checked = opts.softShake;
-    chkAssist.checked = opts.assistMode;
-    chkContrast.checked = opts.highContrastTelegraphs;
-    chkMute.checked = opts.muted;
   };
 
   const setModalSelection = (idx: number) => {
-    const cards = modalCards.querySelectorAll<HTMLElement>('.choice-card');
-    cards.forEach((c, i) => c.classList.toggle('selected', i === idx));
+    modalCards.querySelectorAll<HTMLElement>('.choice-card').forEach((card, i) => {
+      card.classList.toggle('selected', i === idx);
+    });
+  };
+
+  const showCards = (title: string, cards: { className: string; html: string }[]) => {
+    modalTitle.textContent = title;
+    modalCards.innerHTML = '';
+    cards.forEach((spec, idx) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = spec.className;
+      card.innerHTML = spec.html;
+      card.addEventListener('click', (e) => {
+        stop(e);
+        cb.onPickModal(idx);
+      });
+      modalCards.append(card);
+    });
+    modalWrap.hidden = false;
   };
 
   return {
@@ -198,15 +446,18 @@ export function bindHud(cb: HudCallbacks): Hud {
           if (i < current) pip.className = 'on';
           pipsEl.append(pip);
         }
+        const low = max > 0 && current > 0 && current / max <= 0.34;
+        pipsEl.classList.toggle('low', low);
+        hpTag.hidden = !low;
       }
       if (shield !== lastShield) {
         lastShield = shield;
         shieldsEl.innerHTML = '';
         for (let i = 0; i < shield; i++) {
-          const s = document.createElement('span');
-          s.className = 'shield-pip';
-          s.title = 'Aegis Shield';
-          shieldsEl.append(s);
+          const pip = document.createElement('span');
+          pip.className = 'shield-pip';
+          pip.title = 'Aegis shield';
+          shieldsEl.append(pip);
         }
       }
     },
@@ -221,12 +472,12 @@ export function bindHud(cb: HudCallbacks): Hud {
 
     room: (index, total, title, seed, isDaily) => {
       roomBadge.textContent = `ROOM ${index + 1}/${total} · ${title.toUpperCase()}`;
-      seedBadge.textContent = isDaily ? `★ ${seed}` : seed;
+      seedBadge.textContent = isDaily ? `DAILY ${seed}` : seed;
     },
 
     combo: (score, combo, mult, timerFrac, shards) => {
       scoreEl.textContent = Math.floor(score).toLocaleString();
-      shardEl.textContent = `${shards}◆`;
+      shardEl.textContent = `${shards} ◆`;
       comboWrap.hidden = combo < 2;
       if (combo >= 2) {
         comboVal.textContent = `${combo} HIT · x${mult.toFixed(1)}`;
@@ -241,6 +492,25 @@ export function bindHud(cb: HudCallbacks): Hud {
       weaponName.textContent = spec.name;
       javelinFill.style.width = `${Math.round(Math.max(0, Math.min(1, javelinFrac)) * 100)}%`;
       spinFill.style.width = `${Math.round(Math.max(0, Math.min(1, spinFrac)) * 100)}%`;
+    },
+
+    focus: (frac, ready) => {
+      focusFill.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
+      weaponBox.classList.toggle('ready', ready);
+      riposteLabel.textContent = ready ? 'RIPOSTE' : 'Riposte';
+    },
+
+    tags: (labels) => {
+      const key = labels.map((label) => `${label.risk ? '!' : ''}${label.text}`).join('|');
+      if (key === lastTagKey) return;
+      lastTagKey = key;
+      runTags.innerHTML = '';
+      for (const label of labels) {
+        const el = document.createElement('span');
+        el.className = label.risk ? 'tag risk' : 'tag';
+        el.textContent = label.text;
+        runTags.append(el);
+      }
     },
 
     relics: (owned) => {
@@ -262,10 +532,18 @@ export function bindHud(cb: HudCallbacks): Hud {
       objective.textContent = text;
     },
 
+    coach: (text) => {
+      const next = text ?? '';
+      if (next === lastCoach) return;
+      lastCoach = next;
+      coachEl.hidden = next.length === 0;
+      coachText.textContent = next;
+    },
+
     help: (gamepad) => {
       helpEl.textContent = gamepad
-        ? 'L-Stick move · R-Stick aim · X sword · B spin · A dodge · Y/RB javelin · LB weapon · P style · V quality · R restart'
-        : 'WASD move · Mouse aim · LMB/J sword · RMB/K spin · Space dodge · E/L javelin · Tab weapon · P style · V quality · R restart';
+        ? 'Stick move · Right stick aim · X attack · B spin · A dodge · Y javelin · Q riposte · LB weapon · Start pause'
+        : 'WASD move · Mouse aim · Click / J attack · Right click spin · Space dodge · E javelin · Q riposte · Tab weapon · Esc pause';
     },
 
     title: (show, seed, meta, opts) => {
@@ -280,12 +558,20 @@ export function bindHud(cb: HudCallbacks): Hud {
       readyEl.textContent = text;
     },
 
-    grade: (text) => {
+    grade: (text, id) => {
       gradeBtn.textContent = `Style: ${text}`;
+      if (!id) return;
+      document.querySelectorAll<HTMLButtonElement>('[data-g]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.g === id ? 'true' : 'false');
+      });
     },
 
-    quality: (text) => {
+    quality: (text, id) => {
       qualityBtn.textContent = `Quality: ${text}`;
+      if (!id) return;
+      document.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.q === id ? 'true' : 'false');
+      });
     },
 
     backend: (text) => {
@@ -294,57 +580,57 @@ export function bindHud(cb: HudCallbacks): Hud {
 
     refreshMeta: renderMeta,
 
-    showRelicOffer: (offers, owned, selected) => {
-      modalTitle.textContent = 'CHOOSE A RELIC · [1 / 2 / 3] OR CLICK';
-      modalCards.innerHTML = '';
-      offers.forEach((def, idx) => {
-        const syn = hasSynergy(def, owned);
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = `choice-card${syn ? ' synergy' : ''}${idx === selected ? ' selected' : ''}`;
-        card.innerHTML = `
-          <div class="card-top">
-            <span class="card-key">${idx + 1}</span>
-            <span class="card-socket">${def.socket} · ${def.tag}</span>
-            ${syn ? '<span class="card-syn">SYNERGY!</span>' : ''}
-          </div>
-          <img src="${pxUrl(def.icon)}" alt="" />
-          <h3>${def.name}</h3>
-          <p>${def.desc}</p>
-          ${def.synergyHint ? `<small>${def.synergyHint}</small>` : ''}
-        `;
-        card.addEventListener('click', (e) => {
-          e.stopPropagation();
-          cb.onPickModal(idx);
-        });
-        modalCards.append(card);
+    refreshSetup: (oath, modifiers) => {
+      document.querySelectorAll<HTMLButtonElement>('.oath-card').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.oath === oath ? 'true' : 'false');
       });
-      modalWrap.hidden = false;
+      document.querySelectorAll<HTMLButtonElement>('.mod-chip').forEach((btn) => {
+        btn.setAttribute('aria-pressed', modifiers.includes(btn.dataset.mod as ModifierId) ? 'true' : 'false');
+      });
+    },
+
+    showRelicOffer: (offers, owned, selected) => {
+      showCards('CHOOSE A RELIC · 1 / 2 / 3 OR CLICK', offers.map((def, idx) => {
+        const syn = hasSynergy(def, owned);
+        return {
+          className: `choice-card${syn ? ' synergy' : ''}${idx === selected ? ' selected' : ''}`,
+          html: `
+            <div class="card-top">
+              <span class="card-key">${idx + 1}</span>
+              <span class="card-socket">${esc(def.socket)} · ${esc(def.tag)}</span>
+              ${syn ? '<span class="card-syn">SYNERGY</span>' : ''}
+            </div>
+            <img src="${pxUrl(def.icon)}" alt="" />
+            <h3>${esc(def.name)}</h3>
+            <p>${esc(def.desc)}</p>
+            ${def.synergyHint ? `<small>${esc(def.synergyHint)}</small>` : ''}
+          `,
+        };
+      }));
     },
 
     showSanctuaryOffer: (options, selected) => {
-      modalTitle.textContent = 'LANTERN SANCTUARY · CHOOSE A BLESSING';
-      modalCards.innerHTML = '';
-      options.forEach((opt, idx) => {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = `choice-card${idx === selected ? ' selected' : ''}`;
-        card.innerHTML = `
-          <div class="card-top">
-            <span class="card-key">${idx + 1}</span>
-            <span class="card-socket">${opt.badge}</span>
-          </div>
+      showCards('LANTERN SANCTUARY · CHOOSE A BLESSING', options.map((opt, idx) => ({
+        className: `choice-card${idx === selected ? ' selected' : ''}`,
+        html: `
+          <div class="card-top"><span class="card-key">${idx + 1}</span><span class="card-socket">${esc(opt.badge)}</span></div>
           <img src="${pxUrl(opt.icon)}" alt="" />
-          <h3>${opt.title}</h3>
-          <p>${opt.desc}</p>
-        `;
-        card.addEventListener('click', (e) => {
-          e.stopPropagation();
-          cb.onPickModal(idx);
-        });
-        modalCards.append(card);
-      });
-      modalWrap.hidden = false;
+          <h3>${esc(opt.title)}</h3>
+          <p>${esc(opt.desc)}</p>
+        `,
+      })));
+    },
+
+    showWellOffer: (cards, selected) => {
+      showCards('MOONWELL · A BOON WITH A CURSE, OR A FIGHT', cards.map((opt, idx) => ({
+        className: `choice-card${idx === selected ? ' selected' : ''}`,
+        html: `
+          <div class="card-top"><span class="card-key">${idx + 1}</span><span class="card-socket">${esc(opt.badge)}</span></div>
+          <img src="${pxUrl(opt.icon)}" alt="" />
+          <h3>${esc(opt.title)}</h3>
+          <p>${esc(opt.desc)}</p>
+        `,
+      })));
     },
 
     hideModal: () => {
@@ -357,53 +643,66 @@ export function bindHud(cb: HudCallbacks): Hud {
       const mins = Math.floor(data.elapsedSec / 60);
       const secs = String(Math.floor(data.elapsedSec % 60)).padStart(2, '0');
       const relicHtml = data.relics.length === 0
-        ? '<span class="muted">None collected</span>'
+        ? '<span class="fine">No relics</span>'
         : data.relics.map((id) => {
-          const r = getRelicDef(id);
-          return `<span class="recap-relic" title="${r.name}"><img src="${pxUrl(r.icon)}" alt="${r.name}" />${r.name}</span>`;
+          const relic = getRelicDef(id);
+          return `<span class="recap-relic"><img src="${pxUrl(relic.icon)}" alt="" />${esc(relic.name)}</span>`;
         }).join('');
+      const mods = data.modifierNames.length ? data.modifierNames.map(esc).join(', ') : 'None';
+      const pact = data.boonName
+        ? `${esc(data.boonName)} / ${esc(data.curseName ?? '')}`
+        : '—';
 
       recapBody.innerHTML = `
         <p class="kicker">${data.won ? 'RUN COMPLETE' : 'RUN ENDED'}</p>
-        <h2 class="${data.won ? 'win-head' : 'loss-head'}">${data.won ? 'Sovereign Vanquished!' : 'Fallen in the Crypt'}</h2>
-        <div class="recap-seed">${data.isDaily ? '★ DAILY SEED: ' : 'SEED: '}<strong>${data.seed}</strong></div>
+        <p class="grade-letter">${esc(data.grade)}</p>
+        <h2 class="${data.won ? 'win-head' : 'loss-head'}">${data.won ? `${esc(data.bossName)} fell` : 'The knight fell'}</h2>
+        <p class="grade-reason">${esc(data.gradeReason)}</p>
+        <div class="recap-seed">${data.isDaily ? 'Daily seed ' : 'Seed '}<strong>${esc(data.seed)}</strong> · ${esc(data.oathName)} · ${mods}</div>
         <div class="recap-grid">
           <div><span>Score</span><strong>${Math.floor(data.score).toLocaleString()}</strong></div>
-          <div><span>Best Score</span><strong>${Math.floor(data.bestScore).toLocaleString()}</strong></div>
+          <div><span>Best</span><strong>${Math.floor(data.bestScore).toLocaleString()}</strong></div>
           <div><span>Rooms</span><strong>${data.roomsCleared}/${data.totalRooms}</strong></div>
-          <div><span>Enemies Slain</span><strong>${data.kills}</strong></div>
-          <div><span>Max Combo</span><strong>${data.maxCombo}</strong></div>
+          <div><span>Slain</span><strong>${data.kills}</strong></div>
+          <div><span>Max combo</span><strong>${data.maxCombo}</strong></div>
           <div><span>Time</span><strong>${mins}:${secs}</strong></div>
+          <div><span>Damage taken</span><strong>${data.damageTaken}</strong></div>
+          <div><span>Clean rooms</span><strong>${data.noHitRooms}</strong></div>
+          <div><span>Perfect / Riposte</span><strong>${data.perfectDodges} / ${data.ripostes}</strong></div>
         </div>
-        <div class="recap-shards">+${data.shardsEarned} Ember Shards Earned (Bank: ${meta.shards}◆)${data.dailyBest !== null ? ` · Daily Best: ${Math.floor(data.dailyBest).toLocaleString()}` : ''}</div>
+        <div class="recap-shards">+${data.shardsEarned} Ember Shards (bank ${meta.shards}) · Pact ${pact}${data.dailyBest !== null ? ` · Daily best ${Math.floor(data.dailyBest).toLocaleString()}` : ''}</div>
         <div class="recap-relics">${relicHtml}</div>
         <div class="recap-actions">
-          <button type="button" id="recap-retry" class="primary">Play Again [R]</button>
-          <button type="button" id="recap-title">Sanctuary & Upgrades</button>
+          <button type="button" id="recap-retry" class="primary">Run it back</button>
+          <button type="button" id="recap-title" class="secondary">Sanctuary</button>
         </div>
       `;
       recapWrap.hidden = false;
       document.getElementById('recap-retry')!.addEventListener('click', (e) => {
-        e.stopPropagation();
+        stop(e);
         cb.onRestart();
       });
       document.getElementById('recap-title')!.addEventListener('click', (e) => {
-        e.stopPropagation();
+        stop(e);
         recapWrap.hidden = true;
         titleWrap.hidden = false;
-        renderMeta(meta, {
-          softShake: chkShake.checked,
-          assistMode: chkAssist.checked,
-          highContrastTelegraphs: chkContrast.checked,
-          muted: chkMute.checked,
-          quality: 'high',
-        });
+        if (latestOpts) renderMeta(meta, latestOpts);
       });
     },
 
     hideRecap: () => {
       recapWrap.hidden = true;
     },
+
+    paused: (show) => {
+      pauseWrap.hidden = !show;
+    },
+
+    playing: (on) => {
+      document.body.classList.toggle('playing', on);
+    },
+
+    getSeed: () => seedInput.value.trim(),
 
     spawnFloatText: (screenX, screenY, text, cls = 'dmg') => {
       const el = document.createElement('div');
@@ -420,19 +719,22 @@ export function bindHud(cb: HudCallbacks): Hud {
         if (doorLayer.childElementCount > 0) doorLayer.innerHTML = '';
         return;
       }
-      while (doorLayer.childElementCount > labels.length) {
-        doorLayer.lastElementChild!.remove();
-      }
+      while (doorLayer.childElementCount > labels.length) doorLayer.lastElementChild!.remove();
       while (doorLayer.childElementCount < labels.length) {
         const div = document.createElement('div');
         div.className = 'door-tag';
         doorLayer.append(div);
       }
-      labels.forEach((lbl, idx) => {
+      labels.forEach((label, idx) => {
         const el = doorLayer.children[idx] as HTMLElement;
-        el.style.left = `${Math.round(lbl.x)}px`;
-        el.style.top = `${Math.round(lbl.y)}px`;
-        el.innerHTML = `<strong>${lbl.title}</strong><span>${lbl.reward}</span>`;
+        el.style.left = `${Math.round(label.x)}px`;
+        el.style.top = `${Math.round(label.y)}px`;
+        el.replaceChildren();
+        const strong = document.createElement('strong');
+        strong.textContent = label.title;
+        const span = document.createElement('span');
+        span.textContent = label.reward;
+        el.append(strong, span);
       });
     },
 

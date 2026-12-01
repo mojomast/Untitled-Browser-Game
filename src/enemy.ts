@@ -3,7 +3,9 @@ import { contains, hitsAny, moveCircle } from './collision';
 import type { SpriteRig } from './billboard';
 import { createDangerDisc, createLane, type TelegraphLane, type TelegraphRing } from './vfx';
 
-export type EnemyKind = 'beetle' | 'skeleton' | 'wisp' | 'golem' | 'boss';
+export type EnemyKind = 'beetle' | 'skeleton' | 'wisp' | 'golem' | 'boss' | 'shade' | 'moth';
+
+export type BossVariant = 'sovereign' | 'warden';
 
 export type Enemy = {
   id: number;
@@ -21,7 +23,11 @@ export type Enemy = {
   vz: number;
   state: 'sleep' | 'idle' | 'patrol' | 'tele' | 'charge' | 'slash' | 'cast' | 'slam' | 'recover' | 'hurt' | 'dead';
   stateT: number;
-  teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova';
+  teleKind: 'charge' | 'slash' | 'cast' | 'slam' | 'nova' | 'blink' | 'mine';
+  variant: BossVariant;
+  mineX: number;
+  mineZ: number;
+  didSummon: boolean;
   teleDur: number;
   recoverDur: number;
   chargeDur: number;
@@ -43,7 +49,7 @@ export type Enemy = {
   chillT: number;
   shockT: number;
   wallSlamCd: number;
-  cue: 'impact' | 'slashHit' | 'firebolt' | 'novaBolts' | 'burnTick' | 'wallSlam' | 'die' | 'roar' | null;
+  cue: 'impact' | 'slashHit' | 'firebolt' | 'novaBolts' | 'burnTick' | 'wallSlam' | 'die' | 'roar' | 'mine' | 'summon' | null;
   rig: SpriteRig;
   lane: TelegraphLane;
   disc: TelegraphRing;
@@ -59,20 +65,40 @@ export function createEnemy(
   home: AABB,
   isElite = false,
   hpScale = 1,
+  variant: BossVariant = 'sovereign',
 ): Enemy {
   const lane = createLane(kind === 'skeleton' ? 1.15 : 0.85, kind === 'skeleton' ? 2.4 : 5.4);
   const disc = createDangerDisc();
 
-  const baseHp = kind === 'boss' ? 18 : kind === 'golem' ? 8 : kind === 'beetle' ? 4 : kind === 'wisp' ? 3 : 3;
+  const baseHp = kind === 'boss'
+    ? (variant === 'warden' ? 22 : 18)
+    : kind === 'golem' ? 8
+      : kind === 'beetle' ? 4
+        : kind === 'shade' ? 4
+          : 3;
   const maxHp = Math.max(2, Math.round(baseHp * (isElite ? 1.65 : 1) * hpScale));
-  const r = kind === 'boss' ? 1.05 : kind === 'golem' ? 0.78 : kind === 'beetle' ? 0.56 : 0.46;
+  const r = kind === 'boss'
+    ? (variant === 'warden' ? 0.98 : 1.05)
+    : kind === 'golem' ? 0.78
+      : kind === 'beetle' ? 0.56
+        : kind === 'shade' ? 0.48
+          : 0.46;
 
-  if (isElite) {
+  if (variant === 'warden') {
+    rig.tint.value.set(1.2, 0.95, 0.72);
+    rig.emissive.value.set(0.45, 0.22, 0.05);
+  } else if (isElite) {
     rig.tint.value.set(1.22, 0.82, 1.25);
   } else if (kind === 'boss') {
     rig.tint.value.set(1.12, 0.9, 0.72);
   } else if (kind === 'wisp') {
     rig.emissive.value.set(0.85, 0.35, 0.08);
+  } else if (kind === 'shade') {
+    rig.tint.value.set(0.72, 0.62, 1.15);
+    rig.emissive.value.set(0.35, 0.15, 0.7);
+  } else if (kind === 'moth') {
+    rig.tint.value.set(0.7, 1.05, 1.2);
+    rig.emissive.value.set(0.15, 0.55, 0.85);
   } else if (kind === 'beetle') {
     rig.tint.value.set(0.86, 1.06, 0.84);
   }
@@ -82,7 +108,9 @@ export function createEnemy(
     skeleton: isElite ? 'Dread Skeleton' : 'Bone Skeleton',
     wisp: isElite ? 'Inferno Wisp' : 'Fire Wisp',
     golem: isElite ? 'Runic Golem' : 'Stone Golem',
-    boss: 'Sovereign Beetle',
+    boss: variant === 'warden' ? 'Ash Warden' : 'Sovereign Beetle',
+    shade: isElite ? 'Nightshade' : 'Crypt Shade',
+    moth: isElite ? 'Grave Moth' : 'Lantern Moth',
   };
 
   return {
@@ -122,6 +150,10 @@ export function createEnemy(
     chillT: 0,
     shockT: 0,
     wallSlamCd: 0,
+    variant: kind === 'boss' ? variant : 'sovereign',
+    mineX: x,
+    mineZ: z,
+    didSummon: false,
     cue: null,
     rig,
     lane,
@@ -153,7 +185,7 @@ function faceTarget(e: Enemy, px: number, pz: number): void {
   e.facingZ = (pz - e.z) / d;
 }
 
-function beginTele(e: Enemy, kind: Enemy['teleKind'], px: number, pz: number): void {
+function beginTele(e: Enemy, kind: Enemy['teleKind'], px: number, pz: number, pace = 1): void {
   e.state = 'tele';
   e.stateT = 0;
   e.teleKind = kind;
@@ -164,7 +196,13 @@ function beginTele(e: Enemy, kind: Enemy['teleKind'], px: number, pz: number): v
   else if (kind === 'nova') e.teleDur = 0.65 * chillSlow;
   else if (kind === 'cast') e.teleDur = 0.58 * chillSlow;
   else if (kind === 'slash') e.teleDur = 0.42 * chillSlow;
-  else e.teleDur = (enraged ? 0.38 : e.kind === 'boss' ? 0.54 : 0.48) * chillSlow;
+  else if (kind === 'blink') e.teleDur = 0.52 * chillSlow;
+  else if (kind === 'mine') {
+    e.teleDur = 0.7 * chillSlow;
+    e.mineX = px;
+    e.mineZ = pz;
+  } else e.teleDur = (enraged ? 0.38 : e.kind === 'boss' ? 0.54 : 0.48) * chillSlow;
+  e.teleDur *= Math.max(0.55, pace);
   faceTarget(e, px, pz);
   e.attackX = e.facingX;
   e.attackZ = e.facingZ;
@@ -199,6 +237,7 @@ export function updateEnemy(
   seePlayer: boolean,
   highContrast: boolean,
   wallSlamBonus: number,
+  pace = 1,
 ): void {
   e.cue = null;
   e.touchCd = Math.max(0, e.touchCd - dt);
@@ -249,7 +288,13 @@ export function updateEnemy(
   } else if (e.kind === 'wisp') {
     e.rig.emissive.value.set(0.85, 0.35, 0.08);
   } else if (e.kind === 'boss' && e.hp <= e.maxHp * 0.5) {
-    e.rig.emissive.value.set(0.65, 0.16, 0.08);
+    e.rig.emissive.value.set(e.variant === 'warden' ? 0.95 : 0.65, e.variant === 'warden' ? 0.28 : 0.16, 0.08);
+  } else if (e.variant === 'warden') {
+    e.rig.emissive.value.set(0.45, 0.22, 0.05);
+  } else if (e.kind === 'shade') {
+    e.rig.emissive.value.set(0.4, 0.16, 0.75);
+  } else if (e.kind === 'moth') {
+    e.rig.emissive.value.set(0.2, 0.62, 0.9);
   } else if (e.isElite) {
     e.rig.emissive.value.set(0.35, 0.12, 0.45);
   } else {
@@ -279,7 +324,7 @@ export function updateEnemy(
         const mz = (e.facingZ * radial + e.facingX * strafe * 0.8) * 2.1 * speedMult;
         tryMove(e, mx * dt, mz * dt, solids);
         if (e.stateT > 1.35 && dist < 9.5) {
-          beginTele(e, 'cast', px, pz);
+          beginTele(e, 'cast', px, pz, pace);
         }
       } else {
         const dx = e.goalX - e.x;
@@ -291,7 +336,7 @@ export function updateEnemy(
       if (inRoom && seePlayer) {
         faceTarget(e, px, pz);
         tryMove(e, e.facingX * 2.85 * speedMult * dt, e.facingZ * 2.85 * speedMult * dt, solids);
-        if (dist < 2.35) beginTele(e, 'slash', px, pz);
+        if (dist < 2.35) beginTele(e, 'slash', px, pz, pace);
       } else {
         const dx = e.goalX - e.x;
         const dz = e.goalZ - e.z;
@@ -302,12 +347,42 @@ export function updateEnemy(
       if (inRoom && seePlayer) {
         faceTarget(e, px, pz);
         tryMove(e, e.facingX * 1.55 * speedMult * dt, e.facingZ * 1.55 * speedMult * dt, solids);
-        if (dist < 2.8) beginTele(e, 'slam', px, pz);
+        if (dist < 2.8) beginTele(e, 'slam', px, pz, pace);
       } else {
         const dx = e.goalX - e.x;
         const dz = e.goalZ - e.z;
         if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
         else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.2 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'shade') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        tryMove(e, e.facingX * 2.35 * speedMult * dt, e.facingZ * 2.35 * speedMult * dt, solids);
+        if (dist < 4.5 && e.stateT > 0.65) beginTele(e, 'blink', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.8 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.8 * speedMult * dt, solids);
+      }
+    } else if (e.kind === 'moth') {
+      if (inRoom && seePlayer) {
+        faceTarget(e, px, pz);
+        const wantDist = 4.6;
+        const radial = dist < wantDist - 0.8 ? -1 : dist > wantDist + 1.2 ? 1 : 0;
+        const strafe = Math.sin(e.id + performance.now() * 0.0016) >= 0 ? 1 : -1;
+        tryMove(
+          e,
+          (e.facingX * radial - e.facingZ * strafe * 0.7) * 2.0 * speedMult * dt,
+          (e.facingZ * radial + e.facingX * strafe * 0.7) * 2.0 * speedMult * dt,
+          solids,
+        );
+        if (e.stateT > 1.55 && dist < 8.2) beginTele(e, 'mine', px, pz, pace);
+      } else {
+        const dx = e.goalX - e.x;
+        const dz = e.goalZ - e.z;
+        if (Math.hypot(dx, dz) < 0.4) pickGoal(e);
+        else tryMove(e, (dx / Math.hypot(dx, dz)) * 1.5 * speedMult * dt, (dz / Math.hypot(dx, dz)) * 1.5 * speedMult * dt, solids);
       }
     } else {
       // Beetle charger
@@ -320,23 +395,42 @@ export function updateEnemy(
         e.facingZ = dz / d;
         tryMove(e, e.facingX * 1.7 * speedMult * dt, e.facingZ * 1.7 * speedMult * dt, solids);
       }
-      if (inRoom && seePlayer && dist < 7.2) beginTele(e, 'charge', px, pz);
+      if (inRoom && seePlayer && dist < 7.2) beginTele(e, 'charge', px, pz, pace);
     }
   } else if (e.state === 'idle') {
-    // Boss decision loop
+    // Boss decision loop. The Ash Warden leans on slams, a nova, and one moth summon.
     faceTarget(e, px, pz);
     const enraged = e.hp <= e.maxHp * 0.5;
+    if (e.variant === 'warden' && enraged && !e.didSummon) {
+      e.didSummon = true;
+      e.cue = 'summon';
+    }
     if (e.stateT > (enraged ? 0.48 : 0.68)) {
-      const mod = e.pattern % 4;
+      const warden = e.variant === 'warden';
+      const mod = e.pattern % (warden ? 3 : 4);
       e.pattern += 1;
-      const kind: Enemy['teleKind'] = mod === 2 ? 'slam' : mod === 3 && enraged ? 'nova' : 'charge';
-      beginTele(e, kind, px, pz);
+      const kind: Enemy['teleKind'] = warden
+        ? (mod === 0 ? 'slam' : mod === 1 ? 'nova' : 'charge')
+        : (mod === 2 ? 'slam' : mod === 3 && enraged ? 'nova' : 'charge');
+      beginTele(e, kind, px, pz, pace);
     }
   } else if (e.state === 'tele') {
     e.facingX = e.attackX;
     e.facingZ = e.attackZ;
     if (e.stateT >= e.teleDur) {
-      if (e.teleKind === 'slam') {
+      if (e.teleKind === 'blink') {
+        const pad = e.r + 0.15;
+        const bx = px - e.attackX * 1.4;
+        const bz = pz - e.attackZ * 1.4;
+        e.x = Math.min(e.home.maxX - pad, Math.max(e.home.minX + pad, bx));
+        e.z = Math.min(e.home.maxZ - pad, Math.max(e.home.minZ + pad, bz));
+        faceTarget(e, px, pz);
+        e.attackX = e.facingX;
+        e.attackZ = e.facingZ;
+        e.state = 'slash';
+        e.stateT = 0;
+        e.triggered = false;
+      } else if (e.teleKind === 'slam') {
         e.state = 'slam';
         e.stateT = 0;
         e.triggered = false;
@@ -344,7 +438,7 @@ export function updateEnemy(
         e.state = 'slash';
         e.stateT = 0;
         e.triggered = false;
-      } else if (e.teleKind === 'cast' || e.teleKind === 'nova') {
+      } else if (e.teleKind === 'cast' || e.teleKind === 'nova' || e.teleKind === 'mine') {
         e.state = 'cast';
         e.stateT = 0;
         e.triggered = false;
@@ -356,7 +450,8 @@ export function updateEnemy(
   } else if (e.state === 'charge') {
     e.facingX = e.attackX;
     e.facingZ = e.attackZ;
-    tryMove(e, e.attackX * e.chargeSpeed * speedMult * dt, e.attackZ * e.chargeSpeed * speedMult * dt, solids);
+    const hunt = pace < 0.95 ? 1.12 : 1;
+    tryMove(e, e.attackX * e.chargeSpeed * speedMult * hunt * dt, e.attackZ * e.chargeSpeed * speedMult * hunt * dt, solids);
     if (e.state === 'charge' && e.stateT >= e.chargeDur) {
       beginRecover(e, e.kind === 'boss' ? 0.52 : 0.48);
     }
@@ -370,7 +465,7 @@ export function updateEnemy(
   } else if (e.state === 'cast') {
     if (!e.triggered) {
       e.triggered = true;
-      e.cue = e.teleKind === 'nova' ? 'novaBolts' : 'firebolt';
+      e.cue = e.teleKind === 'nova' ? 'novaBolts' : e.teleKind === 'mine' ? 'mine' : 'firebolt';
     }
     if (e.stateT >= 0.14) beginRecover(e, e.kind === 'boss' ? 0.65 : 0.85);
   } else if (e.state === 'slam') {
@@ -412,12 +507,12 @@ export function updateEnemy(
   // Update telegraphs (with optional High-Contrast Accessibility color palette)
   const hcColor = highContrast ? [0.15, 1.85, 2.2] : [1.55, 0.25, 0.22];
   const showLane = e.alive && (
-    (e.state === 'tele' && (e.teleKind === 'charge' || e.teleKind === 'slash'))
+    (e.state === 'tele' && (e.teleKind === 'charge' || e.teleKind === 'slash' || e.teleKind === 'blink'))
     || e.state === 'charge'
   );
   e.lane.mesh.visible = showLane;
   if (showLane) {
-    const halfLen = e.kind === 'skeleton' ? 1.45 : 3.1;
+    const halfLen = e.kind === 'skeleton' || e.kind === 'shade' ? 1.45 : 3.1;
     e.lane.mesh.position.set(e.x + e.attackX * halfLen, 0.06, e.z + e.attackZ * halfLen);
     e.lane.mesh.rotation.y = Math.atan2(e.attackX, e.attackZ);
     e.lane.fill.value = e.state === 'charge' ? 1 : Math.min(1, e.stateT / Math.max(0.01, e.teleDur));
@@ -428,12 +523,14 @@ export function updateEnemy(
     (e.kind === 'golem' && e.teleKind === 'slam')
     || e.teleKind === 'cast'
     || e.teleKind === 'nova'
+    || e.teleKind === 'mine'
   );
   e.disc.mesh.visible = showDisc;
   if (showDisc) {
-    const rad = e.kind === 'golem' ? 2.75 : e.teleKind === 'nova' ? 2.4 : 1.15;
+    const rad = e.kind === 'golem' ? 2.75 : e.teleKind === 'nova' ? 2.4 : e.teleKind === 'mine' ? 1.25 : 1.15;
     e.disc.mesh.scale.setScalar(rad);
-    e.disc.mesh.position.set(e.x, 0.07, e.z);
+    if (e.teleKind === 'mine') e.disc.mesh.position.set(e.mineX, 0.07, e.mineZ);
+    else e.disc.mesh.position.set(e.x, 0.07, e.z);
     e.disc.progress.value = Math.min(1, e.stateT / Math.max(0.01, e.teleDur));
     if (e.teleKind === 'cast' || e.teleKind === 'nova') {
       e.disc.color.value.set(highContrast ? 1.8 : 1.7, highContrast ? 0.2 : 0.72, highContrast ? 2.1 : 0.15);

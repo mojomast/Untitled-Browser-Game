@@ -5,13 +5,14 @@ export class AudioBus {
   private drone: OscillatorNode[] = [];
   private masterGain: GainNode | null = null;
   muted = false;
+  volume = 0.85;
 
   unlock(): void {
     if (!this.ctx) {
       const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 1;
+      this.masterGain.gain.value = this.muted ? 0 : this.volume;
       this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume();
@@ -19,9 +20,17 @@ export class AudioBus {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.masterGain) {
-      this.masterGain.gain.value = muted ? 0 : 1;
-    }
+    this.applyGain();
+  }
+
+  /** Linear master volume, 0–1. Mute still forces silence. */
+  setVolume(volume: number): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.applyGain();
+  }
+
+  private applyGain(): void {
+    if (this.masterGain) this.masterGain.gain.value = this.muted ? 0 : this.volume;
   }
 
   private env(duration: number, gain: number, freq: number, type: OscillatorType, slide = 0, delay = 0): void {
@@ -149,6 +158,12 @@ export class AudioBus {
   door(): void {
     this.env(0.3, 0.06, 110, 'triangle', 40);
     this.noise(0.2, 0.05, 80);
+  }
+
+  riposte(): void {
+    this.noise(0.12, 0.12, 700);
+    this.env(0.16, 0.08, 420, 'triangle', 380);
+    this.env(0.22, 0.06, 880, 'sine', 220, 0.04);
   }
 
   roar(): void {

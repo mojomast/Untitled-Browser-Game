@@ -18,11 +18,12 @@ Stack: three.js + TypeScript (strict) + Vite, deployed to GitHub Pages. These ar
 - Spec rules: add rather than overwrite, tag proposals with initials (agents use `[Claude]`, `[Codex]` etc.), put disagreements in Open questions, and **log every pass in the spec's Changelog** (newest on top, "Who" = `<agent>, for <person>`).
 - Don't make design decisions on the team's behalf. If the work needs one, pick the simplest placeholder, say so in code comments, and add an Open question to SPEC.md.
 
-## Current status (2026-11-30)
+## Current status (2026-12-01)
 
 This branch (`pilot/pixel-knight-neon`) is **Pilot E2 (Gemini Neon pass), a proposal** branched from `pilot/pixel-knight`, not a replacement for the Phase 0 plan on `main`. Read [docs/pilots/pixel-knight-neon.md](docs/pilots/pixel-knight-neon.md). Nothing in SPEC.md is locked by this pilot except the changelog row that points at it.
 
 Done on this branch:
+- Grok pass on top of the Gemini Neon slice (see [docs/pilots/RESEARCH-grok-pass.md](docs/pilots/RESEARCH-grok-pass.md)): Crypt Shade and Lantern Moth, Moonwell boon/curse room, Ash Warden when the Glass Vow is taken, Swarm Pact second waves, a Riposte meter (Q), three challenge modifiers, letter-graded results, and a pause/settings/touch HUD (volume, reduced motion, large HUD, replayable hints). Still a proposal.
 - three.js 0.187.0 (`three/webgpu` + `three/tsl` + `RenderPipeline`) with automatic WebGL2 fallback and subpath-safe builds (`npm run build -- --base /Untitled-Browser-Game/pilots/pixel-knight-neon/`).
 - Cutting-edge HD-2D graphics: derived tangent-space normal maps on lit shadow-casting billboard sprites, flickering shadow-casting torches, volumetric TSL god-ray shafts, procedural TSL water & lava, GPU compute ambient particles (`renderer.compute()`) with WebGL2 instanced fallback, HDR bloom, hero-tracked tilt-shift DoF, procedural 3D LUT color grading, optional MRT half-res GTAO (`Ultra`), and 4 picture styles + 4 quality presets.
 - Roguelite gameplay depth: seeded 5-room runs with Daily Seed, 7 room types (courtyard, flooded cloister, magma forge, push-crate puzzle vault, sanctuary campfire, elite gauntlet, boss sanctum), 5 enemy archetypes + elites with readable telegraphs, 2 swappable weapon stances (Knight Broadsword & Storm Halberd) + Runic Javelin alt, 12 verb-socket synergy relics, `localStorage` persistent Sanctuary meta-progression, combo/score, end-of-run recap, gamepad support, and accessibility options (Assist Mode, Soft Shake, High-Contrast Telegraphs, Mute).
@@ -34,7 +35,7 @@ Still true for the repo:
 
 ## Next up
 
-A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser (to exercise the native WebGPU compute-particle + `Ultra` GTAO path alongside WebGL2 fallback) and decide whether HD-2D sprites-in-3D and roguelite run structure are worth carrying into Phase 1. Do not grow this branch into Phase 1 until reviewed. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
+A person (Kyle, then usr-frank) should play Pilot E2 on a desktop WebGPU browser (to exercise the native WebGPU compute-particle + `Ultra` GTAO path alongside WebGL2 fallback) and decide whether HD-2D sprites-in-3D, the roguelite run, and the Grok-pass oaths / Riposte / Moonwell are worth carrying into Phase 1. Do not grow this branch into Phase 1 until reviewed. The new HUD (pause, volume, reduced motion, touch controls) still needs a real gamepad and a phone-sized playtest. If the proposal is rejected, `main` stays on the Phase 0 greybox plan:
 
 1. One character, one room, attack, one enemy, death and restart.
 2. Human playtest before any more systems.

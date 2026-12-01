@@ -3,7 +3,7 @@ import type { QualityTier } from './particles';
 const META_KEY = 'pixel_knight_neon_meta_v1';
 const OPTS_KEY = 'pixel_knight_neon_opts_v1';
 
-export type MetaUpgradeKey = 'vitality' | 'keenEdge' | 'swiftBoots' | 'arcaneQuiver' | 'aegisWard';
+export type MetaUpgradeKey = 'vitality' | 'keenEdge' | 'swiftBoots' | 'arcaneQuiver' | 'aegisWard' | 'focusDrill' | 'oathBrand';
 
 export type MetaUpgradeDef = {
   key: MetaUpgradeKey;
@@ -20,6 +20,8 @@ export const META_UPGRADES: readonly MetaUpgradeDef[] = [
   { key: 'swiftBoots', name: 'Swift Boots', desc: '+8% Speed & -10% Dash CD', maxRank: 3, baseCost: 25, costStep: 25 },
   { key: 'arcaneQuiver', name: 'Arcane Quiver', desc: '-15% Javelin CD & +1 Pierce', maxRank: 3, baseCost: 30, costStep: 30 },
   { key: 'aegisWard', name: 'Aegis Ward', desc: 'Start every room with +1 Shield', maxRank: 1, baseCost: 55, costStep: 0 },
+  { key: 'focusDrill', name: 'Riposte Drill', desc: '+25% Riposte charge per rank', maxRank: 3, baseCost: 28, costStep: 22 },
+  { key: 'oathBrand', name: 'Oath Brand', desc: 'Glass Vow costs 1 less Max HP', maxRank: 1, baseCost: 40, costStep: 0 },
 ];
 
 export type MetaState = {
@@ -38,6 +40,12 @@ export type AccessibilityOpts = {
   highContrastTelegraphs: boolean;
   muted: boolean;
   quality: QualityTier;
+  /** 0–1 master volume. Mute forces silence on top of this. */
+  volume: number;
+  reducedMotion: boolean;
+  hudLarge: boolean;
+  /** Show the on-screen stick even on a fine pointer. */
+  touchAlways: boolean;
 };
 
 function defaultMeta(): MetaState {
@@ -54,6 +62,8 @@ function defaultMeta(): MetaState {
       swiftBoots: 0,
       arcaneQuiver: 0,
       aegisWard: 0,
+      focusDrill: 0,
+      oathBrand: 0,
     },
   };
 }
@@ -65,6 +75,10 @@ function defaultOpts(): AccessibilityOpts {
     highContrastTelegraphs: false,
     muted: false,
     quality: 'high',
+    volume: 0.85,
+    reducedMotion: false,
+    hudLarge: false,
+    touchAlways: false,
   };
 }
 

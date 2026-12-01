@@ -11,9 +11,20 @@ async function main(): Promise<void> {
     onRestart: () => game?.restart(),
     onCycleGrade: () => game?.cycleGrade(),
     onCycleQuality: () => game?.cycleQuality(),
+    onSetQuality: (tier) => game?.setQuality(tier),
+    onSetGrade: (grade) => game?.setGrade(grade),
     onBuyUpgrade: (key) => game?.buyMetaUpgrade(key),
     onToggleOpt: (key) => game?.toggleOption(key),
+    onSetVolume: (volume) => game?.setVolume(volume),
+    onSetOath: (id) => game?.setOath(id),
+    onToggleModifier: (id) => game?.toggleModifier(id),
     onPickModal: (idx) => game?.pickModal(idx),
+    onRequestPause: () => game?.requestPause(),
+    onResume: () => game?.resume(),
+    onAbandon: () => game?.abandon(),
+    onResetCoach: () => game?.resetCoach(),
+    onStick: (x, z) => game?.setStick(x, z),
+    onTouchAction: (action) => game?.touchAction(action),
   });
 
   try {

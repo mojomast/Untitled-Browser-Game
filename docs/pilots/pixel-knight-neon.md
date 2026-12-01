@@ -101,3 +101,15 @@
 - **Audio & Sprite Animation:** Audio remains synthesized Web Audio cues; character walk/attack animations still use procedural hop/swing transforms + flipbook VFX over single-frame per-facing sprites.
 - **Gamepad Hardware Playtest:** HTML5 Gamepad polling and deadzones are wired in `src/input.ts` and ready for physical controller verification.
 - **Chunk Splitting:** The bundled `three/webgpu` chunk is ~942 KB minified (~266 KB gzipped); lazy-loading optional post-processing passes (`GTAONode`, `CRT`) could trim initial download size further if this pilot is chosen for Phase 1.
+
+---
+
+## 6. Grok pass (2026-12-01)
+
+Builds on the systems above. Findings: [RESEARCH-grok-pass.md](RESEARCH-grok-pass.md). Nothing here locks `SPEC.md`.
+
+- **Foes:** Crypt Shade (lane, then a blink-slash from behind) and Lantern Moth (plants a ground disc, then detonates it). Glass Vow replaces the Sovereign with the **Ash Warden** (golem-scaled boss, slam/nova/charge, one moth summon at half health).
+- **Moonwell:** a quiet room. Drink a seeded pact (boon and curse) or break the seal and fight for a clean relic.
+- **Oaths and modifiers:** Unbound, Glass Vow, Swarm Pact (extra foe, then a second wave), Greed Pact (stingy sanctuary, more shards). Optional Thick Shell, Keen Hunt, and Blood Price. Saved in `localStorage`.
+- **Riposte:** a focus meter filled by hits and perfect dodges, spent with Q. Mirror Sigil relic and two Sanctuary upgrades (Riposte Drill, Oath Brand) tie into it.
+- **HUD:** tabbed title, pause that freezes the sim (Esc / Start / button), volume, reduced motion, large HUD, replayable hints, touch stick on narrow or coarse pointers, letter grade on the results screen. New gameplay stays on the CPU so the WebGL2 particle fallback is unchanged.

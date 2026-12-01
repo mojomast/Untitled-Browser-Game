@@ -12,13 +12,19 @@ import {
 import type { Bank } from './assets';
 import { createBillboard, type SpriteRig } from './billboard';
 import type { AABB } from './collision';
-import { createEnemy, type Enemy, type EnemyKind } from './enemy';
+import { createEnemy, type BossVariant, type Enemy, type EnemyKind } from './enemy';
 import { createGodRayShaft, createLavaMaterial, createWaterMaterial, tiledStandard } from './materials';
 import type { QualityTier } from './particles';
 import type { SeededRng } from './rng';
 import { createFlipbook, createPortalPad, type Flipbook } from './vfx';
 
-export type RoomKind = 'courtyard' | 'crypt' | 'forge' | 'puzzle' | 'sanctuary' | 'elite' | 'boss';
+export type RoomKind = 'courtyard' | 'crypt' | 'forge' | 'puzzle' | 'sanctuary' | 'elite' | 'boss' | 'well';
+
+export type RoomRules = {
+  swarm: boolean;
+  thickShell: boolean;
+  ashWarden: boolean;
+};
 
 export type RoomReward = 'relic' | 'heal' | 'shards' | 'boss';
 
@@ -83,7 +89,9 @@ export type BuiltRoom = {
   chestOpen: SpriteRig | null;
   altar: SpriteRig | null;
   campfire: SpriteRig | null;
-  interactPos: { x: number; z: number; kind: 'altar' | 'campfire' } | null;
+  interactPos: { x: number; z: number; kind: 'altar' | 'campfire' | 'well' } | null;
+  wave: number;
+  ambush: boolean;
   props: SpriteRig[];
   torches: TorchRig[];
   godRays: Mesh[];
@@ -111,6 +119,7 @@ export function roomTitle(kind: RoomKind): string {
     case 'sanctuary': return 'Lantern Sanctuary';
     case 'elite': return 'Obsidian Gauntlet';
     case 'boss': return "Sovereign's Sanctum";
+    case 'well': return 'Moonwell';
   }
 }
 
@@ -121,24 +130,30 @@ export function roomRewardMeta(kind: RoomKind): { reward: RoomReward; label: str
     case 'forge': return { reward: 'relic', label: 'Magma Arena · Relic + Shards' };
     case 'elite': return { reward: 'relic', label: 'Elite Trial · Relic + 35 Shards' };
     case 'boss': return { reward: 'boss', label: 'Final Boss · Sovereign' };
+    case 'well': return { reward: 'relic', label: 'Moonwell · Boon or Ambush' };
     default: return { reward: 'relic', label: 'Combat · Relic Shrine' };
   }
 }
 
 /** Generate the next room blueprint & 2 branching exit choices deterministically from the seed. */
-export function makeBlueprint(index: number, kind: RoomKind, rng: SeededRng): RoomBlueprint {
+export function makeBlueprint(index: number, kind: RoomKind, rng: SeededRng, ashWarden = false): RoomBlueprint {
   const { reward } = roomRewardMeta(kind);
   const choices: RoomBlueprint['choices'] = [];
   const nextIndex = index + 1;
 
   if (nextIndex === TOTAL_ROOMS - 1) {
     const meta = roomRewardMeta('boss');
-    choices.push({ kind: 'boss', title: roomTitle('boss'), reward: meta.reward, rewardLabel: meta.label });
+    choices.push({
+      kind: 'boss',
+      title: ashWarden ? 'Ash Warden' : roomTitle('boss'),
+      reward: meta.reward,
+      rewardLabel: ashWarden ? 'Final Boss · Ash Warden' : meta.label,
+    });
   } else if (nextIndex < TOTAL_ROOMS - 1) {
     let pool: RoomKind[];
-    if (nextIndex === 1) pool = ['crypt', 'puzzle', 'forge'];
-    else if (nextIndex === 2) pool = ['forge', 'sanctuary', 'crypt'];
-    else pool = ['elite', 'sanctuary', 'forge'];
+    if (nextIndex === 1) pool = ['crypt', 'puzzle', 'forge', 'well'];
+    else if (nextIndex === 2) pool = ['forge', 'sanctuary', 'crypt', 'well'];
+    else pool = ['elite', 'sanctuary', 'forge', 'well'];
 
     const picked = rng.shuffle(pool).slice(0, 2);
     // Ensure Sanctuary is often offered mid-run for strategic healing
@@ -177,12 +192,65 @@ export function disposeRoom(scene: Scene, room: BuiltRoom | null): void {
   }
 }
 
+const NEUTRAL_RULES: RoomRules = { swarm: false, thickShell: false, ashWarden: false };
+
+export type FoeRoom = {
+  bounds: AABB;
+  enemies: Enemy[];
+  blueprint: { index: number };
+};
+
+/** Spawn one foe into a live room. Used by room build, swarm waves, and the Moonwell ambush. */
+export function spawnFoe(
+  scene: Scene,
+  bank: Bank,
+  room: FoeRoom,
+  kind: EnemyKind,
+  x: number,
+  z: number,
+  opts?: { elite?: boolean; hpScale?: number; variant?: BossVariant },
+): Enemy {
+  const variant = opts?.variant ?? 'sovereign';
+  const tex =
+    kind === 'skeleton' || kind === 'shade' ? bank.skeleton
+      : kind === 'wisp' || kind === 'moth' ? bank.wisp
+        : kind === 'golem' || (kind === 'boss' && variant === 'warden') ? bank.golem
+          : bank.beetle;
+  const w = kind === 'boss' ? (variant === 'warden' ? 2.2 : 2.35)
+    : kind === 'golem' ? 1.72
+      : kind === 'shade' ? 1.16
+        : kind === 'skeleton' ? 1.12
+          : kind === 'moth' ? 1.08
+            : kind === 'wisp' ? 1.05
+              : 1.24;
+  const h = kind === 'boss' ? (variant === 'warden' ? 2.55 : 2.4)
+    : kind === 'golem' ? 1.92
+      : kind === 'shade' ? 1.58
+        : kind === 'skeleton' ? 1.52
+          : kind === 'moth' ? 1.22
+            : kind === 'wisp' ? 1.28
+              : 1.26;
+  const rig = createBillboard(tex, 3, 4, w, h, {
+    roughness: kind === 'golem' || variant === 'warden' ? 0.9 : 0.65,
+    metalness: kind === 'beetle' || kind === 'boss' ? 0.25 : 0.08,
+  });
+  rig.mesh.position.set(x, 0, z);
+  scene.add(rig.mesh);
+  const hpScale = opts?.hpScale ?? (1 + room.blueprint.index * 0.14);
+  const enemy = createEnemy(kind, x, z, rig, room.bounds, opts?.elite ?? false, hpScale, variant);
+  scene.add(enemy.lane.mesh);
+  scene.add(enemy.disc.mesh);
+  room.enemies.push(enemy);
+  return enemy;
+}
+
 export function buildRoom(
   scene: Scene,
   bank: Bank,
   blueprint: RoomBlueprint,
   rng: SeededRng,
   quality: QualityTier,
+  rules: RoomRules = NEUTRAL_RULES,
 ): BuiltRoom {
   const group = new Group();
   scene.add(group);
@@ -213,12 +281,13 @@ export function buildRoom(
     sanctuary: { bg: 0x112228, fog: 0x162c32, sun: 0xffdf9e, sunInt: 2.5, hemiSky: 0x8ccfb8, hemiGround: 0x27332a, ember: 0x8cffb8, shaftHex: 0xcfffe0 },
     elite: { bg: 0x1a1026, fog: 0x221533, sun: 0xdcb8ff, sunInt: 2.3, hemiSky: 0x9e7ee0, hemiGround: 0x241830, ember: 0xd966ff, shaftHex: 0xd8b0ff },
     boss: { bg: 0x1c0d12, fog: 0x261218, sun: 0xffc288, sunInt: 2.4, hemiSky: 0xb87a82, hemiGround: 0x2c1414, ember: 0xff5a22, shaftHex: 0xffcc7a },
+    well: { bg: 0x101628, fog: 0x141a30, sun: 0xc9d6ff, sunInt: 2.15, hemiSky: 0x7ea0e8, hemiGround: 0x1a2030, ember: 0x8eb6ff, shaftHex: 0xc4d4ff },
   };
   const theme = themes[kind];
 
   // Outer surround floor (only clean seamless tiles: grass & moss)
   const outerTex = kind === 'courtyard' || kind === 'sanctuary' ? bank.grass : bank.moss;
-  const outerTint = kind === 'courtyard' || kind === 'sanctuary' ? 0x5c7d42 : 0x2c323e;
+  const outerTint = kind === 'courtyard' || kind === 'sanctuary' ? 0x5c7d42 : kind === 'well' ? 0x243044 : 0x2c323e;
   const surround = new Mesh(new PlaneGeometry(90, 90), tiledStandard(outerTex, 18, 18, outerTint, 0.94));
   surround.rotation.x = -Math.PI / 2;
   surround.position.y = -0.02;
@@ -236,7 +305,8 @@ export function buildRoom(
         : kind === 'crypt' ? 0xbad0e6
           : kind === 'elite' ? 0xd2bce8
             : kind === 'courtyard' ? 0xeee5d4
-              : 0xe6dfd2;
+              : kind === 'well' ? 0xc5d0ea
+                : 0xe6dfd2;
 
   const mainFloor = new Mesh(
     new PlaneGeometry(halfW * 2, halfD * 2),
@@ -442,24 +512,12 @@ export function buildRoom(
 
   // Room-specific architecture, hazards, swaying foliage, volumetric rays & enemy squads
   const spawnEnemy = (ek: EnemyKind, x: number, z: number, isElite = false) => {
-    const tex =
-      ek === 'skeleton' ? bank.skeleton
-        : ek === 'wisp' ? bank.wisp
-          : ek === 'golem' ? bank.golem
-            : bank.beetle;
-    const w = ek === 'boss' ? 2.35 : ek === 'golem' ? 1.72 : ek === 'skeleton' ? 1.12 : ek === 'wisp' ? 1.05 : 1.24;
-    const h = ek === 'boss' ? 2.4 : ek === 'golem' ? 1.92 : ek === 'skeleton' ? 1.52 : ek === 'wisp' ? 1.28 : 1.26;
-    const rig = createBillboard(tex, 3, 4, w, h, {
-      roughness: ek === 'golem' ? 0.9 : 0.65,
-      metalness: ek === 'beetle' || ek === 'boss' ? 0.25 : 0.08,
+    const hpScale = (1 + blueprint.index * 0.14) * (rules.thickShell ? 1.35 : 1);
+    spawnFoe(scene, bank, { bounds, enemies, blueprint }, ek, x, z, {
+      elite: isElite,
+      hpScale,
+      variant: ek === 'boss' && rules.ashWarden ? 'warden' : 'sovereign',
     });
-    rig.mesh.position.set(x, 0, z);
-    scene.add(rig.mesh);
-    const hpScale = 1 + blueprint.index * 0.14;
-    const e = createEnemy(ek, x, z, rig, bounds, isElite, hpScale);
-    scene.add(e.lane.mesh);
-    scene.add(e.disc.mesh);
-    enemies.push(e);
   };
 
   if (kind === 'courtyard') {
@@ -611,6 +669,23 @@ export function buildRoom(
     addShaft(5.5, -1.0, 0.85, 2.2, 12, 0xffb866, 0.16);
 
     spawnEnemy('boss', 0, -3.2, false);
+  } else if (kind === 'well') {
+    // Quiet risk room: drink a pact, or break the seal and fight a clean reward.
+    addWaterPool(-7.2, 1.4, 3.2, 4.4, false);
+    addWaterPool(7.2, 1.4, 3.2, 4.4, false);
+    addProp(bank.crystalProp, 0, -1.6, 1.7, 2.15, { emissive: [0.25, 0.45, 0.95] });
+    addProp(bank.lanternTree, -8.6, 4.6, 2.2, 2.8, { sway: 0.08, emissive: [0.2, 0.35, 0.7] });
+    addProp(bank.lanternTree, 8.6, 4.6, 2.2, 2.8, { sway: 0.08, emissive: [0.2, 0.35, 0.7] });
+    addShaft(0, -1.6, 1.15, 3.1, 12, 0xc9dcff, 0.22);
+    const wellLight = new PointLight(0x88b4ff, 11, 14, 1.7);
+    wellLight.position.set(0, 1.6, -1.6);
+    group.add(wellLight);
+    interactPos = { x: 0, z: -1.6, kind: 'well' };
+  }
+
+  if (rules.swarm && (kind === 'courtyard' || kind === 'crypt' || kind === 'forge' || kind === 'elite')) {
+    const extra: EnemyKind = rng.next() < 0.5 ? 'shade' : 'moth';
+    spawnEnemy(extra, rng.range(-2.2, 2.2), -6.1, kind === 'elite');
   }
 
   return {
@@ -628,6 +703,8 @@ export function buildRoom(
     altar,
     campfire,
     interactPos,
+    wave: 0,
+    ambush: false,
     props,
     torches,
     godRays,

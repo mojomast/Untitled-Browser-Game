@@ -19,7 +19,14 @@ export type Buttons = {
   menuLeft: boolean;
   menuRight: boolean;
   menuConfirm: boolean;
+  riposte: boolean;
+  pause: boolean;
+  /** Gamepad Start, separate from Escape so the title screen can begin a run. */
+  startBtn: boolean;
+  pick4: boolean;
 };
+
+export type TouchAction = 'attack' | 'dodge' | 'spin' | 'javelin' | 'riposte' | 'pause';
 
 export class Input {
   private held = new Set<string>();
@@ -38,6 +45,32 @@ export class Input {
   gpAimX = 0;
   gpAimZ = 0;
   gpAimFresh = 0;
+
+  private virt = {
+    attack: false,
+    dodge: false,
+    spin: false,
+    javelin: false,
+    riposte: false,
+    pause: false,
+    wishX: 0,
+    wishZ: 0,
+  };
+
+  /** On-screen stick. x east, z south, each about −1…1. */
+  setStick(x: number, z: number): void {
+    this.virt.wishX = x;
+    this.virt.wishZ = z;
+  }
+
+  pulse(action: TouchAction): void {
+    if (action === 'attack') this.virt.attack = true;
+    else if (action === 'dodge') this.virt.dodge = true;
+    else if (action === 'spin') this.virt.spin = true;
+    else if (action === 'javelin') this.virt.javelin = true;
+    else if (action === 'riposte') this.virt.riposte = true;
+    else this.virt.pause = true;
+  }
 
   attach(canvas: HTMLElement): void {
     this.canvas = canvas;
@@ -124,6 +157,12 @@ export class Input {
         this.gpAimFresh = 1.4;
       }
     }
+    if (x === 0 && z === 0 && Math.hypot(this.virt.wishX, this.virt.wishZ) > 0.16) {
+      x = this.virt.wishX;
+      z = this.virt.wishZ;
+    }
+    const mag = Math.hypot(x, z);
+    if (mag > 1) return { x: x / mag, z: z / mag };
     return { x, z };
   }
 
@@ -152,10 +191,10 @@ export class Input {
       this.prevAxisDir = 0;
     }
 
-    const attack = this.leftEdge || key('KeyJ') || key('KeyF') || gpEdge(2) || gpEdge(7);
-    const spin = this.rightEdge || key('KeyK') || gpEdge(1) || gpEdge(6);
-    const dodge = key('Space') || key('ShiftLeft') || key('ShiftRight') || gpEdge(0);
-    const javelin = this.midEdge || key('KeyE') || key('KeyL') || gpEdge(3) || gpEdge(5);
+    const attack = this.leftEdge || key('KeyJ') || key('KeyF') || gpEdge(2) || gpEdge(7) || this.virt.attack;
+    const spin = this.rightEdge || key('KeyK') || gpEdge(1) || gpEdge(6) || this.virt.spin;
+    const dodge = key('Space') || key('ShiftLeft') || key('ShiftRight') || gpEdge(0) || this.virt.dodge;
+    const javelin = this.midEdge || key('KeyE') || key('KeyL') || gpEdge(3) || gpEdge(5) || this.virt.javelin;
     const swapWeapon = key('Tab') || key('KeyC') || gpEdge(4);
     const interact = key('KeyE') || key('Enter') || gpEdge(0);
     const gpAnyStart = gpEdge(0) || gpEdge(2) || gpEdge(9);
@@ -183,9 +222,13 @@ export class Input {
       pick1: key('Digit1'),
       pick2: key('Digit2'),
       pick3: key('Digit3'),
+      pick4: key('Digit4'),
       menuLeft: key('ArrowLeft') || key('KeyA') || gpEdge(14) || gpAxisLeft,
       menuRight: key('ArrowRight') || key('KeyD') || gpEdge(15) || gpAxisRight,
       menuConfirm: key('Enter') || key('Space') || gpEdge(0),
+      riposte: key('KeyQ') || this.virt.riposte,
+      pause: key('Escape') || this.virt.pause,
+      startBtn: gpEdge(9),
     };
   }
 
@@ -194,6 +237,12 @@ export class Input {
     this.leftEdge = false;
     this.rightEdge = false;
     this.midEdge = false;
+    this.virt.attack = false;
+    this.virt.dodge = false;
+    this.virt.spin = false;
+    this.virt.javelin = false;
+    this.virt.riposte = false;
+    this.virt.pause = false;
   }
 
   clearHeld(): void {
