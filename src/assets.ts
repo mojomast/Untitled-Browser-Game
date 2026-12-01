@@ -7,11 +7,10 @@ import {
   SRGBColorSpace,
   Texture,
 } from 'three/webgpu';
-
-const root = import.meta.env.BASE_URL;
+import { pxPath } from './core/assetpath.ts';
 
 export function pxUrl(path: string): string {
-  return `${root}px/${path}`;
+  return pxPath(import.meta.env.BASE_URL, path);
 }
 
 function loadImage(path: string): Promise<HTMLImageElement> {

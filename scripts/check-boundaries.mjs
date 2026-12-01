@@ -57,18 +57,9 @@ export const LEGACY_LAYER = {
 // Known violations, each owned by a refactor slice in MODULARITY.md. Shrink only.
 // Entries match a violation line without its trailing "(...)" note.
 export const DEBT = [
-  // S2 shared types: type-only imports that point at the wrong layer
-  'region.ts -> rooms.ts',
-  'meta.ts -> particles.ts',
-  'hud.ts -> particles.ts',
-  'hud.ts -> post.ts',
-  'hud.ts -> pad.ts',
-  'hud.ts -> input.ts',
   // S3 storage port: pure modules that read or write localStorage directly
   'meta.ts uses localStorage',
   'runmods.ts uses localStorage',
-  // S6 render assets in the UI: the HUD builds pixel-icon URLs from the three.js asset module
-  'hud.ts -> assets.ts',
 ];
 
 const FOLDER_LAYER = [['core/', 'core'], ['content/', 'content'], ['ports/', 'ports'], ['adapters/three/', 'render'], ['adapters/dom/', 'ui'], ['adapters/', 'platform']];

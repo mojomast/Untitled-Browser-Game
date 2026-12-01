@@ -1,4 +1,4 @@
-import { pxUrl } from './assets';
+import { pxUrl } from './adapters/dom/pxurl.ts';
 import {
   META_UPGRADES,
   upgradeCost,
