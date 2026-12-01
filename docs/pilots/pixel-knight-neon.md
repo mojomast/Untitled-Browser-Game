@@ -158,3 +158,11 @@ Kimi swarm bees for Kyle (t109u). Not a SPEC lock.
 - **Quality of life.** Optional floating damage numbers. Key and button prompts follow the last device used, or the glyph style you pick. Autosave runs on room changes, quest beats, purchases, and arena clears, with a save badge. The intro, ending, and credits skip on a 1-second hold with a progress ring.
 - **Fixes.** Journal Lore rows have a fixed height with ellipsis, so titles and area labels no longer overlap.
 - **Checks.** Headless only: strict tsc, `node --test` (87 pass), a vite build at the pilot base, and a Playwright smoke of the pause menu, settings menu, full map, and journal with no page errors. The first bee attempt hit a model error and left no patch. The retry is what landed.
+
+## 13. Wave 5: end-to-end playthrough (2026-12-01, still a proposal)
+
+Kimi swarm bees for Kyle. Not a SPEC lock.
+
+- **E2E script.** `scripts/e2e-playthrough.mjs <url>` loads the build with `?e2e=1`, starts a fresh run and drives all six quest steps. Before the final boss it visits the Gale wing: the Gale Harrier miniboss, Gale Dash in the Windrelight Loft and the Heart Locket in the Saltglass Cache. It then checks the ending, credits and results screens. Run it against `vite preview --base <pilot path>` with `PLAYWRIGHT_FROM` and `CHROME_PATH` set. The hook only exists with `?e2e=1`.
+- **What the run found.** The Chain Belfry and Bell Chain Spire quests finish only after their sealed arena fights, and an arena starts only once the knight is away from the room entry. The first script version left the knight at the entry, so the arena never began. The hook now models walking in from the edge. Under software rendering the game runs at about 2 frames a second, so one arena takes about two minutes; the script allows 4 minutes per step.
+- **Checks.** Headless only: strict tsc, `node --test` (90 pass), a vite build at the pilot base, and the E2E playthrough, which reaches the ending, credits and results with no page errors. The hook teleports and calls quest actions directly, so it proves the quest chain is wired, not that it is comfortable to play by hand.
