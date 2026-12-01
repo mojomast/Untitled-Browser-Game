@@ -35,6 +35,7 @@ export type JournalData = {
   stats: readonly [string, string][];
   /** Foe display names, keyed by bestiary kind. */
   names: Readonly<Record<string, string>>;
+  extraLore?: readonly { id: string; title: string; body: string; area?: string }[];
 };
 
 export type JournalOptions = { onClose?: () => void };
@@ -173,7 +174,7 @@ export class JournalPanel {
   open(data: JournalData): void {
     if (this.disposed) return;
     this.data = data;
-    this.loreIndex = clamp(this.loreIndex, 0, LORE.length - 1);
+    this.loreIndex = clamp(this.loreIndex, 0, LORE.length + (data.extraLore?.length ?? 0) - 1);
     this.beastIndex = clamp(this.beastIndex, 0, Math.max(0, Object.keys(JOURNAL).length - 1));
 
     if (!this.openFlag) {
@@ -226,7 +227,7 @@ export class JournalPanel {
     if (dy === 0) return;
     const step = dy > 0 ? 1 : -1;
     if (this.tab === 0) {
-      this.loreIndex = wrap(this.loreIndex + step, LORE.length);
+      this.loreIndex = wrap(this.loreIndex + step, LORE.length + (this.data.extraLore?.length ?? 0));
       this.render();
     } else if (this.tab === 1) {
       this.beastIndex = wrap(this.beastIndex + step, Object.keys(JOURNAL).length);
@@ -286,8 +287,12 @@ export class JournalPanel {
   private renderLore(data: JournalData): void {
     const found = new Set(data.state.lore);
     const list = makeElement('div', 'journal-list');
+    const pages: { id: string; title: string; body: string; area: string }[] = [
+      ...LORE,
+      ...(data.extraLore ?? []).map((page) => ({ ...page, area: page.area ?? 'Side story' })),
+    ];
 
-    LORE.forEach((page, index) => {
+    pages.forEach((page, index) => {
       const isFound = found.has(page.id);
       const button = this.makeEntry(index === this.loreIndex);
       button.append(
@@ -302,7 +307,7 @@ export class JournalPanel {
     });
 
     const detail = makeElement('div', 'journal-detail');
-    const page = LORE[this.loreIndex];
+    const page = pages[this.loreIndex];
     const areaTitle = page ? AREA_TITLES[page.area] || page.area : 'Unknown hall';
 
     if (!page) {

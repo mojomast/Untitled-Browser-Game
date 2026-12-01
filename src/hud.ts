@@ -143,6 +143,7 @@ export type Hud = {
   setDoorLabels: (labels: { x: number; y: number; title: string; reward: string }[]) => void;
   flashRoomBanner: (title: string, sub: string) => void;
   quest: (view: QuestView | null) => void;
+  sideQuests: (lines: readonly string[]) => void;
   questToast: (kicker: string, title: string, sub: string, voice: string) => void;
   questMarker: (mark: { x: number; y: number; angle: number; edge: boolean } | null) => void;
 };
@@ -237,6 +238,7 @@ export function bindHud(cb: HudCallbacks): Hud {
   const questTitle = document.getElementById('quest-title')!;
   const questHintEl = document.getElementById('quest-hint')!;
   const questNext = document.getElementById('quest-next-text')!;
+  const sideQuestLines = document.getElementById('side-quest-lines')!;
   const questArrow = document.getElementById('quest-arrow')!;
   const questToastEl = document.getElementById('quest-toast')!;
   const questMarkerEl = document.getElementById('quest-marker')!;
@@ -244,6 +246,7 @@ export function bindHud(cb: HudCallbacks): Hud {
   const mapQuest = document.getElementById('map-quest')!;
   let questToastTimer = 0;
   let lastQuestKey = '';
+  let lastSideQuestKey = '';
   const oathList = document.getElementById('oath-list')!;
   const modList = document.getElementById('mod-list')!;
   const titleRunMode = document.getElementById('title-run-mode')!;
@@ -1027,6 +1030,14 @@ export function bindHud(cb: HudCallbacks): Hud {
       }
       questArrow.style.visibility = view.angle === null ? 'hidden' : 'visible';
       if (view.angle !== null) questArrow.style.transform = `rotate(${view.angle.toFixed(2)}rad)`;
+    },
+
+    sideQuests: (lines) => {
+      const key = lines.join('|');
+      if (key === lastSideQuestKey) return;
+      lastSideQuestKey = key;
+      sideQuestLines.hidden = lines.length === 0;
+      sideQuestLines.textContent = lines.join('\n');
     },
 
     questToast: (kicker, title, sub, voice) => {

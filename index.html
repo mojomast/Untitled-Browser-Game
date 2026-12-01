@@ -401,6 +401,8 @@
       #quest-hint { color: #d5e6f6; }
       #quest-next { margin-top: 5px; display: flex; align-items: center; gap: 6px; color: #bfffea; font-weight: 700; }
       #quest-arrow { display: inline-block; width: 16px; text-align: center; color: #7cffd6; transition: transform 0.15s ease; }
+      #side-quest-lines { margin-top: 7px; padding-top: 6px; border-top: 1px solid #7ce8ff44; color: #c9d9e8; font-size: 11px; line-height: 1.45; white-space: pre-line; }
+      #side-quest-lines[hidden] { display: none; }
       #quest-toast {
         position: absolute; top: 34%; left: 50%; transform: translateX(-50%);
         text-align: center; padding: 10px 22px; max-width: min(620px, 90vw);
@@ -535,6 +537,7 @@
           <div id="quest-title"></div>
           <div id="quest-hint"></div>
           <div id="quest-next"><span id="quest-arrow" aria-hidden="true">➤</span><span id="quest-next-text"></span></div>
+          <div id="side-quest-lines" hidden aria-label="Active side quests"></div>
         </div>
         <div id="opts-popover" hidden>
           <label class="slider-row">Difficulty
