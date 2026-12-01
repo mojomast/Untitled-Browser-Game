@@ -148,3 +148,13 @@ Kimi bees for Kyle (t108u/t109u). Research: [RESEARCH-kimi-swarm.md](RESEARCH-ki
 - **Save.** Shop, quest, and arena progress live in a separate `pixel-knight-neon-extra-v1` save. A broken or missing save loads as empty and never touches the main save.
 - **Wave 4 modules landed with this build, not wired in yet:** settings (volume, key rebinding, colour-blind palettes, text size), fog-of-war, map markers, fast travel, minimap, damage numbers, controller glyphs, autosave, hold-to-skip. They are wired in the next pass.
 - **Checks.** Headless only: strict tsc, `node --test` (85 pass), a vite build at the pilot base, and a Playwright smoke of title, intro, play, and journal with no page errors. One coordinator fix on top of the bee patch: a strict-type guard on an area id in the side-quest toast.
+
+## 12. Wave 4: settings, map, fast travel, and quality of life (2026-12-01, still a proposal)
+
+Kimi swarm bees for Kyle (t109u). Not a SPEC lock.
+
+- **Pause menu and settings.** Esc or Start pauses. The pause menu and a new HUD **Settings** button open a four-tab settings screen: Audio (master, music, and effects volume), Controls (rebind every keyboard action, reset to defaults), Display (screen shake, damage numbers, quest tracker, glyph style), and Accessibility (colour-blind palettes, text size, reduced motion, hold-to-skip). Settings apply right away and are saved under `pixel-knight-neon-settings-v1`. UI moves and confirms play small procedural blips. There are no sound files.
+- **Map.** A minimap with fog-of-war over the rooms you have seen, plus markers for the quest target, the merchant, shrines, and found lore. M opens the full map, which is now placed clear of the HUD panels instead of under them. You can drop custom pins. At an unlocked shrine, the full map lists the other unlocked shrines for fast travel. Fast travel is refused while foes are alive.
+- **Quality of life.** Optional floating damage numbers. Key and button prompts follow the last device used, or the glyph style you pick. Autosave runs on room changes, quest beats, purchases, and arena clears, with a save badge. The intro, ending, and credits skip on a 1-second hold with a progress ring.
+- **Fixes.** Journal Lore rows have a fixed height with ellipsis, so titles and area labels no longer overlap.
+- **Checks.** Headless only: strict tsc, `node --test` (87 pass), a vite build at the pilot base, and a Playwright smoke of the pause menu, settings menu, full map, and journal with no page errors. The first bee attempt hit a model error and left no patch. The retry is what landed.
