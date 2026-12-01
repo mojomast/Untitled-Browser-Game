@@ -84,3 +84,47 @@ noise buffers); no audio files are added.
 
 Applied here: one shared material per kit, InstancedMesh per prop geometry, `castShadow` only on large
 landmarks, deterministic seeded scatter tested in node.
+
+---
+
+# Wave 2 (2026-12-01): storytelling UI, pacing, and feeling complete
+
+Research for Kyle's t106u wave. Each rule below became a field or a test in the wave-2 approved tests (`tests/*-story`, `*-codex`, `*-pace`, `*-ends`).
+
+## 5. Storytelling UI
+
+- **Dialogue panel.** Narrow box (~560 px), centred low, portrait on the top-left corner with a name plate; one idea per box, at most two or three lines, about 40-55 characters a line. Typewriter reveal at ~30-60 chars/s (45 default) with a short pause after commas and full stops; the first press completes the line, the next advances; **never auto-advance on a timer**; offer slow/normal/fast/instant speeds. Tag each line with a mood. Sources: [AI Game Dev, dialogue box design](https://aigamedev.ai/tutorials/game-dialogue-box-design/); [How to Make an RPG, good dialog boxes](https://howtomakeanrpg.com/r/a/good-dialog-box.html).
+- **Readability and access.** Name the speaker whenever it changes, keep a solid background behind text, mixed case, <= ~40 chars per line when fast, never more than two-three lines; colour only alongside another cue. Say important things twice (text plus audio/visual). Sources: [Xbox Accessibility Guideline 104](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/104); [Accessible Game Design, cutscenes](https://www.accessiblegamedesign.com/guidelines/cutscenes.html).
+- **Barks.** Short floating lines with no box, per-speaker cooldown of several seconds, only the nearest one or two talk, never the same line twice in a row, quiet once the player has talked to them. Source: AI Game Dev (above), citing Elan Ruskin's Left 4 Dead dialogue talk (GDC).
+- **Lore and journal.** Hollow Knight's lore tablets are local, fragmentary, non-chronological records whose placement matters (a warning at a border, a memorial in a capital); the Hunter's Journal unlocks bestiary notes by kill count and has its own narrator voice. Sources: [Team Cherry, Hunter's Journal](https://www.teamcherry.com.au/blog/filling-out-the-hunters-journal-interview-and-game-informer); [Pop Archives, Hollow Knight](https://www.pop-archives.com/post/archives-in-video-games-hollow-knight); [Heroes of Chaos, environmental storytelling](https://heroesofchaos.net/hollow-knight-environmental-storytelling-ruins-background-detail/).
+- **Area title cards.** A short title + subtitle the first time you enter a zone marks the transition and names the landmark; keep it brief and non-blocking.
+
+## 6. Pacing
+
+- **Rising sawtooth.** Intensity goes up, rests, goes higher, rests just before the climax, climax is the highest point, short resolution. Rests lower intensity, not interest: safe room, vista, conversation, exploration side room. Sources: [Level Design Book, pacing](https://book.leveldesignbook.com/process/preproduction/pacing); [Storytelling in Games 3.1, intensity curve](https://learn.sharebox.app/storytelling-in-games/3-1/).
+- **Rest after peaks.** Left 4 Dead's director holds threats minimal for ~30-45 s after a peak. Resident Evil save rooms are "a safe place to take a breather". Source: [AI Game Dev, pacing](https://aigamedev.ai/tutorials/pacing-in-video-games/).
+- **New things on a schedule.** Something new every 2-5 minutes early, every 5-10 later; walk each mechanic through introduce (safe) -> develop -> twist -> test (Hayashida's four-panel structure). Same source.
+- **Two curves.** Perceived difficulty = challenge minus capability; every power grant is a downward step, so the floor must rise after each tooth but not so fast the relief never comes. Put the boss/set piece on each peak and the reward on each drop. Sources: [GameDesign.gg, difficulty curves](https://gamedesign.gg/articles/difficulty-curves/); [Game Developer, flow channel](https://www.gamedeveloper.com/design/understanding-the-flow-channel-in-game-design).
+
+## 7. What makes a short browser game feel complete
+
+- Clear start (goal + main control in one line), visible controls, fair failure, instant retry. Source: [oeeco, small web game feel finished](https://oeeco.com/blog/how-to-make-a-small-web-game-feel-finished).
+- Menu: one obvious primary action, Continue first only when a save exists (with what you are continuing), settings reachable, credits secondary; after the game is beaten offer replay/new difficulty. Source: [h-idris, main menu design](https://h-idris.com/blog/game-main-menu-design.html).
+- A real ending with a short credits roll and a run summary (time, deaths, collectibles, completion), optional hidden challenge. Source: [Simple Parkour devlog](https://ooli-sands.itch.io/simple-parkour/devlog/955210/documentation).
+- Achievements should reward clearing or optional challenges, never "start the game". Source: [RetroAchievements, achievement design](https://docs.retroachievements.org/developer-docs/achievement-design.html).
+- NG+ / harder mode only if it changes play (stats, rules, remixes), not just numbers.
+
+## 8. How wave 2 applies it
+
+| Rule | Where |
+| --- | --- |
+| Typewriter 45 cps, punctuation pauses, press completes, no timer, speed setting incl. instant | `story.ts` `revealCount`, dialogue panel |
+| <= 90 chars per line, speaker named, portrait + mood | story scripts, tested |
+| Barks: cooldown, no repeat, quiet after talk | `BarkScheduler`, tested |
+| Lore pages placed per area; journal tiers by kill count | `codex.ts`, tested |
+| Sawtooth intensity, rest next to every peak, boss highest | `pacing.ts` `intensityFor`, tested |
+| Reward on the drop: no long run of rooms without a reward | `pacing.ts` reward cadence, tested |
+| Difficulty modes + NG+ that change telegraphs/damage, not only HP | `pacing.ts` `DIFFICULTIES`, tested |
+| Ending, credits (assetrizz credited), stats screen, non-trivial achievements | `achievements.ts`, end screens, tested |
+
+Portraits come from Kyle's [mojomast/assetrizz](https://github.com/mojomast/assetrizz) library (MIT, Kyle's own work): `pixel_32/portraits` for Pixel Knight, `storybook_gouache/portraits` (downscaled to 160 px) for Little Fox.
